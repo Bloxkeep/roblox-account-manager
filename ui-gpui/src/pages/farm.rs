@@ -138,13 +138,16 @@ pub(crate) fn signed(v: f64) -> String {
     if v > 0. { format!("+{}", short(v)) } else { short(v) }
 }
 
-/// A rate measured per hour, in the game's own time: "+7.8B/s".
+/// A rate measured per hour, in the game's own time: "+7.8B/s". One too slow to show in that time ("+0/s") is said in
+/// the next longer one.
 fn rate_words(root: &Root, per: game_stats::Per, per_hour: f64) -> String {
-    let (v, key) = match per {
-        game_stats::Per::Sec => (per_hour / 3600., "gs.perSec"),
-        game_stats::Per::Min => (per_hour / 60., "gs.perMin"),
-        game_stats::Per::Hour => (per_hour, "gs.perHour"),
+    let steps = [(per_hour / 3600., "gs.perSec"), (per_hour / 60., "gs.perMin"), (per_hour, "gs.perHour")];
+    let from = match per {
+        game_stats::Per::Sec => 0,
+        game_stats::Per::Min => 1,
+        game_stats::Per::Hour => 2,
     };
+    let (v, key) = steps[from..].iter().copied().find(|(v, _)| v.abs() >= 0.01).unwrap_or(steps[from]);
     root.i18n.tv(key, &[("n", &signed(v))])
 }
 
@@ -485,6 +488,109 @@ pub(crate) fn preview(root: &Root, rows: &[(i64, &Account)], name: &str, kind: K
     Preview { total, from, each: each.into_iter().map(|(_, w, v)| (w, v)).collect() }
 }
 
+/// BLOXKEEP_SHOT_FARM: made-up numbers for a shot's accounts.
+#[cfg(feature = "shot")]
+pub(crate) fn seed_shot(root: &Root) {
+    if std::env::var("BLOXKEEP_SHOT_FARM").is_err() || SEEDED.with(Cell::get) {
+        return;
+    }
+    let users: Vec<(i64, String)> = root.accounts().iter().filter(|a| user_of(a) > 0).take(8).map(|a| (user_of(a), acc::label(a))).collect();
+    // (The accounts come a moment after the first frame.)
+    if !users.is_empty() {
+        SEEDED.with(|x| x.set(true));
+        let place = root.accounts().iter().find_map(acc::game_place).unwrap_or(0);
+        game_stats::seed_demo(&users, place);
+        game_stats::setup::seed_demo(if place > 0 { place } else { 1 });
+        let ids: Vec<i64> = users.iter().map(|(u, _)| *u).collect();
+        game_stats::items::seed_demo(&game_stats::game_key(place, ""), &ids);
+    }
+}
+
+/// One of a game's numbers in short, for the desktop widgets.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Figure {
+    pub key: String,
+    pub stat: String,
+    pub game: String,
+    pub icon: String,
+    pub label: String,
+    pub value: String,
+    /// What it moved by over the last day, and whether that is up; None while there is nothing to compare with.
+    pub change: Option<(String, bool)>,
+    /// The same number as a day ago.
+    pub still: bool,
+    /// Its line over the last day, or since it was first read: 0 its lowest, 1 its highest.
+    pub line: Vec<f32>,
+}
+
+/// Points along a widget's line.
+const FIGURE_N: usize = 48;
+
+/// What the player picked last on this page: the game and its number.
+pub(crate) fn picked(root: &Root) -> (Option<&str>, Option<&str>) {
+    (root.farm.game.as_deref(), root.farm.pick.as_deref())
+}
+
+/// Opens a game's page on a number.
+pub(crate) fn open_stat(r: &mut Root, key: &str, stat: &str) {
+    r.farm.game = Some(key.to_owned());
+    r.farm.pick = Some(stat.to_owned());
+    r.farm.tab = 0;
+    r.farm.page = 0;
+    r.farm.hover = None;
+    crate::pages::farm_hub::go(r, crate::pages::farm_hub::View::Stats);
+    r.go(crate::pages::Page::Farm);
+}
+
+/// The number a widget shows: the one picked on this page, else `kept` (game, number), else the first money of the first
+/// game that has numbers. None when no game has any.
+pub(crate) fn figure(root: &Root, kept: Option<(&str, &str)>) -> Option<Figure> {
+    let (game, stat) = picked(root);
+    let game = game.or(kept.map(|k| k.0));
+    game_stats::with(|store| {
+        let mut games = games(root, store);
+        games.retain(|g| Some(g.key.as_str()) == game || !(g.hidden || g.muted));
+        // (A stable sort: the picked one first, the rest as the page lists them.)
+        games.sort_by_key(|g| Some(g.key.as_str()) != game);
+        games.iter().find_map(|g| {
+            let rows: Vec<(i64, &Account)> = store.games.get(&g.key)?.iter().map(|(u, a)| (*u, a)).collect();
+            let place = page_place(store.games.get(&g.key)?);
+            let shapes = Shapes::of(place);
+            // (A time left runs down each second: no number for a widget.)
+            let mut names: Vec<(String, Kind)> = stat_names(&rows).into_iter().filter(|(n, k)| !matches!(k, Kind::Text | Kind::Time) && shapes.card(n)).collect();
+            let order = crate::pages::farm_hub::page_order(place);
+            names.sort_by_key(|(n, _)| order.iter().position(|o| o == n).unwrap_or(usize::MAX));
+            let named = |want: Option<&str>| want.and_then(|w| names.iter().find(|(n, _)| n == w));
+            let (name, kind) = named(stat)
+                .or_else(|| named(kept.filter(|k| k.0 == g.key).map(|k| k.1)))
+                .or_else(|| names.iter().find(|(_, k)| *k == Kind::Currency))
+                .or(names.first())?;
+            let agg = shapes.agg(name);
+            let now = crate::time::now_secs();
+            let of = || rows.iter().filter_map(|(_, a)| a.stat(name)).filter(|s| s.numeric());
+            let first = of().filter_map(|s| s.points.first().map(|p| p.0)).min().unwrap_or(now);
+            let line = total_line(&rows, name, *kind, agg, first.max(now - 86_400), now, FIGURE_N);
+            let best = *kind == Kind::Progress && agg == Agg::Auto;
+            let value = if best { line.iter().rev().flatten().next().copied() } else { None }.or_else(|| total_with(&rows, name, *kind, agg))?;
+            let start = if best { line.iter().flatten().next().copied() } else { game_stats::span_start(of(), now - 86_400, agg, *kind) };
+            let moved = start.filter(|_| of().any(|s| s.points.len() > 1)).map(|s| value - s);
+            let (lo, hi) = line.iter().flatten().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            let max = of().map(|s| s.max).fold(0., f64::max);
+            Some(Figure {
+                key: g.key.clone(),
+                stat: name.clone(),
+                game: crate::pages::home::clean(&g.name),
+                icon: g.icon.clone().unwrap_or_default(),
+                label: total_label(root, name, *kind, agg),
+                value: as_kind(value, *kind, max),
+                change: moved.filter(|d| d.abs() >= 1e-9).map(|d| (signed(d), d > 0.)),
+                still: moved.is_some_and(|d| d.abs() < 1e-9),
+                line: line.iter().flatten().map(|v| if hi - lo < 1e-9 { 0.5 } else { ((v - lo) / (hi - lo)) as f32 }).collect(),
+            })
+        })
+    })
+}
+
 /// The place on the rail: the games' column at the left (its title over it) and the game's page beside it, which
 /// scrolls; on a narrow window the column is a list over the page.
 pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
@@ -493,18 +599,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let _ = this.update(cx, |r, cx| watch(r, cx));
     });
     #[cfg(feature = "shot")]
-    if std::env::var("BLOXKEEP_SHOT_FARM").is_ok() && !SEEDED.with(Cell::get) {
-        let users: Vec<(i64, String)> = root.accounts().iter().filter(|a| user_of(a) > 0).take(8).map(|a| (user_of(a), acc::label(a))).collect();
-        // (The accounts come a moment after the first frame.)
-        if !users.is_empty() {
-            SEEDED.with(|x| x.set(true));
-            let place = root.accounts().iter().find_map(acc::game_place).unwrap_or(0);
-            game_stats::seed_demo(&users, place);
-            game_stats::setup::seed_demo(if place > 0 { place } else { 1 });
-            let ids: Vec<i64> = users.iter().map(|(u, _)| *u).collect();
-            game_stats::items::seed_demo(&game_stats::game_key(place, ""), &ids);
-        }
-    }
+    seed_shot(root);
 
     const SIDE_X: f32 = 28.;
     let side = width >= 860.;
@@ -524,6 +619,9 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             r.farm.rank_open = false;
         }, cx);
         let main_w = if side { width - hub::RAIL_W - 2. * SIDE_X } else { width - 2. * PAGE_X };
+        // (On a narrow window a game's setup has the page to itself: the games over it took its first half, and its
+        // own way back leads to them.)
+        let mut alone = false;
         let main: AnyElement = match (hub::view(root), picked.as_ref()) {
             (View::Hub, _) => hub::community(root, main_w, cx).into_any_element(),
             (_, None) => empty(root, cx).into_any_element(),
@@ -532,6 +630,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 let accounts = store.games.get(picked).unwrap_or(&NO_ACCOUNTS);
                 let place = Some(page_place(accounts)).filter(|p| *p > 0).unwrap_or(game.place);
                 if v == View::Edit && place > 0 {
+                    alone = !side;
                     let rows: Vec<(i64, &Account)> = accounts.iter().map(|(u, a)| (*u, a)).collect();
                     hub::editor(root, place, &game.name, game.icon.as_deref(), &rows, main_w, cx).into_any_element()
                 } else {
@@ -542,7 +641,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let (column, inner) = if side {
             (Some(rail), div().px(px(SIDE_X)).pt(px(22.)).pb(px(32.)).child(main))
         } else {
-            (None, div().px(px(PAGE_X)).pt(px(18.)).pb(px(32.)).flex().flex_col().gap(px(16.)).child(rail).child(main))
+            (None, div().px(px(PAGE_X)).pt(px(18.)).pb(px(32.)).flex().flex_col().gap(px(16.)).children((!alone).then_some(rail)).child(main))
         };
         let body = crate::scrolled::with_bar("farm-body", &scroll, div().id("farm-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner));
         let frame = div().id("farm").size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().relative().flex();
@@ -593,20 +692,67 @@ fn profile_values<'a>(rows: &[(i64, &'a Account)], names: &'a [(String, Kind)], 
     out
 }
 
-fn profile_strip(values: &[ProfileValue<'_>], pics: &Pics, multi: bool, cx: &mut Context<Root>) -> Div {
+/// The words the accounts have (a map, a class), a card for each stat: its value big when every account has the same,
+/// else a thick bar in pieces, a value each by how many accounts have it, and the values under it.
+fn profile_strip(values: &[ProfileValue<'_>], pics: &Pics, multi: bool, w: f32, cx: &mut Context<Root>) -> Div {
+    const TONES: [u32; 6] = [ONLINE, OK, VIOLET, WARN, TEAL, BAD];
     let urls = game_stats::icons(&values.iter().filter_map(|v| v.icon).collect::<Vec<_>>());
-    let mut strip = div().flex().flex_wrap().gap(px(8.));
-    for v in values {
-        let mark = v.icon.and_then(|id| urls.get(&id)).and_then(|url| images::pic_sq(url, 26., cx))
-            .map(|p| img(p).size(px(26.)).flex_none().object_fit(ObjectFit::Contain).into_any_element())
-            .unwrap_or_else(|| local_mark(pics, v.name, 26., true));
+    let groups: Vec<&[ProfileValue<'_>]> = values.chunk_by(|a, b| a.name == b.name).collect();
+    let (cols, _) = grid_fit(w, 280., GRID_GAP);
+    let cols = cols.min(groups.len().max(1));
+    let card_w = ((w - GRID_GAP * (cols as f32 - 1.)) / cols as f32).floor();
+    let mut strip = grid(GRID_GAP).items_stretch();
+    for (g, group) in groups.into_iter().enumerate() {
+        let name = group[0].name;
+        let mut pic = |v: &ProfileValue<'_>, size: f32| {
+            let url = v.icon.and_then(|id| urls.get(&id))?;
+            Some(img(images::pic_sq(url, size, cx)?).size(px(size)).flex_none().object_fit(ObjectFit::Contain).into_any_element())
+        };
+        let card = surface().w(px(card_w)).p(px(16.)).flex().flex_col().gap(px(12.));
+        if let [only] = group {
+            let mark = pic(only, 40.).unwrap_or_else(|| local_mark(pics, name, 40., true));
+            strip = strip.child(
+                card.flex_row().items_center().child(mark).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div().flex().gap(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(div().min_w_0().truncate().child(name.to_owned())).when(multi, |d| d.child(div().flex_none().font_features(tnum()).child(format!("×{}", only.accounts)))),
+                        )
+                        .child(div().line_clamp(2).text_size(px(T_SEC)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(only.value.to_owned())),
+                ),
+            );
+            continue;
+        }
+        let mut pieces = div().w_full().h(px(10.)).flex().gap(px(3.));
+        let mut said = div().id(("gs-profile", g)).max_h(px(150.)).overflow_y_scroll().flex().flex_wrap().gap_x(px(16.)).gap_y(px(8.));
+        for (i, v) in group.iter().enumerate() {
+            let tone = if group.len() > TONES.len() && i >= TONES.len() { MUTED } else { TONES[i % TONES.len()] };
+            pieces = pieces.child(div().h_full().min_w(px(4.)).flex_basis(px(0.)).rounded_full().bg(c(tone)).map(|mut d| {
+                d.style().flex_grow = Some(v.accounts as f32);
+                d
+            }));
+            said = said.child(
+                div()
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .text_size(px(T_M))
+                    .child(pic(v, 18.).unwrap_or_else(|| div().w(px(4.)).h(px(14.)).flex_none().rounded_full().bg(c(tone)).into_any_element()))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(v.value.to_owned()))
+                    .child(div().flex_none().text_color(c(MUTED)).font_features(tnum()).child(format!("×{}", v.accounts))),
+            );
+        }
         strip = strip.child(
-            surface().max_w_full().flex().items_center().gap(px(10.)).px(px(14.)).py(px(10.))
-                .child(mark)
-                .child(div().min_w_0().flex().flex_col()
-                    .child(div().truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(v.name.to_owned()))
-                    .child(div().line_clamp(2).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(v.value.to_owned())))
-                .when(multi, |d| d.child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(format!("×{}", v.accounts)))),
+            card.child(
+                div().flex().items_center().gap(px(8.)).child(local_mark(pics, name, 24., true)).child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(name.to_owned())),
+            )
+            .child(pieces)
+            .child(said),
         );
     }
     strip
@@ -678,14 +824,19 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     {
         let tab = root.farm.tab.min(1);
         let this = cx.entity().downgrade();
-        page = page.child(div().flex().child(Segmented::new("gs-tab", tab.to_string()).item("0", root.tr("gs.tabStats")).item("1", root.tr("gs.tabBag")).on_select(move |v, _, cx| {
+        let tabs = div().flex().flex_none().child(Segmented::new("gs-tab", tab.to_string()).item("0", root.tr("gs.tabStats")).item("1", root.tr("gs.tabBag")).on_select(move |v, _, cx| {
             let tab = if v == "1" { 1 } else { 0 };
             let _ = this.update(cx, |r, cx| {
                 r.farm.tab = tab;
                 cx.notify();
             });
-        })));
-        if tab == 1 {
+        }));
+        if tab == 0 {
+            // (One row of controls where the page is wide enough for both.)
+            let tools = toolbar(root, store, place, &picked, span_i, muted, cx);
+            page = if w >= 960. { page.child(div().flex().items_center().gap(px(20.)).child(tabs).child(tools.flex_1().min_w_0())) } else { page.child(tabs).child(tools) };
+        } else {
+            page = page.child(tabs);
             let bags = game_stats::items::bags(&picked);
             if bags.is_empty() {
                 return page.child(surface().p(px(18.)).text_color(c(MUTED)).child(root.tr("find.noBagYet")));
@@ -697,7 +848,6 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
             return page.child(bag_view(root, &rows, &bags, universe, &game.name, w, cx));
         }
     }
-    page = page.child(toolbar(root, store, place, &picked, span_i, muted, cx));
     if muted {
         page = page.child(div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.notTrackedNote")));
     }
@@ -707,7 +857,7 @@ fn stats_page(root: &Root, store: &game_stats::Store, game: &Game, place: i64, w
     if has_text {
         let profile = game_stats::items::with_bags(&picked, |bags| profile_values(&rows, &names, &shapes, bags));
         if !profile.is_empty() {
-            page = page.child(profile_strip(&profile, &pics, rows.len() > 1, cx));
+            page = page.child(profile_strip(&profile, &pics, rows.len() > 1, w, cx));
         }
     }
     if let Some(top) = overview(root, &rows, &cards, &shapes, &pics, trend.as_deref(), per, span, now, w, cx) {
@@ -764,34 +914,33 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
 
     let mut out = div().flex().flex_col().gap(px(16.));
     if users.len() > 1 {
-        out = out.child(div().flex().flex_wrap().gap(px(6.)).children(users.iter().enumerate().map(|(i, u)| {
+        out = out.child(div().relative().flex().flex_wrap().gap(px(6.)).child(flow_from("gs-bag-users")).children(users.iter().enumerate().map(|(i, u)| {
             let u = *u;
             chip(("gs-bag-user", i), u == user).child(name_of(u)).on_click(cx.listener(move |r, _, _, cx| {
                 r.farm.bag_user = u;
                 r.farm.bag_page = 0;
                 cx.notify();
             }))
-        })));
+        })).child(flow_to()));
     }
     let now = crate::time::now_secs();
-    out = out.child(div().text_size(px(T_S)).text_color(c(TEXT_2)).child(root.tr("gs.bagScope")));
     let kinds = bag.things.iter().map(|t| t.name.as_str()).collect::<std::collections::BTreeSet<_>>().len();
     let gained = bag.gained_all();
-    out = out.child(
-        div()
+    let summary = div()
             .flex()
             .flex_wrap()
             .gap_x(px(14.))
             .gap_y(px(2.))
-            .text_size(px(T_S))
-            .text_color(c(MUTED))
+            .text_size(px(T_M))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(c(TEXT_2))
             .child(root.i18n.tv("gs.bagSummary", &[("n", &crate::kit::thousands(bag.things.len() as i64)), ("k", &kinds.to_string()), ("t", &crate::time::ago(now - bag.at, &root.i18n))]))
             // (This play session: how many came in, and the last one.)
             .when(gained > 0, |d| d.child(div().text_color(c(OK)).font_features(tnum()).child(root.i18n.tv("gs.newSession", &[("n", &crate::kit::thousands(gained as i64))]))))
             .when(!bag.newest.is_empty() && bag.newest_at >= bag.since, |d| {
                 d.child(div().flex_none().child(root.i18n.tv("gs.newestThing", &[("name", &bag.newest), ("t", &crate::time::ago(now - bag.newest_at, &root.i18n))])))
-            }),
-    );
+            });
+    out = out.child(div().flex().flex_col().gap(px(3.)).child(summary).child(small_note(root.tr("gs.bagScope"))));
     // The game's own sorting, in one bar: a menu button per way it sorts ("Rarity", "Bag"), naming the value picked;
     // a switch ("Favorite") is a button of its own. One pick at a time; Clear drops it.
     if !splits.is_empty() {
@@ -840,10 +989,9 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .p(px(4.))
-                    .rounded(px(R_M))
-                    .bg(c(RAISED))
+                    .rounded(px(R_L))
                     .border_1()
-                    .border_color(c(LINE))
+                    .border_color(ca(WHITE, 0.))
                     .flex()
                     .flex_col()
                     .on_mouse_down_out(cx.listener(move |rt, _, _, cx| {
@@ -861,7 +1009,7 @@ fn bag_view(root: &Root, rows: &[(i64, &Account)], bags: &std::collections::BTre
                             .gap(px(8.))
                             .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                             .child(div().min_w_0().flex_1().truncate().child(value.clone()))
-                            .child(div().flex_none().font_features(tnum()).text_color(c(DIM)).child(crate::kit::thousands(*count as i64)))
+                            .child(div().flex_none().font_features(tnum()).text_color(glass_quiet()).child(crate::kit::thousands(*count as i64)))
                             .child(div().w(px(14.)).flex_none().when(on, |d| d.child(icon("check", 14., c(TEXT)))))
                             .on_click(cx.listener(move |rt, _, _, cx| {
                                 let s = &mut rt.farm.bag_split;
@@ -992,7 +1140,7 @@ fn game_head(root: &Root, g: &Game, place: i64, updated: Option<i64>, now: i64, 
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                .child(div().truncate().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).child(g.name.clone()))
+                .child(div().truncate().text_size(px(T_FIG)).line_height(px(29.)).font_weight(FontWeight::BOLD).child(g.name.clone()))
                 .child(
                     div()
                         .flex()
@@ -1042,21 +1190,13 @@ fn toolbar(root: &Root, store: &game_stats::Store, place: i64, picked: &str, spa
     } else {
         Button::new("gs-track", root.tr("gs.startTracking")).icon("play").primary()
     };
-    let mut spans = div().h(px(36.)).flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(R_M)).bg(block_ground()).border_1().border_color(c(LINE));
+    let mut spans = div().relative().flex().flex_none().p(px(3.)).gap(px(2.)).rounded(px(R_M)).bg(c(INSET)).border_1().border_color(c(LINE)).child(flow_from("gs-spans"));
     for (i, (_, key)) in SPANS.iter().enumerate() {
         let on = i == span_i;
         spans = spans.child(
-            hot(("gs-span", i))
-                .h_full()
+            segment(("gs-span", i), on)
+                .h(px(H_L - 8.))
                 .px(px(12.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .text_size(px(T_M))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(if on { TEXT } else { MUTED }))
-                .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
-                .when(!on, |d| d.cursor_pointer())
                 .child(root.tr(key))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.farm.span = i;
@@ -1100,7 +1240,7 @@ fn toolbar(root: &Root, store: &game_stats::Store, place: i64, picked: &str, spa
                     }
                     cx.notify();
                 })))
-                .child(spans),
+                .child(spans.child(flow_to())),
         )
 }
 
@@ -1293,6 +1433,20 @@ pub(crate) fn edit_look(rows: &[(i64, &Account)], more: &[String], shapes: &Shap
 /// A stat's mark: the game's own picture for it, else its icon on a ground of its colour (`chip`), or the icon alone.
 fn stat_mark(pics: &Pics, name: &str, size: f32, chip: bool, cx: &mut Context<Root>) -> AnyElement {
     if let Some(p) = pics.urls.get(name).and_then(|u| images::pic_sq(u, size, cx)) {
+        // (A game draws its icons for its own dark screens, many of them white: a light theme gives them a slate ground.)
+        if crate::theme::light() {
+            let pic = (size * 0.8).round();
+            return div()
+                .size(px(size))
+                .flex_none()
+                .rounded(px(if size < 24. { R_XS } else { R_S }))
+                .bg(ca(TEXT, 0.5))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(p).size(px(pic)).object_fit(ObjectFit::Contain))
+                .into_any_element();
+        }
         return img(p).size(px(size)).flex_none().object_fit(ObjectFit::Contain).into_any_element();
     }
     local_mark(pics, name, size, chip)
@@ -1305,7 +1459,7 @@ fn local_mark(pics: &Pics, name: &str, size: f32, chip: bool) -> AnyElement {
 
 /// A change in its colour (Umami's and Tremor's badges): green up, red down, quiet when nothing moved.
 fn change_badge(words: String, tone: u32) -> Div {
-    div().flex_none().h(px(22.)).px(px(7.)).flex().items_center().rounded(px(6.)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(words)
+    div().flex_none().h(px(22.)).px(px(8.)).flex().items_center().rounded(px(R_XS)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).child(words)
 }
 
 /// What a stat's tile says: its words, its value now, its change over the span (in its colour) and the line under it.
@@ -1415,7 +1569,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                 .px(px(14.))
                 .pt(px(12.))
                 .pb(px(14.))
-                .rounded(px(9.))
+                .rounded(px(R_M))
                 .flex()
                 .flex_col()
                 .tones(if on { c(RAISED_2) } else { ca(WHITE, 0.) }, if on { c(RAISED_2) } else { c(RAISED) })
@@ -1426,7 +1580,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(8.))
                         .child(stat_mark(pics, name, 24., true, cx))
                         .child(div().min_w_0().line_clamp(2).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(tile.label)),
                 )
@@ -1439,7 +1593,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
                         .gap_x(px(8.))
                         .gap_y(px(4.))
                         // (The number whole: its change goes under it when the tile is narrow.)
-                        .child(div().flex_none().text_size(px(24.)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(tile.text.clone(), 24., FontWeight::BOLD, cx)))
+                        .child(div().flex_none().text_size(px(T_FIG)).line_height(px(29.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(tile.text.clone(), T_FIG, FontWeight::BOLD, cx)))
                         .when_some(tile.change, |d, (words, tone)| d.child(change_badge(words, tone))),
                 )
                 .child(div().mt(px(5.)).truncate().text_size(px(T_S)).font_features(tnum()).text_color(c(if tile.sub_bad { BAD } else { MUTED })).child(tile.sub))
@@ -1453,7 +1607,7 @@ fn overview(root: &Root, rows: &[(i64, &Account)], numeric: &[&(String, Kind)], 
     }
     // (A last row short of tiles keeps each tile the width of the rows above.)
     for _ in 0..(per_row - shown.len() % per_row) % per_row {
-        strip = strip.child(div().flex_1().min_w_0());
+        strip = strip.child(div().flex_1().min_w_0().px(px(14.)));
     }
     rows_of.push(strip);
     let mut block = surface().flex().flex_col().children(rows_of);
@@ -1597,7 +1751,7 @@ fn big_chart(root: &Root, rows: &[(i64, &Account)], name: &str, kind: Kind, agg:
 
 /// A state as a badge in its colour (Tremor's table): square-cornered as the change badges are.
 fn badge(words: String, tone: u32) -> Div {
-    div().h(px(22.)).max_w_full().min_w_0().px(px(8.)).flex().flex_none().items_center().rounded(px(6.)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(div().min_w_0().truncate().child(words))
+    div().h(px(22.)).max_w_full().min_w_0().px(px(8.)).flex().flex_none().items_center().rounded(px(R_XS)).bg(ca(tone, 0.14)).text_color(c(tone)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(div().min_w_0().truncate().child(words))
 }
 
 /// A row's state: quiet too long (its script stopped), playing and for how long, or not playing. With the collector
@@ -1652,10 +1806,9 @@ fn rank_menu(root: &Root, names: &[(String, Kind)], trend: &str, pics: &Pics, cx
             .max_h(px(360.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -1707,10 +1860,9 @@ fn columns_menu(root: &Root, names: &[(String, Kind)], cx: &mut Context<Root>) -
             .max_h(px(360.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -1770,7 +1922,8 @@ fn shown_of<'a>(root: &Root, store: &game_stats::Store, hide: bool, now: i64, us
         None => div().size(px(face_size)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().child(icon("user", face_size / 2., c(MUTED))).into_any_element(),
     };
     let state = state_pill(root, playing_here.or(vault.filter(|_| a.place <= 0)), vault.is_some(), user, a.place, a.at, now);
-    let updated = format!("{} {}", root.tr("gs.updated"), crate::time::ago(now - a.at, &root.i18n));
+    // (The words for how long ago alone: "Updated" before them left no room for the time itself.)
+    let updated = crate::time::ago(now - a.at, &root.i18n);
     Shown { a, name, face, state, updated }
 }
 
@@ -1793,6 +1946,9 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
         seen.next().is_some_and(|f| seen.any(|v| (v - f).abs() > 1e-9))
     };
     let first = rank == 1;
+    // (When it last sent stands at the end of the change's line: beside the state it was cut to two letters.)
+    let updated = div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(who.updated.clone());
+    let updated_none = (!have).then(|| div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(who.updated.clone()));
     let mut more = div().pt(px(12.)).border_t_1().border_color(c(LINE)).flex().gap(px(12.)).overflow_hidden();
     for (name, _) in extras.iter().take(3) {
         let said = who.a.stat(name).map(|s| if s.kind == Kind::Text { s.text.clone() } else { as_kind(s.live(), s.kind, s.max) }).unwrap_or_else(|| "—".into());
@@ -1828,7 +1984,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                     div()
                         .size(px(26.))
                         .flex_none()
-                        .rounded(px(8.))
+                        .rounded(px(R_S))
                         .bg(if first { c(FACE) } else { ca(WHITE, 0.10) })
                         .flex()
                         .items_center()
@@ -1847,7 +2003,7 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                         .flex_col()
                         .gap(px(4.))
                         .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(who.name))
-                        .child(div().flex().items_center().gap(px(8.)).overflow_hidden().child(who.state).child(div().min_w_0().truncate().text_size(px(11.)).text_color(c(MUTED)).child(who.updated))),
+                        .child(div().flex().overflow_hidden().child(who.state)),
                 ),
         )
         // (An account the ranked number was never read from says so, instead of a dash over an empty line.)
@@ -1857,35 +2013,35 @@ fn leader_card(pics: &Pics, rank: usize, who: Shown, trend: &str, extras: &[&(St
                 .items_center()
                 .gap(px(10.))
                 .child(div().opacity(0.45).child(stat_mark(pics, trend, 34., true, cx)))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(MUTED)).child(missing.to_owned())),
+                .child(div().flex_1().min_w_0().truncate().text_size(px(T_M)).text_color(c(MUTED)).child(missing.to_owned()))
+                .children(updated_none),
         ))
-        .when(have, |d| d.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(stat_mark(pics, trend, 34., true, cx))
-                .child(
+        // The number has the card's whole width: its change and its line go under it, never beside it, where they
+        // left a narrow card's number no room at all.
+        .when(have, |d| {
+            d.child(
+                div().flex().items_center().gap(px(10.)).child(stat_mark(pics, trend, 36., true, cx)).child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().min_w_0().overflow_hidden().text_size(px(28.)).line_height(px(32.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(words, 28., FontWeight::BOLD, cx)))
-                        .child(div().truncate().text_size(px(11.)).text_color(c(MUTED)).child(game_stats::label(trend))),
-                )
-                .map(|d| if moved {
-                    d.child(div().w(px(110.)).h(px(34.)).flex_none().child(line_canvas(line, None, false)))
-                } else {
-                    d.child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(still.to_owned()))
-                })
-                // (This session's change, said as such: the tiles above count the span picked, not the session.)
-                .when_some(gain, |d, g| d.child(
-                    div().flex().flex_col().items_end().gap(px(3.)).flex_none()
-                        .child(change_badge(signed(g), if g > 0. { OK } else { BAD }))
-                        .child(div().text_size(px(11.)).text_color(c(MUTED)).child(session_word.to_owned())),
-                )),
-        ))
+                        .child(div().min_w_0().overflow_hidden().text_size(px(T_STAGE)).line_height(px(32.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(steady_number(words, T_STAGE, FontWeight::BOLD, cx)))
+                        .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(game_stats::label(trend))),
+                ),
+            )
+            // (This session's change, said as such: the tiles above count the span picked, not the session.)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(gain.map(|g| change_badge(signed(g), if g > 0. { OK } else { BAD })))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if gain.is_some() { session_word.to_owned() } else { String::new() }))
+                    .child(updated),
+            )
+            .map(|d| if moved { d.child(div().w_full().h(px(40.)).child(line_canvas(line, None, false))) } else { d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(still.to_owned())) })
+        })
         // (Cards of a row are one height: their other numbers line up at the foot.)
         .child(div().flex_1())
         .when(!extras.is_empty(), |d| d.child(more))
@@ -1900,8 +2056,9 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
     let hide = root.state.hide_names;
     const PAD: f32 = 18.;
     const CELL: f32 = 12.;
-    let inner = w - 2. * PAD;
-    let (rank_w, acc_w, trend_w) = (44., if inner >= 980. { 270. } else { 220. }, if inner >= 760. { 140. } else { 0. });
+    // (Less the block's own edges: a row of cards as wide as the whole of it wrapped into one column.)
+    let inner = w - 2. * PAD - 2.;
+    let (rank_w, acc_w, trend_w) = (44., if inner >= 980. { 270. } else { 250. }, if inner >= 760. { 140. } else { 0. });
     let room = inner - rank_w - acc_w - trend_w;
     // (The picked stat's column is wider by its change's badge.)
     const LEAD: f32 = 0.7;
@@ -1972,12 +2129,14 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
         // (Fewer accounts than fit a row share the whole row: a card a third wide beside two empty thirds looked unfinished.)
         let per_row = (1..=3).rev().find(|n| (inner - GAP * (*n as f32 - 1.)) / *n as f32 >= LEAST).unwrap_or(1).min(cards.max(1));
         let card_w = ((inner - GAP * (per_row as f32 - 1.)) / per_row as f32).floor();
+        // Three where two fit: the first has the top row to itself, the other two share the next.
+        let lone = cards == 3 && per_row == 2;
         let mut podium = div().px(px(PAD)).pb(px(PAD)).flex().flex_wrap().gap(px(GAP));
         let still = root.i18n.tv("gs.stillIn", &[("span", &root.tr(SPANS.iter().find(|(s, _)| *s == span).map(|(_, k)| *k).unwrap_or("gs.d1")))]);
         for (i, (user, a)) in shown.iter().take(cards).enumerate() {
             let one = shown_of(root, store, hide, now, *user, a, 40., cx);
             let missing = root.i18n.tv("gs.notReadYet", &[("name", &game_stats::label(trend_name))]);
-            podium = podium.child(leader_card(pics, i + 1, one, trend_name, &extras, span, now, card_w, &root.tr("gs.thisSession"), &missing, &still, cx));
+            podium = podium.child(leader_card(pics, i + 1, one, trend_name, &extras, span, now, if i == 0 && lone { inner.floor() } else { card_w }, &root.tr("gs.thisSession"), &missing, &still, cx));
         }
         block = block.child(podium);
     }
@@ -2045,7 +2204,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                             .flex_col()
                             .gap(px(3.))
                             .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(one.name))
-                            .child(div().flex().items_center().gap(px(8.)).overflow_hidden().child(one.state).child(div().min_w_0().truncate().text_size(px(11.)).text_color(c(MUTED)).child(one.updated))),
+                            .child(div().flex().items_center().gap(px(8.)).overflow_hidden().child(one.state).child(div().min_w_0().truncate().text_size(px(T_XS)).text_color(c(MUTED)).child(one.updated))),
                     ),
                 );
             for (i, (name, _)) in cols.iter().enumerate() {
@@ -2068,7 +2227,7 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
                         .justify_end()
                         .gap(px(8.))
                         .when_some(gain, |d, g| d.child(change_badge(signed(g), if g > 0. { OK } else { BAD })))
-                        .child(div().min_w_0().overflow_hidden().text_size(px(if on { 14. } else { T_M })).line_height(px(18.)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(c(tone)).child(steady_number(words, if on { 14. } else { T_M }, if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }, cx))),
+                        .child(div().min_w_0().overflow_hidden().text_size(px(if on { T_L } else { T_M })).line_height(px(18.)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(c(tone)).child(steady_number(words, if on { T_L } else { T_M }, if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }, cx))),
                 );
             }
             if trend_w > 0. {
@@ -2098,11 +2257,11 @@ fn table(root: &Root, store: &game_stats::Store, rows: &[(i64, &Account)], names
         .text_color(c(MUTED))
         .font_features(tnum())
         .child(div().flex_1().min_w_0().truncate().when(total > 0, |d| d.child(root.i18n.tv("club.showing", &[("a", &n(from)), ("b", &n(to)), ("n", &n(total))]))))
-        .child(IconButton::new(("gs-page", 0usize), "chevronLeft").size(28.).tip(root.tr("rx.prev")).disabled(page == 0).on_click(cx.listener(move |r, _, _, cx| {
+        .child(IconButton::new(("gs-page", 0usize), "chevronLeft").size(H_S).tip(root.tr("rx.prev")).disabled(page == 0).on_click(cx.listener(move |r, _, _, cx| {
             r.farm.page = page.saturating_sub(1);
             cx.notify();
         })))
-        .child(IconButton::new(("gs-page", 1usize), "chevronRight").size(28.).tip(root.tr("rx.next")).disabled(to >= total).on_click(cx.listener(move |r, _, _, cx| {
+        .child(IconButton::new(("gs-page", 1usize), "chevronRight").size(H_S).tip(root.tr("rx.next")).disabled(to >= total).on_click(cx.listener(move |r, _, _, cx| {
             r.farm.page = page + 1;
             cx.notify();
         })));

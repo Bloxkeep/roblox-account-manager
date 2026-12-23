@@ -60,7 +60,7 @@ fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
     ];
     let takes = [FPS_W, 84., 26., 78., group, 92., GAME];
     // (The line's sides, the tick, the face, the name, the button and ⋮, with the gaps between them.)
-    let fixed = 20. + 30. + 46. + name + button + 40. + 28. + gap * 6.;
+    let fixed = 20. + 30. + 46. + name + button + 40. + H_M + gap * 6.;
     let left = |on: &[bool; 7]| width - fixed - on.iter().zip(takes).filter(|(o, _)| **o).map(|(_, w)| w + gap).sum::<f32>();
     for i in 0..on.len() {
         if left(&on) >= STATUS {
@@ -72,7 +72,7 @@ fn cols_of(shown: &[&AccountDto], width: f32, sectioned: bool) -> Cols {
     // (With the game's column, the status keeps its own width and the game takes the rest.)
     // (The status a good part of the two, up to a long state's words; the game the rest.)
     let both = free + GAME;
-    let status = (both * 0.42).clamp(STATUS, 270.).min(free);
+    let status = (both * 0.56).clamp(STATUS, 300.).min(free);
     let (status, game) = if on[6] { (status, Some(both - status)) } else { (free, None) };
     Cols { fps: on[0], pid: on[1], rejoin: on[2], ram: on[3], group: if on[4] { group } else { 0. }, robux: on[5], name, button, gap, sectioned, status, game }
 }
@@ -190,7 +190,7 @@ fn block(root: &Root, id: &'static str, shown: &[&AccountDto], cols: &Cols, cx: 
     let n = shown.len();
     let must = super::revealed_in(root, shown);
     let near = crate::near::Near::new_in(Some(&crate::scrolled::handle("acc-body")), n >= crate::near::ROWS_FROM, id, n, ROW_H, 1., must);
-    let mut list = crate::kit::block_of(R_L + 2., c(RAISED)).w_full().p(px(4.)).flex().flex_col();
+    let mut list = crate::kit::block_of(R_L, c(RAISED)).w_full().p(px(4.)).flex().flex_col();
     list = list.children(near.mark());
     for part in near.parts {
         match part {
@@ -227,6 +227,14 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
     let robux = robux_of(a).map(|r| robux_el(root, &id, r));
     let group = a.group.as_str().to_string();
     let compact_group = !cols.sectioned && cols.group == 0. && !group.is_empty();
+    // What stands beside the name on its line: Main and VNG (their words, 14 inside, 8 before), and the @username's gap.
+    let beside = if compact_group {
+        0.
+    } else {
+        let main = root.tr("card.main");
+        let tags: f32 = [a.is_main.then_some(main.as_str()), (a.realm.as_str() == "vng").then_some("VNG")].into_iter().flatten().map(|t| text_w(cx, t, T_XS, true) + 22.).sum();
+        if tags > 0. { tags + 8. } else { 0. }
+    };
     let ram = local.then(|| ram_mb(root, a, cx)).flatten().map(|m| mb_text(m));
     let pid = local.then(|| pid_el(root, a, cx)).flatten();
     let pick = id.clone();
@@ -293,7 +301,7 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 .id(SharedString::from(format!("row-tick-{id}")))
                 .size(px(22.))
                 .flex_none()
-                .rounded(px(7.))
+                .rounded(px(R_XS))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -321,11 +329,12 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 .when(compact_group, |d| d.flex_col().gap(px(2.)))
                 .when(!compact_group, |d| d.items_baseline().gap(px(8.)))
                 // The name keeps its room and the @username gives way first: both shrinking, a long username cut the
-                // name to one letter ("C…" on a user's real list).
-                .child(div().flex_shrink_0().max_w(px(cols.name)).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(label(a)))
+                // name to one letter ("C…" on a user's real list). It leaves the tags beside it their room: they ran over
+                // the status.
+                .child(div().flex_shrink_0().max_w(px((cols.name - beside).max(40.))).truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(label(a)))
                 // Main and VNG beside the name (in the status they cut its words short); the @username gives way first.
-                .when(!compact_group && a.is_main, |d| d.child(div().flex_none().child(tag(root.tr("card.main"), TEXT_2))))
-                .when(!compact_group && a.realm.as_str() == "vng", |d| d.child(div().flex_none().child(tag("VNG", ONLINE))))
+                .when(!compact_group && a.is_main, |d| d.child(div().flex_none().self_center().child(tag(root.tr("card.main"), TEXT_2))))
+                .when(!compact_group && a.realm.as_str() == "vng", |d| d.child(div().flex_none().self_center().child(tag("VNG", ONLINE))))
                 .when(!compact_group && !a.username.as_str().is_empty(), |d| d.child(div().min_w_0().flex_shrink(1.).truncate().text_size(px(T_S)).text_color(c(MUTED)).child(format!("@{}", a.username.as_str()))))
                 .when(compact_group, |d| d.child(div().flex().min_w_0().items_center().gap(px(5.))
                     .child(div().flex_none().child(icon("users", 11., c(MUTED))))
@@ -346,7 +355,8 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
                 .when(pill, |d| d.child(badge(line.clone(), Tone::Bad)))
                 // The state's dot and words (words in the state's colour only when it isn't fine), then the time.
                 .when(!pill, |d| {
-                    d.child(div().size(px(7.)).flex_none().rounded_full().bg(c(if tone == MUTED { DIM } else { tone })))
+                    // (The dot as the face's own mark: a game on another device is green there, and was grey here.)
+                    d.child(div().size(px(7.)).flex_none().rounded_full().bg(c(if tone == WARN || tone == BAD { tone } else { dot_of(a) })))
                         .child(div().min_w_0().flex_shrink(1.).truncate().text_color(c(if tone == OK || tone == ONLINE { TEXT_2 } else { tone })).child(line))
                 })
                 .when_some(up, |d, t| d.child(div().flex_none().text_color(c(MUTED)).font_features(tnum()).child(t)))
@@ -383,8 +393,8 @@ fn row(root: &Root, a: &AccountDto, cols: &Cols, cx: &mut Context<Root>) -> impl
         })
         // Its button, every line's as wide; then the menu.
         .child(div().w(px(cols.button)).flex_none().flex().justify_end().children(main.filter(|_| !foreign(a)).map(no_pick)))
-        .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "row", 28., cx)))
-        .child(more_button(root, a, "row", 28., cx))
+        .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "row", H_M, cx)))
+        .child(more_button(root, a, "row", H_M, cx))
 }
 
 /// One account in full beside the list (its detail, the line clicked last): the face and name large, its number and
@@ -410,7 +420,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
     let main = action(root, a, "detail", cx);
     let fact = |mark: &'static str, text: String| small_line(mark, text).h(px(22.)).text_size(px(T_M)).text_color(c(TEXT_2));
     let hair = || div().h(px(1.)).flex_none().bg(c(LINE));
-    let panel = crate::kit::block_of(R_L + 2., c(RAISED))
+    let panel = crate::kit::block_of(R_L, c(RAISED))
         .w(px(DETAIL_W))
         .flex_none()
         .relative()
@@ -470,7 +480,7 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 .when_some(ram, |d, r| d.child(fact("chip", r)))
                 .when_some(pid, |d, p| d.child(div().h(px(22.)).flex().items_center().gap(px(6.)).text_size(px(T_M)).child(icon("screens", 12., c(MUTED))).child(p)))
                 // (Not when the state above says it already.)
-                .when(opened != line_said && opened != root.tr("card.never"), |d| d.child(last_line(root, a, opened)))
+                .when(opened != line_said && opened != root.tr("card.never"), |d| d.child(div().flex().child(last_line(root, a, opened))))
                 .when_some(today, |d, t| d.child(fact("calendar", t)))
                 .when_some(note, |d, n| d.child(fact("message", n))),
         )
@@ -501,14 +511,14 @@ pub fn detail(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Div {
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().children(main.filter(|_| !foreign(a)).map(no_pick)))
-                .child(edit_button(root, a, "detail", 34., cx)),
+                .child(edit_button(root, a, "detail", H_M, cx)),
         )
 }
 
 /// The detail's game: what it is in now (or joining), else the last game it played, with the game's wide picture when
 /// Roblox has one and when it was played; for one that never played, a quiet empty box.
 fn game_block(root: &Root, a: &AccountDto, g: Option<&super::ShownGame>, cx: &mut Context<Root>) -> Div {
-    let head = |key: &str| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(root.tr(key).to_uppercase());
+    let head = |key: &str| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr(key));
     let Some(g) = g else {
         return div().flex().flex_col().gap(px(8.)).child(head("acc.lastGame")).child(
             div()
@@ -553,8 +563,8 @@ fn game_block(root: &Root, a: &AccountDto, g: Option<&super::ShownGame>, cx: &mu
                 .items_center()
                 .gap(px(12.))
                 .child(match pic {
-                    Some(p) => img(p).size(px(size)).flex_none().rounded(px(R_S + 2.)).into_any_element(),
-                    None => div().size(px(size)).flex_none().rounded(px(R_S + 2.)).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", (size * 0.45).round(), c(MUTED))).into_any_element(),
+                    Some(p) => img(p).size(px(size)).flex_none().rounded(px(R_M)).into_any_element(),
+                    None => div().size(px(size)).flex_none().rounded(px(R_M)).bg(c(INSET)).flex().items_center().justify_center().child(icon("gamepad", (size * 0.45).round(), c(MUTED))).into_any_element(),
                 })
                 .child(
                     div()

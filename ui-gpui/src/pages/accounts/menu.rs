@@ -492,7 +492,7 @@ pub fn place(root: &Root, a: &AccountDto, button: bool, cx: &mut Context<Root>) 
     let key = SharedString::from(format!("cm-pop-{}-{}", m.id, if button { "b" } else { "p" }));
     let menu = pop(key, m.open, body(root, a, &m, cx));
     Some(match m.at {
-        None => float(PopAt::BelowRight(32.), 2, menu).into_any_element(),
+        None => float(PopAt::BelowRight(H_M + 4.), 2, menu).into_any_element(),
         Some(at) => at_pointer(at, menu),
     })
 }
@@ -515,13 +515,11 @@ fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Statef
         .id(SharedString::from(format!("cm-{}", m.id)))
         .occlude()
         .relative()
-        .w(px(match m.sub { Sub::Main => 260., Sub::Servers => 300., _ => 220. }))
+        .w(px(match m.sub { Sub::Copy => 220., Sub::Servers | Sub::Macro => 300., _ => 260. }))
         .p(px(4.))
-        .rounded(px(R_M))
-        .bg(c(RAISED_2))
+        .rounded(px(R_L))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
-        .shadow_lg()
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         // (No live picture of a Roblox window over it.)
@@ -558,7 +556,7 @@ fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Statef
                         .flex()
                         .flex_col()
                         .child(div().truncate().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(if ids.len() > 1 { root.i18n.tv("stats.accountsN", &[("n", &ids.len().to_string())]) } else { label(a) }))
-                        .child(div().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(if ids.len() > 1 { label(a) } else { format!("@{}", a.username.as_str()) })),
+                        .child(div().truncate().text_size(px(T_S)).text_color(glass_quiet()).child(if ids.len() > 1 { label(a) } else { format!("@{}", a.username.as_str()) })),
                 ),
         ),
         sub => {
@@ -570,7 +568,6 @@ fn body(root: &Root, a: &AccountDto, m: &Menu, cx: &mut Context<Root>) -> Statef
             });
             menu.child(
                 menu_row("cm-back")
-                    .h(px(34.))
                     .gap(px(8.))
                     .text_color(c(TEXT))
                     .font_weight(FontWeight::BOLD)
@@ -604,14 +601,13 @@ fn row(l: Line, cx: &mut Context<Root>) -> impl IntoElement {
         (TEXT, TEXT_2)
     };
     menu_row(l.id)
-        .h(px(32.))
         .gap(px(10.))
         .text_color(c(fg))
         .when(l.off, |d| d.cursor_default())
         .when_some(l.icon, |d, name| d.child(icon(name, 14., c(mark))))
         .child(div().flex_1().min_w_0().truncate().child(l.text))
         .when_some(l.hint, |d, h| {
-            d.child(div().h(px(18.)).px(px(6.)).flex().flex_none().items_center().rounded(px(5.)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(c(MUTED)).child(h))
+            d.child(div().h(px(18.)).px(px(6.)).flex().flex_none().items_center().rounded(px(R_XS)).border_1().border_color(c(LINE)).text_size(px(T_XS)).text_color(glass_quiet()).child(h))
         })
         .when_some(l.tick, |d, t| {
             d.child(div().w(px(16.)).flex_none().flex().items_center().justify_center().map(|d| match t {

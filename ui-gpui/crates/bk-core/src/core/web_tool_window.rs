@@ -6,8 +6,7 @@
 // and let go a while after the window hides.
 //
 // The page and the host talk in the app page's own messages: the page posts { cmd, args } ("ready", "size" with its
-// size in CSS pixels, "act" with what was clicked, "drag" to move the window, "resize" to make it taller or shorter by
-// its bottom edge); the host posts { type: "event", name, data }. The window takes the page's size times its monitor's
+// size in CSS pixels, "act" with what was clicked, "drag" to move the window); the host posts { type: "event", name, data }. The window takes the page's size times its monitor's
 // scale.
 //
 // A C# subclass (MiniWindow, OverlayWindow, Dialog, PanelWindow) is a struct holding a `WebToolWindow` and implementing
@@ -35,7 +34,7 @@ use windows_sys::Win32::{
     UI::{
         Input::KeyboardAndMouse::{ReleaseCapture, SetFocus},
         WindowsAndMessaging::{
-            CS_DROPSHADOW, DefWindowProcW, GetClientRect, HTBOTTOM, HTCAPTION, MA_ACTIVATE, SW_HIDE, SendMessageW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE,
+            CS_DROPSHADOW, DefWindowProcW, GetClientRect, HTCAPTION, MA_ACTIVATE, SW_HIDE, SendMessageW, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE,
             WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCLBUTTONDOWN, WM_QUERYENDSESSION, WM_SIZE,
             WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
@@ -101,6 +100,8 @@ pub trait WebTool: 'static {
     fn on_page_ready(&self) {}
     /// The page's size changed (CSS pixels); `pill`: a panel drawn as its pill.
     fn on_page_size(&self, _css: Size, _pill: bool) {}
+    /// The part of a see-through window its page draws in (PageMsg::Shape).
+    fn on_page_shape(&self, _x: f32, _w: f32) {}
     /// Something clicked on the page.
     fn on_act(&self, act: PageAct);
     /// The page went: hidden, and made again on the next show.
@@ -109,8 +110,6 @@ pub trait WebTool: 'static {
     }
     /// The person moved the window by its page (the move has ended).
     fn on_dragged(&self) {}
-    /// The person sized the window by its page (the sizing has ended).
-    fn on_resized(&self) {}
     /// Dragged onto a monitor of another scale.
     fn on_dpi_changed(&self, new_dpi: u32, suggested: Rect) {
         self.tool().dpi_changed_base(new_dpi, suggested);
@@ -537,6 +536,11 @@ impl WebToolWindow {
         self.child.get() != 0
     }
 
+    /// The page's window (0: none).
+    pub fn page_window(&self) -> isize {
+        self.child.get()
+    }
+
     /// What the page last said it drew, in its own pixels (0 × 0 before it said anything).
     pub fn page_size(&self) -> Size {
         self.page.get()
@@ -691,6 +695,14 @@ impl WebToolWindow {
         }
     }
 
+    /// The page is told that its window stands somewhere else now (ToolEvent::Moved).
+    pub fn page_moved(&self, by: f32) {
+        let id = self.page_id.get();
+        if id != 0 {
+            tool_page::moved(id, by);
+        }
+    }
+
     /// The page takes the keyboard (the window was activated: its keys go to the page, not the window).
     pub fn focus_page(&self) {
         let child = self.child.get();
@@ -731,8 +743,8 @@ impl WebToolWindow {
                     }
                 }
             }
+            PageMsg::Shape { x, w } => owner.on_page_shape(x, w),
             PageMsg::Drag => self.begin_drag(owner),
-            PageMsg::Resize => self.begin_resize(owner),
             PageMsg::Act(act) => owner.on_act(act),
         }
     }
@@ -750,20 +762,6 @@ impl WebToolWindow {
             SendMessageW(hwnd(self.form.handle()), WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
         }
         owner.on_dragged();
-    }
-
-    /// The page's bottom grip pressed: Windows sizes the window by its bottom edge with the pointer, as by a sizing border
-    /// (the window has none: its page fills it). The window's minimum and maximum size hold meanwhile.
-    fn begin_resize(&self, owner: &Rc<dyn WebTool>) {
-        if !self.visible() || !win_form::left_button_down() {
-            return;
-        }
-        // SAFETY: as begin_drag.
-        unsafe {
-            ReleaseCapture();
-            SendMessageW(hwnd(self.form.handle()), WM_NCLBUTTONDOWN, HTBOTTOM as usize, 0);
-        }
-        owner.on_resized();
     }
 
     /// The scale of the monitor the window is on now.

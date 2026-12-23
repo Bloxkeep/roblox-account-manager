@@ -319,7 +319,7 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_col()
         .gap(px(2.))
-        .child(div().text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("find.title")))
+        .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(root.tr("find.title")))
         .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(sub));
     let this = cx.entity().downgrade();
     let current = match root.find.view {
@@ -375,7 +375,7 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
 
     let scroll = root.find.scroll.clone();
     let inner = div().px(px(PAGE_X)).pt(px(22.)).pb(px(32.)).flex().flex_col().gap(px(16.)).child(head).child(body);
-    div().size_full().flex().flex_col().child(crate::scrolled::with_bar("find-body", &scroll, div().id("find-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner)))
+    div().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(crate::scrolled::with_bar("find-body", &scroll, div().id("find-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner)))
 }
 
 /// The search box, the game, fresh bags only, and clearing them.
@@ -404,10 +404,9 @@ fn filter_row(root: &Root, k: &Known, cx: &mut Context<Root>) -> Div {
             .max_h(px(360.))
             .overflow_y_scroll()
             .p(px(4.))
-            .rounded(px(R_M))
-            .bg(c(RAISED))
+            .rounded(px(R_L))
             .border_1()
-            .border_color(c(LINE))
+            .border_color(ca(WHITE, 0.))
             .flex()
             .flex_col()
             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -439,35 +438,66 @@ fn filter_row(root: &Root, k: &Known, cx: &mut Context<Root>) -> Div {
         game = game.child(popup(PopAt::BelowRight(40.), "find-game-pop", open, menu));
     }
     let fresh_on = root.find.fresh;
-    let fresh = tool("find-fresh", None, fresh_on)
-        .child(div().relative().w(px(30.)).h(px(18.)).flex_none().rounded_full().bg(if fresh_on { c(FACE) } else { c(RAISED_2) }).child(
-            div().absolute().top(px(3.)).left(px(if fresh_on { 15. } else { 3. })).size(px(12.)).rounded_full().bg(c(WHITE)),
-        ))
-        .child(root.tr("find.fresh"))
-        .on_click(cx.listener(|r, _, _, cx| {
-            r.find.fresh = !r.find.fresh;
-            r.find.page = 0;
-            cx.notify();
-        }));
-    let any = root.find.game.is_some() || root.find.fresh || root.find.q.as_ref().is_some_and(|e| !input_text(e, cx).trim().is_empty());
-    let clear = any.then(|| {
-        tool("find-clear", None, false).child(root.tr("find.clear")).on_click(cx.listener(|r, _, window, cx| {
-            r.find.game = None;
-            r.find.fresh = false;
-            r.find.picked = None;
-            r.find.page = 0;
-            restart_graph(r);
-            if let Some(e) = r.find.q.clone() {
-                e.update(cx, |s, cx| s.set_value("", window, cx));
-            }
-            cx.notify();
+    let turn = |r: &mut Root, cx: &mut Context<Root>| {
+        r.find.fresh = !r.find.fresh;
+        r.find.page = 0;
+        cx.notify();
+    };
+    let this = cx.entity().downgrade();
+    let fresh = div()
+        .h(px(H_L))
+        .px(px(6.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .child(Switch::new("find-fresh", fresh_on).small().on_toggle(move |_, _, cx| {
+            let _ = this.update(cx, turn);
         }))
-    });
+        .child(
+            div()
+                .id("find-fresh-words")
+                .cursor_pointer()
+                .text_size(px(T_M))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c(if fresh_on { TEXT } else { TEXT_2 }))
+                .child(root.tr("find.fresh"))
+                .on_click(cx.listener(move |r, _, _, cx| turn(r, cx))),
+        );
+    let any = root.find.game.is_some() || root.find.fresh || root.find.q.as_ref().is_some_and(|e| !input_text(e, cx).trim().is_empty());
+    let clear = any.then(|| tool("find-clear", Some("x"), false).child(root.tr("find.clear")).on_click(cx.listener(|r, _, window, cx| clear_all(r, window, cx))));
     div().flex().flex_wrap().items_center().gap(px(8.)).children(search).child(game).child(fresh).children(clear)
 }
 
+/// Every filter off, the words typed emptied.
+fn clear_all(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    r.find.game = None;
+    r.find.fresh = false;
+    r.find.picked = None;
+    r.find.page = 0;
+    restart_graph(r);
+    if let Some(e) = r.find.q.clone() {
+        e.update(cx, |s, cx| s.set_value("", window, cx));
+    }
+    cx.notify();
+}
+
+/// Nothing fits the filters: said in the middle, with the way back to everything.
+fn no_match(root: &Root, cx: &mut Context<Root>) -> Div {
+    div().py(px(56.)).flex().justify_center().child(note_ground(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(14.))
+            .child(crate::pages::release_notes::tile("search", TEXT_2, 48.))
+            .child(div().max_w(px(420.)).text_center().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(root.tr("find.noMatch")))
+            .child(Button::new("find-clear-none", root.tr("find.clear")).small().on_click(cx.listener(|r, _, window, cx| clear_all(r, window, cx)))),
+    ))
+}
+
 fn group_label(text: String) -> Div {
-    div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(text)
+    div().px(px(10.)).pt(px(8.)).pb(px(4.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(text)
 }
 
 fn result_row(id: impl Into<ElementId>) -> Hot {
@@ -535,17 +565,61 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
         in_list = true;
         list = list.child(group_label(root.tr("find.items")));
         // (The same name in two games: the game under each tells them apart.)
+        // The columns: the thing, its kinds, who carries it, how many. A narrow page drops the kinds, then the faces.
+        const FACES: usize = 5;
+        let (kinds_w, faces_w) = (if w >= 900. { (w * 0.26).min(340.) } else { 0. }, if w >= 620. { 150. } else { 0. });
+        let vault: HashMap<i64, &crate::shell::AccountDto> = if faces_w > 0. { root.accounts().iter().map(|v| (farm::user_of(v), v)).collect() } else { HashMap::new() };
         for (i, h) in shown.iter().enumerate() {
-            let pic = pic_of(h, &urls, &shared, 36., cx);
+            let pic = pic_of(h, &urls, &shared, 40., cx);
             let g = k.game(&h.game);
-            let game_line = div().flex().items_center().gap(px(5.)).text_size(px(T_XS)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(div().truncate().child(k.game_name(&h.game)));
+            let game_line = div().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(div().min_w_0().truncate().child(k.game_name(&h.game)));
             let key = (h.game.clone(), h.kind.clone());
+            let kinds = (kinds_w > 0.).then(|| div().w(px(kinds_w)).flex_none().truncate().text_size(px(T_S)).text_color(c(MUTED)).child(variants_words(&all_variants(h))));
+            let faces = (faces_w > 0.).then(|| {
+                let mine: Vec<&&crate::shell::AccountDto> = h.owners.iter().filter_map(|o| vault.get(&o.user)).take(FACES).collect();
+                let more = h.owners.len() - mine.len();
+                div()
+                    .w(px(faces_w))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .children(mine.into_iter().enumerate().map(|(n, v)| div().when(n > 0, |d| d.ml(px(-8.))).child(acc::stacked(v, 26., RAISED, cx))).collect::<Vec<_>>())
+                    .when(more > 0, |d| d.child(div().ml(px(6.)).text_size(px(T_S)).font_weight(FontWeight::MEDIUM).text_color(c(MUTED)).font_features(tnum()).child(format!("+{more}"))))
+            });
             list = list.child(
                 result_row(("find-item", i))
-                    .child(thing_pic(pic, 36., false))
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(kind_words(&h.kind))).child(game_line))
-                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), grade_tone(g))))
-                    .child(div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).font_features(tnum()).child(root.i18n.tv("find.countLine", &[("k", &thousands(h.count as i64)), ("n", &h.owners.len().to_string())])))
+                    .h(px(60.))
+                    .child(thing_pic(pic, 40., false))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(kind_words(&h.kind)))
+                                    .children(h.grade.as_ref().map(|(g, _)| tint_pill(g.clone(), grade_tone(g)).h(px(20.)))),
+                            )
+                            .child(game_line),
+                    )
+                    .children(kinds)
+                    .children(faces)
+                    .child(
+                        div()
+                            .w(px(130.))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap(px(1.))
+                            .child(div().text_size(px(T_SEC)).line_height(px(21.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(h.count as i64)))
+                            .child(div().max_w_full().truncate().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(root.i18n.tv("gs.accountsN", &[("n", &h.owners.len().to_string())]))),
+                    )
                     .on_click(cx.listener(move |r, _, window, cx| open_item(r, key.clone(), window, cx))),
             );
         }
@@ -567,6 +641,8 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
                 let first = games.iter().find(|g| k.size(g, u).is_some()).cloned();
                 list = list.child(
                     result_row(("find-user", i))
+                        // (No bag to open: nothing to press.)
+                        .when(first.is_none(), |d| d.cursor_default().tones(ca(WHITE, 0.), ca(WHITE, 0.)))
                         .child(face)
                         .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).truncate().child(name)).child(
                             div().text_size(px(T_XS)).text_color(c(MUTED)).child(if bag_users.contains(&u) { root.i18n.tv("find.bagsIn", &[("n", &with_bag.to_string())]) } else { root.tr("find.noBagYet") }),
@@ -608,8 +684,7 @@ fn results(root: &Root, k: &Known, items: Vec<Cow<Held>>, q: &str, bag_users: &H
         }
     }
     if !any {
-        in_list = true;
-        list = list.child(div().px(px(10.)).py(px(14.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("find.noMatch")));
+        return no_match(root, cx);
     }
     let pager = crate::pages::pager(root, "find-pager", page, per, items.len(), false, false, |r: &mut Root, p, cx| {
         r.find.page = p;
@@ -658,7 +733,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
         .items_baseline()
         .gap_x(px(12.))
         .gap_y(px(4.))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(root.i18n.tv("find.nItems", &[("n", &thousands(h.count as i64))])))
+        .child(div().text_size(px(T_FIG)).font_weight(FontWeight::BOLD).font_features(tnum()).child(root.i18n.tv("find.nItems", &[("n", &thousands(h.count as i64))])))
         .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("find.inBags", &[("n", &h.owners.len().to_string())])))
         .when(old > 0, |d| d.child(tint_pill(root.i18n.tv("find.oldBags", &[("n", &old.to_string())]), WARN)))
         .child(div().flex_1())
@@ -686,24 +761,26 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
         let playing = k.playing.contains(&(h.game.clone(), u));
         let face = root.accounts().iter().find(|v| farm::user_of(v) == u).map(|v| acc::stacked(v, 34., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 34.).into_any_element());
         let key = h.game.clone();
+        // (The state under the time: side by side the column cut the pill.)
         let when = div()
             .flex()
-            .items_center()
-            .gap(px(8.))
+            .flex_col()
+            .items_start()
+            .gap(px(3.))
             .text_size(px(T_S))
-            .child(div().flex_none().child(crate::time::ago(now - o.at, &root.i18n)))
+            .child(div().max_w_full().truncate().child(crate::time::ago(now - o.at, &root.i18n)))
             .when(playing, |d| d.child(tint_pill(root.tr("find.playing"), OK)))
             .when(!playing && now - o.at > OLD, |d| d.child(tint_pill(root.tr("find.old"), WARN)));
         table = table.child(
             div()
-                .h(px(56.))
+                .h(px(60.))
                 .flex()
                 .items_center()
                 .border_t_1()
                 .border_color(c(LINE))
                 .when(i == 0, |d| d.bg(ca(WHITE, 0.035)))
                 .child(col(c_acc).flex().items_center().gap(px(10.)).child(face).child(div().min_w_0().truncate().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(k.name(u))))
-                .child(col(c_n).flex().justify_end().text_size(px(15.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(o.count as i64)))
+                .child(col(c_n).flex().justify_end().text_size(px(T_H)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(o.count as i64)))
                 .when(!narrow, |d| d.child(col(c_var).truncate().text_size(px(T_S)).text_color(c(TEXT_2)).child(variants_words(&o.variants))))
                 .child(col(c_at).child(when))
                 .child(col(c_btn).flex().justify_end().child(Button::new(("find-open", i), root.tr("find.openBag")).small().on_click(cx.listener(move |r, _, _, cx| {
@@ -731,7 +808,7 @@ fn item_view(root: &Root, k: &Known, h: &Held, w: f32, now: i64, cx: &mut Contex
     });
 
     // (On a block of its own like every page's: words laid straight on a theme's picture are lost in it.)
-    let left = surface().flex_1().min_w_0().p(px(18.)).flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
+    let left = block_of(R_L, c(RAISED)).flex_1().min_w_0().p(px(18.)).flex().flex_col().gap(px(12.)).child(crumbs).child(totals).child(table).children(note);
 
     // (How many and in how many accounts is said over the table beside it.)
     let detail = item_detail(root, k, h, now, false, cx);
@@ -750,7 +827,7 @@ fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, figures: bool, cx: &m
     let game_name = k.game_name(&h.game);
     let g = k.game(&h.game);
     let total_var = all_variants(h);
-    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
+    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(T_GROUP)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
     let oldest = h.owners.iter().filter(|o| now - o.at > OLD).min_by_key(|o| o.at);
     let mut detail = div()
         .flex()
@@ -768,7 +845,7 @@ fn item_detail(root: &Root, k: &Known, h: &Held, now: i64, figures: bool, cx: &m
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child(kind_words(&h.kind)))
+                        .child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).child(kind_words(&h.kind)))
                         .child(div().flex().items_center().gap(px(5.)).text_size(px(T_S)).text_color(c(MUTED)).child(game_pic(g, 14., cx)).child(root.i18n.tv("find.inGame", &[("game", &game_name)])))
                         .children(h.grade.as_ref().map(|(gr, _)| div().flex().child(tint_pill(gr.clone(), grade_tone(gr))))),
                 ),
@@ -801,7 +878,7 @@ const ROW: f32 = 80.;
 const COL_GAP: f32 = 120.;
 const PAD: f32 = 24.;
 /// The window's height the graph doesn't get: the title bar, the page's head, its filters, the path and the buttons.
-const GRAPH_CHROME: f32 = 330.;
+const GRAPH_CHROME: f32 = 392.;
 const ZOOM_MIN: f32 = 0.25;
 const ZOOM_MAX: f32 = 2.5;
 /// The graph's block's padding.
@@ -834,7 +911,7 @@ fn text_w(cx: &App, s: &str, size: f32, bold: bool) -> f32 {
     if s.is_empty() {
         return 0.;
     }
-    let mut f = gpui_kit::font(FONT);
+    let mut f = gpui_kit::font(crate::theme::font_name());
     if bold {
         f.weight = FontWeight::BOLD;
     }
@@ -976,7 +1053,7 @@ fn edge_label(text: String, x: f32, y: f32, w: f32, z: f32) -> Div {
 #[allow(clippy::too_many_arguments)]
 fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Context<Root>) -> Div {
     let Some(centre) = centre(root, all) else {
-        return div().pt(px(40.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("find.noMatch"));
+        return no_match(root, cx);
     };
     let side = w >= SIDE_FROM;
     let room = if side { w - SIDE_W - 20. } else { w };
@@ -1247,7 +1324,7 @@ fn graph_view(root: &Root, k: &Known, all: &Items, w: f32, now: i64, cx: &mut Co
         }));
     // (The path, the graph, its buttons and note on one block like every page's: laid straight on a theme's picture
     // the lines and words were lost in it.)
-    let left_col = surface().w(px(room)).flex_none().min_w_0().p(px(GRAPH_PAD)).flex().flex_col().gap(px(12.)).child(crumbs).child(board).child(controls);
+    let left_col = block_of(R_L, c(RAISED)).w(px(room)).flex_none().min_w_0().p(px(GRAPH_PAD)).flex().flex_col().gap(px(12.)).child(crumbs).child(board).child(controls);
     let detail = node_detail(root, k, all, &sel, &centre, now, cx);
     if side {
         div().flex().gap(px(20.)).items_start().child(left_col).child(block_of(R_L, c(RAISED)).w(px(SIDE_W)).flex_none().p(px(18.)).child(detail))
@@ -1286,7 +1363,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
             cx.notify();
         }))
     });
-    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
+    let tile = |label: String, value: String| div().flex_1().px(px(12.)).py(px(10.)).rounded(px(R_M)).bg(ca(WHITE, 0.05)).flex().flex_col().gap(px(2.)).child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(label)).child(div().text_size(px(T_GROUP)).font_weight(FontWeight::BOLD).font_features(tnum()).child(value));
     let mut out = div().flex().flex_col().gap(px(16.));
     let mut buttons = div().flex().flex_col().gap(px(8.));
     match n {
@@ -1317,7 +1394,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
             let face = root.accounts().iter().find(|v| farm::user_of(v) == *u).map(|v| acc::stacked(v, 56., RAISED, cx).into_any_element()).unwrap_or_else(|| mark_chip("users", MUTED, 56.).into_any_element());
             let games: Vec<(String, Option<usize>)> = k.players.iter().filter(|(_, us)| us.contains(u)).map(|(g, _)| (g.clone(), k.size(g, *u))).collect();
             let bagged = games.iter().filter(|(_, n)| n.is_some()).count();
-            out = out.child(div().flex().items_center().gap(px(12.)).child(face).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.name(*u)))
+            out = out.child(div().flex().items_center().gap(px(12.)).child(face).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(k.name(*u)))
                 .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(if bagged > 0 { root.i18n.tv("find.bagsIn", &[("n", &bagged.to_string())]) } else { root.tr("find.noBagYet") }))));
             let mut list = div().flex().flex_col().gap(px(8.)).child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("find.playedGames")));
             for (g, n) in games.iter().take(10) {
@@ -1338,7 +1415,7 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
         }
         Node::Game(g) => {
             out = out
-                .child(div().flex().items_center().gap(px(12.)).child(game_pic(k.game(g), 56., cx)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(k.game_name(g))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(k.bagged_words(root, g)))))
+                .child(div().flex().items_center().gap(px(12.)).child(game_pic(k.game(g), 56., cx)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(k.game_name(g))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(k.bagged_words(root, g)))))
                 .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(k.things(g) as i64))).child(tile(root.tr("find.tileAccounts"), k.bagged(g).to_string())));
             let key = g.clone();
             buttons = buttons.child(Button::new("find-node-filter", root.tr("find.filterGame")).on_click(cx.listener(move |r, _, _, cx| {
@@ -1352,13 +1429,13 @@ fn node_detail(root: &Root, k: &Known, all: &Items, n: &Node, centre: &Node, now
             let mine: Vec<&Held> = all.iter().filter(|h| h.game == *g && h.group.as_ref() == Some(grp)).map(|h| &**h).collect();
             let count: u32 = mine.iter().map(|h| h.count).sum();
             out = out
-                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("layers", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(grp.clone())).child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(k.game_name(g)))))
+                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("layers", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(grp.clone())).child(div().text_size(px(T_S)).text_color(c(MUTED)).truncate().child(k.game_name(g)))))
                 .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(count as i64))).child(tile(root.tr("find.tileKinds"), thousands(mine.len() as i64))));
         }
         Node::All => {
             let total: usize = k.games.iter().map(|g| k.things(&g.key)).sum();
             out = out
-                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("grid", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).truncate().child(root.tr("find.allGames"))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(games_words(root, all.iter().map(|h| h.game.as_str()).collect::<HashSet<_>>().len())))))
+                .child(div().flex().items_center().gap(px(12.)).child(mark_chip("grid", MUTED, 56.)).child(div().min_w_0().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_H)).font_weight(FontWeight::BOLD).truncate().child(root.tr("find.allGames"))).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(games_words(root, all.iter().map(|h| h.game.as_str()).collect::<HashSet<_>>().len())))))
                 .child(div().flex().gap(px(8.)).child(tile(root.tr("find.tileCount"), thousands(total as i64))));
         }
         Node::More(..) => {}

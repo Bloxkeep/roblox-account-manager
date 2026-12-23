@@ -89,7 +89,6 @@ pub fn render(t: &ToolPage, _window: &mut Window, cx: &mut Context<ToolPage>) ->
         .pr(px(14.))
         .pt(px(14.))
         .pb(px(11.))
-        .bg(ca(tone, 0.065))
         .on_mouse_down(MouseButton::Left, move |_, _, _| link.drag())
         .child(title)
         .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(dialog_x(t.t("common.close"), move |_, _, _| link.act(DialogAct::Cancel))));

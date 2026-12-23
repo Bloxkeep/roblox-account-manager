@@ -31,6 +31,11 @@ use crate::{
 mod corner;
 mod cards;
 mod one_game;
+
+/// A country's name from its two-letter code, in the app's language.
+pub fn country_name(root: &Root, cc: &str) -> String {
+    one_game::country(root, cc)
+}
 mod news;
 mod prices;
 pub(crate) use corner::*;
@@ -151,13 +156,13 @@ fn note_name_w(i: usize, w: f32) {
     });
 }
 
-/// The yellow stepped on toward `to` (left, width) on the soft spring (kit::BOUNCE_SOFT: 260 stiff, 20 damping, a
-/// little past and back); true while it still moves.
+/// The yellow stepped on toward `to` (left, width) on a spring that hardly passes it (past by a tenth of the way, as a
+/// looser one went, it left the chosen pill's icon and first letter outside it); true while it still moves.
 fn slide_to(to: (f32, f32)) -> ((f32, f32), bool) {
     let now = std::time::Instant::now();
     let (mut x, mut w, mut vx, mut vw, at) = SLIDE.with(|s| s.get()).unwrap_or((to.0, to.1, 0., 0., now));
     let dt = now.duration_since(at).as_secs_f32();
-    let moving = spring_step(&mut x, &mut vx, to.0, 260., 20., dt) | spring_step(&mut w, &mut vw, to.1, 260., 20., dt);
+    let moving = spring_step(&mut x, &mut vx, to.0, 260., 28., dt) | spring_step(&mut w, &mut vw, to.1, 260., 28., dt);
     SLIDE.with(|s| s.set(Some((x, w, vx, vw, now))));
     ((x, w), moving)
 }
@@ -228,10 +233,8 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     ];
     let this = cx.entity().downgrade();
     let live = live_part(root, cx);
-    // The capsule is black on every theme (ISLAND): what stands on it is white, whatever the theme's own text colour.
-    // In the theme's text colour the eight icons not chosen were dark on black on a light theme, nothing to see or
-    // aim at (the shots of every theme, 2026-11-18).
-    let on_island = |a: f32| Hsla { a, ..rgb(0xffffff).into() };
+    // (The capsule is of the theme's own shade, and what stands on it of the theme's text.)
+    let on_island = |a: f32| ca(TEXT, a);
     // The chosen view's yellow: one pill under them all that slides (and stretches) to the one chosen, where it was
     // last drawn; it follows as that one opens into its name. Before the first drawing each chosen pill is yellow itself.
     let chosen = items.iter().position(|it| it.0 == root.games.view).unwrap_or(0);
@@ -255,13 +258,14 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
     // the last one's right.)
     let inside = spots.first().zip(spots.last()).map(|(a, b)| (a.0, b.0 + b.1));
     let at = at.map(|(x, w)| match inside {
+        // (Whole at either end: cut short there, it left the last one's icon and first letter outside it.)
         Some((lo, hi)) => {
-            let x = x.max(lo);
-            (x, w.min(hi - x))
+            let w = w.min(hi - lo);
+            (x.min(hi - w).max(lo), w)
         }
         None => (x, w),
     });
-    let slider = at.map(|(x, w)| div().absolute().top(px(4.)).left(px(x)).w(px(w.max(0.))).h(px(32.)).rounded_full().bg(c(FACE)));
+    let slider = at.map(|(x, w)| div().absolute().top(px(4.)).left(px(x)).w(px(w.max(0.))).h(px(H_M)).rounded_full().bg(c(FACE)));
     let sliding = slider.is_some();
     // How much of each pill the yellow lies under now: its icon turns dark as much (iOS's segmented control).
     let under = move |i: usize| -> f32 {
@@ -308,7 +312,7 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                 crate::shell::parts::page_next_frame(window);
             }
         })
-        .id("rbx-view").flex().flex_none().items_center().gap(px(2.)).h(px(40.)).p(px(4.)).rounded_full().bg(c(ISLAND))
+        .id("rbx-view").flex().flex_none().items_center().gap(px(2.)).h(px(H_M + 8.)).p(px(4.)).rounded_full().bg(island_ground())
         .children(slider)
         .children(items.into_iter().enumerate().map(
         move |(i, (view, ic, _words, n, tone, dot))| {
@@ -319,7 +323,7 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
             let o = open.get(i).copied().unwrap_or(if on { 1. } else { 0. });
             let nw = name_w.get(i).copied().unwrap_or(150.);
             hot(("rbx-view", i))
-                .h(px(32.))
+                .h(px(H_M))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -335,7 +339,7 @@ pub fn views(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                     _ => d.tones(on_island(0.), on_island(0.1)).cursor_pointer(),
                 })
                 // (Its icon turns dark as the yellow comes under it, and light again as it leaves.)
-                .child(icon(ic, 16., if sliding { mix(on_island(0.6), crate::theme::on_text(), under(i).clamp(0., 1.)) } else if on { crate::theme::on_text() } else { on_island(0.6) }))
+                .child(icon(ic, 16., if sliding { mix(on_island(0.7), crate::theme::on_text(), under(i).clamp(0., 1.)) } else if on { crate::theme::on_text() } else { on_island(0.7) }))
                 .when(o > 0.002, |d| {
                     // (All out, it takes its own width, which is measured then; on its way, as much of that as it is open.)
                     d.child(div().ml(px(6. * o)).when(!(on && o > 0.999), |d| d.max_w(px(nw * o))).overflow_hidden().whitespace_nowrap().opacity(o).child(name.clone()))
@@ -489,7 +493,7 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     let l = &l;
     let pic = (!l.pic.is_empty()).then(|| crate::images::pic_sq(&l.pic, 24., cx)).flatten();
     let mark = match pic {
-        Some(p) => img(p).size(px(24.)).flex_none().map(|p| if l.round { p.rounded_full() } else { p.rounded(px(6.)) }).into_any_element(),
+        Some(p) => img(p).size(px(24.)).flex_none().map(|p| if l.round { p.rounded_full() } else { p.rounded(px(R_S)) }).into_any_element(),
         // A person without their picture yet: their first letter in a ring, not a coloured icon (it read as a sticker).
         None if l.round => div()
             .size(px(24.))
@@ -522,15 +526,15 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
     let mut part = hot("rbx-live")
         // (The hairline before it takes 13 of the room.)
         .when(room.is_finite(), |d| d.max_w(px(room - 13.)))
-        .h(px(32.))
+        .h(px(H_M))
         .pl(px(4.))
         .pr(px(if join { 3. } else { 12. }))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(9.))
+        .gap(px(8.))
         .rounded_full()
-        .tones(ca(WHITE, 0.), ca(WHITE, 0.06))
+        .tones(ca(WHITE, 0.), ca(WHITE, if act.is_some() && !join { 0.06 } else { 0. }))
         .when(act.is_some() && !join, |d| d.cursor_pointer())
         .child(mark)
         .child(words)
@@ -556,7 +560,7 @@ fn live_part(root: &Root, cx: &mut Context<Root>) -> Option<AnyElement> {
             // As the chosen view's ground in the same capsule (a white pill was the loudest thing on the page).
             hot("rbx-live-join")
                 .ml(px(2.))
-                .h(px(26.))
+                .h(px(H_M - 6.))
                 .px(px(12.))
                 .flex()
                 .items_center()
@@ -1029,13 +1033,13 @@ fn community_panel(root: &Root, group: i64, cx: &mut Context<Root>) -> Option<Di
     let data = p.data.as_ref().unwrap_or(&empty);
     let title = data.name.as_str();
     let head = section_head(if title.is_empty() { root.tr("gp.communityTitle") } else { title.to_string() }, None)
-        .child(IconButton::new("gp-community-close", "x").size(30.).tip(root.tr("common.close")).on_click(cx.listener(|r, _, _, cx| {
+        .child(IconButton::new("gp-community-close", "x").size(H_M).tip(root.tr("common.close")).on_click(cx.listener(|r, _, _, cx| {
             r.games.community = None;
             cx.notify();
         })));
     let state = data.state.as_str();
     let viewer = root.accounts().iter().find(|a| a.id.as_str() == p.viewer).map(crate::pages::accounts::label);
-    let mut panel = surface().p(px(16.)).flex().flex_col().gap(px(9.)).child(head);
+    let mut panel = surface().p(px(16.)).flex().flex_col().gap(px(8.)).child(head);
     if let Some(n) = data.members {
         panel = panel.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(
             root.i18n.tv("gp.communityMembers", &[("n", &thousands(n))])));
@@ -2011,12 +2015,12 @@ fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
         let this = cx.entity();
         cx.defer(move |cx| this.update(cx, |_, cx| cx.notify()));
     }
-    let mut seg = div().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED));
+    let mut seg = div().relative().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(RAISED)).child(flow_from("news-tell-row"));
     for m in ["off", "all", "words"] {
         let game = id.clone();
         seg = seg.child(
             segment(SharedString::from(format!("news-tell-{m}")), mode == m)
-                .h(px(26.))
+                .h(px(H_M - 6.))
                 .px(px(10.))
                 .text_size(px(T_M))
                 .cursor_pointer()
@@ -2033,8 +2037,8 @@ fn alerts(root: &Root, feed: &FeedGameDto, cx: &mut Context<Root>) -> Div {
         .items_center()
         .gap(px(12.))
         .child(div().flex().items_center().gap(px(7.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(icon("bell", 14., c(TEXT_2))).child(root.tr("news.tellMe")))
-        .child(seg)
-        .when(mode == "words", |d| d.child(field(&root.news_words, None).w(px(300.))))
+        .child(seg.child(flow_to()))
+        .when(mode == "words", |d| d.child(field(&root.news_words, None).w(px(300.)).h(px(H_M))))
 }
 
 /// A game's events, asked once its details have named its universe and an account's sign-in is in (Roblox gives
@@ -2083,7 +2087,7 @@ fn code_chip(root: &Root, id: (&'static str, usize), code: &str, works: bool, cx
     div()
         .id(id)
         .flex_none()
-        .h(px(32.))
+        .h(px(H_M))
         .pl(px(12.))
         .pr(px(5.))
         .flex()
@@ -2093,7 +2097,7 @@ fn code_chip(root: &Root, id: (&'static str, usize), code: &str, works: bool, cx
         .when(works, |d| d.bg(ca(FACE, 0.14)).border_1().border_color(ca(FACE, 0.35)).hover(|d| d.bg(ca(FACE, 0.2))))
         .when(!works, |d| d.bg(ca(WHITE, 0.04)).border_1().border_color(ca(WHITE, 0.12)).hover(|d| d.bg(ca(WHITE, 0.08))))
         .cursor_pointer()
-        .text_size(px(T_S + 0.5))
+        .text_size(px(T_M))
         .child(div().text_color(c(MUTED)).child(root.tr("gp.code")))
         .child(
             div()
@@ -2111,7 +2115,7 @@ fn code_chip(root: &Root, id: (&'static str, usize), code: &str, works: bool, cx
                 .rounded_full()
                 .when(works, |d| d.bg(c(FACE)).text_color(c(INK)))
                 .when(!works, |d| d.bg(ca(WHITE, 0.1)).text_color(c(TEXT_2)))
-                .text_size(px(T_XS + 0.5))
+                .text_size(px(T_S))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(root.tr("gp.copy")),
         )
@@ -2124,7 +2128,7 @@ fn code_chip(root: &Root, id: (&'static str, usize), code: &str, works: bool, cx
 
 /// The Codes table's heads, for the expired codes' table under it.
 fn heads_again(root: &Root, col: f32, added: f32, copy: f32) -> Div {
-    let head = |words: String| div().text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(words.to_uppercase());
+    let head = |words: String| div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(words);
     div()
         .flex()
         .items_center()
@@ -2184,12 +2188,12 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(T_M)).text_color(if on { c(FACE) } else { c(MUTED) }).when(!on, |d| d.line_through()).child(copy.clone()))
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(T_M)).text_color(if on { c(TEXT) } else { c(MUTED) }).when(!on, |d| d.line_through()).child(copy.clone()))
                     .when(new, |d| {
-                        d.child(div().flex_none().h(px(20.)).px(px(7.)).flex().items_center().rounded(px(5.)).bg(ca(ONLINE, 0.16)).text_color(c(ONLINE)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("gc.new")))
+                        d.child(div().flex_none().h(px(20.)).px(px(7.)).flex().items_center().rounded(px(R_XS)).bg(ca(ONLINE, 0.16)).text_color(c(ONLINE)).text_size(px(T_XS)).font_weight(FontWeight::SEMIBOLD).child(root.tr("gc.new")))
                     }),
             )
-            .child(div().flex_1().min_w_0().text_size(px(T_M - 0.5)).line_height(px(20.)).text_color(if on { c(TEXT_2) } else { c(MUTED) }).child(code.reward.clone()))
+            .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(20.)).text_color(if on { c(TEXT_2) } else { c(MUTED) }).child(code.reward.clone()))
             .when(dated, |d| d.child(div().w(px(added_w)).flex_none().text_size(px(T_S)).text_color(c(MUTED)).child(added.map(|t| crate::time::ago(now - t, &root.i18n)).unwrap_or_else(|| "—".into()))))
             .child(
                 div().w(px(COPY)).flex_none().flex().justify_end().child(
@@ -2221,10 +2225,10 @@ fn codes_block(root: &Root, place: i64, cx: &mut Context<Root>) -> Option<Div> {
             .cursor_pointer()
             .text_size(px(T_M))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c(FACE))
-            .hover(|d| d.opacity(0.8))
+            .text_color(c(TEXT_2))
+            .hover(|d| d.text_color(c(TEXT)))
             .child(words)
-            .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(FACE)))
+            .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))
             .on_click(cx.listener(move |r, _, _, cx| {
                 f(r);
                 cx.notify();
@@ -2279,7 +2283,7 @@ fn photo_chip(text: String, dot: Option<u32>) -> Div {
         .flex_none()
         .items_center()
         .gap(px(6.))
-        .rounded(px(7.))
+        .rounded(px(R_XS))
         .bg(ca(GROUND, 0.86))
         .text_size(px(T_S))
         .font_weight(FontWeight::SEMIBOLD)
@@ -2412,7 +2416,7 @@ fn ev_clock(root: &Root, secs: i64) -> Div {
             .flex_col()
             .items_center()
             .justify_center()
-            .child(div().text_size(px(19.)).line_height(px(23.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(format!("{n:02}")))
+            .child(div().text_size(px(T_GROUP)).line_height(px(23.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(format!("{n:02}")))
             .child(div().text_size(px(T_XS)).text_color(c(MUTED)).child(root.tr(key)))
     }))
 }
@@ -2500,16 +2504,18 @@ fn events_block(root: &Root, place: i64, width: f32, cx: &mut Context<Root>) -> 
             .flex()
             .flex_col()
             .child(
-                div()
+                // (In a row of its own: the title is as wide as its words, and takes the mouse there alone.)
+                div().flex().child(div()
                     .id(("gp-ev-name", idx))
+                    .min_w_0()
                     .cursor_pointer()
-                    .text_size(px(17.))
+                    .text_size(px(T_SEC))
                     .line_height(px(22.))
                     .font_weight(FontWeight::BOLD)
                     .truncate()
                     .hover(|d| d.text_color(c(FACE)))
                     .on_click(event_page(place, &e.id, cx))
-                    .child(e.title.clone()),
+                    .child(e.title.clone())),
             )
             .when_some(sub, |d, t| d.child(div().mt(px(2.)).text_size(px(T_M)).text_color(c(MUTED)).truncate().child(t)))
             .when_some(about, |d, a| d.child(div().mt(px(8.)).text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).line_clamp(3).child(a)))
@@ -2575,7 +2581,7 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
                 }))
                 .child({
                     let ev_id = ev.id.clone();
-                    Button::new("gp-evd-roblox", r.tr("gp.evOpenRoblox")).icon_end("external").quiet().big().on_click(move |_, _, cx| {
+                    Button::new("gp-evd-roblox", r.tr("gp.evOpenRoblox")).icon_end("external").big().on_click(move |_, _, cx| {
                         let ev_id = ev_id.clone();
                         let _ = go2.update(cx, |r, _| r.send(Cmd::OpenRobloxPage { kind: "event".into(), id: ev_id.to_string() }));
                     })
@@ -2585,8 +2591,8 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(24.)).line_height(px(30.)).font_weight(FontWeight::BOLD).line_clamp(2).child(ev.title.clone()))
-                .when(!ev.sub.is_empty(), |d| d.child(div().mt(px(4.)).text_size(px(T_L)).line_height(px(20.)).text_color(c(TEXT_2)).line_clamp(2).child(ev.sub.clone())))
+                .child(div().text_size(px(T_FIG)).line_height(px(30.)).font_weight(FontWeight::BOLD).child(ev.title.clone()))
+                .when(!ev.sub.is_empty(), |d| d.child(div().mt(px(4.)).text_size(px(T_L)).line_height(px(20.)).text_color(c(TEXT_2)).child(ev.sub.clone())))
                 .child(div().mt(px(8.)).text_size(px(T_M)).text_color(c(TEXT_2)).font_features(tnum()).child(ev_fact("calendar", format!("{} – {}", ev_moment(ev.start), ev_moment(ev.end)))))
                 .child(keys);
             let going = ev.count.map(|n| {
@@ -2601,8 +2607,8 @@ fn open_event(r: &mut Root, place: i64, id: String, window: &mut Window, cx: &mu
                     .justify_center()
                     .gap(px(4.))
                     .child(icon("users", 18., c(FACE)))
-                    .child(div().mt(px(4.)).text_size(px(26.)).line_height(px(30.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(n)))
-                    .child(div().text_size(px(T_XS + 0.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(r.tr("gp.evGoingNow").to_uppercase()))
+                    .child(div().mt(px(4.)).text_size(px(T_STAGE)).line_height(px(30.)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(n)))
+                    .child(div().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(r.tr("gp.evGoingNow")))
             });
             let time = div()
                 .flex_1()

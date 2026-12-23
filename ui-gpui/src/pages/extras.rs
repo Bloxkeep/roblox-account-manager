@@ -33,7 +33,7 @@ pub struct Data {
     error: Option<String>,
     busy: bool,
     /// What's new: the releases before the newest are unfolded.
-    older: bool,
+    shown: usize,
 }
 
 // ───────────────────────── feedback ─────────────────────────
@@ -117,7 +117,7 @@ fn look(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
-    r.extras = Data { fb_open: true, log: true, older: r.extras.older, ..Default::default() };
+    r.extras = Data { fb_open: true, log: true, shown: r.extras.shown, ..Default::default() };
     let hint = r.tr("fb.textPh");
     r.fb_text.update(cx, |st, cx| {
         st.set_value("", window, cx);
@@ -147,13 +147,13 @@ pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
                 .when_some(hint, |d, h| d.child(div().font_weight(FontWeight::NORMAL).text_color(c(MUTED)).child(r.tr(h))))
         };
         // Two answers: a pair to pick from, not a list to open.
-        let mut kind = div().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET));
+        let mut kind = div().relative().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).child(flow_from("fb-kind"));
         for (key, idea) in [("fb.bug", false), ("fb.idea", true)] {
             let this = this.clone();
             kind = kind.child(
                 segment(key, f.idea == idea)
                     .flex_1()
-                    .h(px(28.))
+                    .h(px(H_L - 6.))
                     .px(px(10.))
                     .justify_center()
                     .text_size(px(T_M))
@@ -172,6 +172,7 @@ pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
                     }),
             );
         }
+        kind = kind.child(flow_to());
         let (log, see, cancel, go) = (this.clone(), this.clone(), this.clone(), this.clone());
         let mut body = div()
             .flex()
@@ -191,7 +192,8 @@ pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) 
                 });
                 w.refresh();
             })))
-            .child(div().flex().child(Button::new("fb-look", r.tr("fb.preview")).icon("eye").quiet().small().on_click(move |_, w, cx| {
+            // (Its words start where the lines over it do: the button's own margin hangs out to the left.)
+            .child(div().ml(px(-10.)).flex().child(Button::new("fb-look", r.tr("fb.preview")).icon("eye").quiet().small().on_click(move |_, w, cx| {
                 let _ = see.update(cx, |r, cx| look(r, w, cx));
             })));
         if let Some(text) = &f.preview {
@@ -281,73 +283,6 @@ fn day(date: &str) -> String {
 /// A release's lines in the language shown (English where there is no translation).
 fn pick(en: &[String], own: &[String], vi: bool) -> Vec<String> {
     if vi && !own.is_empty() { own.to_vec() } else { en.to_vec() }
-}
-
-/// "Title: what it does" as its title and its words; a note without a short title before its first ": " is all words.
-fn split_note(note: &str) -> (Option<String>, String) {
-    match note.find(": ") {
-        Some(i) if i > 0 && note[..i].chars().count() <= 60 && !note[..i].contains('.') => {
-            let text = &note[i + 2..];
-            // (Under its own title it starts a sentence: "choose it…" reads "Choose it…".)
-            let mut chars = text.chars();
-            let text = match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => String::new(),
-            };
-            (Some(note[..i].to_string()), text)
-        }
-        _ => (None, note.to_string()),
-    }
-}
-
-/// A kind's notes: a bullet each, its short title (when it has one) before its words. `quiet`: in the second colour
-/// (what was fixed reads after what is new).
-fn notes(items: Vec<String>, quiet: bool) -> Div {
-    let mut list = div().flex().flex_col().gap(px(6.));
-    for note in items {
-        let (title, text) = split_note(&note);
-        list = list.child(
-            div().flex().gap(px(10.)).text_size(px(T_M)).line_height(px(20.))
-                .child(div().mt(px(8.)).size(px(4.)).flex_none().rounded_full().bg(c(if quiet { MUTED } else { TEXT_2 })))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .when_some(title, |d, t| d.child(div().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(t)))
-                        .child(div().text_color(c(if quiet { TEXT_2 } else { TEXT })).child(text)),
-                ),
-        );
-    }
-    list
-}
-
-/// A release's lists: its own lines, then New, Improved, Fixed and Removed, each under its small tag.
-fn release(root: &Root, rel: &ReleaseDto, also: bool) -> Vec<Div> {
-    let vi = root.i18n.vietnamese;
-    let section = |text: Option<String>, tint: Option<u32>, items| {
-        let tag = |title: String| {
-            let (ground, words) = match tint {
-                Some(t) => (ca(t, 0.14), c(t)),
-                None => (ca(WHITE, 0.07), c(TEXT_2)),
-            };
-            div().flex().child(div().h(px(22.)).px(px(10.)).flex().items_center().rounded(px(R_S)).bg(ground).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(words).child(title))
-        };
-        div().flex().flex_col().gap(px(8.)).when_some(text, |d, title| d.child(tag(title))).child(notes(items, tint.is_none()))
-    };
-    let mut out = Vec::new();
-    let own = pick(rel.en.as_deref().unwrap_or_default(), rel.vi.as_deref().unwrap_or_default(), vi);
-    if !own.is_empty() {
-        out.push(section(also.then(|| root.tr("wn.also")), Some(FACE), own));
-    }
-    for (part, k, tint) in [(&rel.new, "new", Some(OK)), (&rel.improved, "improved", Some(ONLINE)), (&rel.fixed, "fixed", None), (&rel.removed, "removed", None)] {
-        let items = part.as_ref().map(|n| pick(&n.en, &n.vi, vi)).unwrap_or_default();
-        if !items.is_empty() {
-            out.push(section(Some(root.tr(&format!("wn.kind.{k}"))), tint, items));
-        }
-    }
-    out
 }
 
 /// Settings' What's new: the app's notes for the version running, or that there are none.
@@ -445,7 +380,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
             .filter(|b| !b.file.is_empty() && b.video.is_none())
             .and_then(|b| crate::scene::thumb_kept(&b.file, b.veil, pw, ph, cx));
         let under = back.as_ref().map_or_else(|| c(RAISED), |b| b.under);
-        let pill = |text: String, bg: Hsla, fg: Hsla| div().px(px(8.)).py(px(2.)).rounded(px(999.)).bg(bg).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(text);
+        let pill = |text: String, bg: Hsla, fg: Hsla| div().px(px(8.)).py(px(2.)).rounded_full().bg(bg).text_size(px(T_S)).line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(text);
         let state_pill = if ready {
             pill(pill_done, rgba_(0x34d399, 0.22), rgb_(0xa7f3d0))
         } else {
@@ -474,7 +409,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(div().text_size(px(24.)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(format!("Bloxkeep {v}")))
+                            .child(div().text_size(px(T_FIG)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(format!("Bloxkeep {v}")))
                             .child(
                                 div()
                                     .flex()
@@ -530,32 +465,35 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
             );
 
         // The notes: two of each group, as tiles.
-        let groups = notes_groups(&u.notes, vi);
-        let kinds = [("new", k_new, 0x34d399u32, 0xa7f3d0u32, "star"), ("improved", k_imp, 0x60a5fa, 0xbfdbfe, "trendUp"), ("fixed", k_fix, 0xfbbf24, 0xfde68a, "wrench")];
+        let list_of = |vi: bool, kind: &str| -> Vec<(String, String)> { notes_groups(&u.notes, vi).into_iter().filter(|(k, _)| *k == kind).flat_map(|(_, l)| l).collect() };
+        let kinds = [("new", k_new), ("improved", k_imp), ("fixed", k_fix)];
         let mut list = div().px(px(24.)).pt(px(18.)).pb(px(20.)).flex().flex_col().gap(px(14.));
         let mut any = false;
-        for (kind, label, tone, soft, glyph) in kinds {
-            let items: Vec<&(String, String)> = groups.iter().filter(|(k, _)| *k == kind).flat_map(|(_, l)| l.iter()).take(2).collect();
+        for (kind, label) in kinds {
+            let (items, english) = (list_of(vi, kind), list_of(false, kind));
             if items.is_empty() {
                 continue;
             }
             any = true;
-            let tiles = items.into_iter().map(|(title, rest)| {
+            let same = items.len() == english.len();
+            let tiles = items.into_iter().enumerate().take(2).map(|(i, (title, rest))| {
+                // (Its emoji from what its English line speaks of, as in What's new.)
+                let said = english.get(i).filter(|_| same).map_or_else(|| title.clone(), |(t, w)| if w.is_empty() { t.clone() } else { format!("{t}: {w}") });
+                let own = super::release_notes::note(&said, "", kind);
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .p(px(10.))
-                    .rounded(px(14.))
-                    .bg(rgba_(0xffffff, 0.05))
+                    .rounded(px(R_L))
+                    .bg(super::release_notes::on_dialog())
                     .min_w_0()
-                    .child(div().size(px(34.)).flex_none().rounded(px(10.)).bg(rgba_(tone, 0.15)).flex().items_center().justify_center().child(icon(glyph, 18., rgb_(tone))))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .min_w_0()
-                            .child(div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).truncate().child(title.clone()))
+                            .child(div().flex().gap(px(6.)).text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(div().min_w_0().truncate().child(title.clone())).when(!own.sign.is_empty(), |d| d.child(div().flex_none().child(own.sign))))
                             .children((!rest.is_empty()).then(|| div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).truncate().child(rest.clone()))),
                     )
             });
@@ -564,11 +502,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .child(div().px(px(8.)).py(px(1.)).rounded(px(6.)).bg(rgba_(tone, 0.15)).text_size(px(T_XS)).line_height(px(16.)).font_weight(FontWeight::BOLD).text_color(rgb_(soft)).child(label.to_uppercase())),
-                    )
+                    .child(div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(label))
                     .child(div().grid().grid_cols(2).gap(px(8.)).children(tiles)),
             );
         }
@@ -580,6 +514,7 @@ pub fn update_ready(r: &mut Root, version: String, window: &mut Window, cx: &mut
             .close_button(false)
             .p_0()
             .gap_0()
+            .rounded(px(R_HERO))
             .w(px(W))
             .centered()
             .entrance(DialogEntrance::FadeSlide)
@@ -645,7 +580,7 @@ pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, c
     if releases.is_empty() {
         return;
     }
-    r.extras.older = false;
+    r.extras.shown = 0;
     // The pictures' files, found once as the box opens (in both languages), not on every drawing of it.
     let files: Vec<[Option<String>; 2]> = releases[0]
         .highlights
@@ -680,8 +615,10 @@ pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, c
     window.open_dialog(cx, move |dialog, window, cx| {
         let Some(root) = this.upgrade() else { return dialog };
         let vi = root.read(cx).i18n.vietnamese;
-        let latest = &releases[0];
-        let highlights = latest.highlights.clone().unwrap_or_default();
+        let at = root.read(cx).extras.shown.min(releases.len() - 1);
+        let rel = &releases[at];
+        // (Its features have their pictures and demos while it is the newest; an older one's lists say it all.)
+        let highlights = rel.highlights.clone().filter(|_| at == 0).unwrap_or_default();
         // Each feature's picture or demo, in the app's language (loaded as the box shows; the box draws again then),
         // with its shape: drawn whole at the card's width, never cut to a strip (review 9.1).
         let pictures: Vec<Option<(std::sync::Arc<Image>, f32)>> = highlights
@@ -694,13 +631,11 @@ pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, c
                 Some((p, shape))
             })
             .collect();
-        let has_pictures = files.iter().any(|f| f[usize::from(vi)].is_some());
-        // (A reading column, as the mock-up: 560 of words, wider only for its pictures.)
-        let wide = (f32::from(window.viewport_size().width) - 40.).clamp(320., if has_pictures { 680. } else { 560. });
+        let wide = (f32::from(window.viewport_size().width) - 40.).clamp(320., 700.);
+        let inner = wide - 48.;
         let r = root.read(cx);
-        let older = &releases[1..];
-        let when = day(&latest.date);
-        let mut body = div().flex().flex_col().gap(px(16.));
+        let when = day(&rel.date);
+        let mut body = div().flex().flex_col().gap(px(20.));
         for (i, h) in highlights.iter().enumerate() {
             let words = pick(&h.en, &h.vi, vi);
             let (title, text, button) = (words.first().cloned().unwrap_or_default(), words.get(1).cloned().unwrap_or_default(), words.get(2).cloned().unwrap_or_default());
@@ -712,93 +647,75 @@ pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, c
                 .and_then(|c| c[usize::from(vi)].clone())
                 .filter(|(path, _)| !failed.borrow().contains(path))
                 .map(|(_, v)| (v, picture.as_ref().map(|(_, shape)| *shape).unwrap_or(16. / 10.)));
-            // Its name and words, then its picture or clip whole at the card's width, then its button. (The picture used to
-            // lead; after a feature without one it read as the one above's.)
-            let words = div().min_w_0().flex().flex_col().items_start().gap(px(6.))
-                .child(div().text_size(px(T_GROUP)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(text));
+            // A card: its picture or clip whole across the top, then its name and words, and its button.
+            let en = h.en.first().map(String::as_str).unwrap_or_default();
+            let own = super::release_notes::note(en, "", "new");
             body = body.child(
-                div().flex().flex_col().items_start().gap(px(12.))
-                    .child(words)
-                    .when_some(clip.clone(), |d, (video, shape)| {
-                        d.child(div().w_full().aspect_ratio(shape).rounded(px(R_M)).border_1().border_color(c(LINE)).bg(c(GROUND)).overflow_hidden().child(video))
-                    })
-                    .when_some(picture.filter(|_| clip.is_none()), |d, (p, shape)| {
-                        d.child(div().w_full().aspect_ratio(shape).rounded(px(R_M)).border_1().border_color(c(LINE)).bg(c(GROUND)).overflow_hidden()
-                            .child(img(p).size_full().object_fit(ObjectFit::Contain)))
-                    })
-                    .when(!target.is_empty() && !button.is_empty(), |d| {
-                        d.child(Button::new(("wn-go", i), button).icon_end("chevronRight").small().on_click(move |_, w, cx| {
-                            w.close_dialog(cx);
-                            let _ = go.update(cx, |r, cx| {
-                                go_to(r, &target);
-                                cx.notify();
-                            });
-                        }))
-                    }),
+                div().rounded(px(R_L)).bg(super::release_notes::on_dialog()).flex().flex_col()
+                    .when_some(clip.clone(), |d, (video, shape)| d.child(div().w_full().aspect_ratio(shape).rounded_t(px(R_L)).overflow_hidden().child(video)))
+                    .when_some(picture.filter(|_| clip.is_none()), |d, (p, shape)| d.child(img(p).w_full().h(px(inner / shape)).rounded_t(px(R_L)).object_fit(ObjectFit::Cover)))
+                    .child(
+                        div().p(px(16.)).flex().items_start().gap(px(14.))
+                            .child(
+                                div().min_w_0().flex_1().flex().flex_col().items_start()
+                                    .child(div().text_size(px(T_GROUP)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(super::release_notes::signed(&title, own.sign)))
+                                    .child(div().mt(px(4.)).text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(text))
+                                    .when(!target.is_empty() && !button.is_empty(), |d| {
+                                        d.child(div().mt(px(12.)).child(Button::new(("wn-go", i), button).icon_end("chevronRight").small().on_click(move |_, w, cx| {
+                                            w.close_dialog(cx);
+                                            let _ = go.update(cx, |r, cx| {
+                                                go_to(r, &target);
+                                                cx.notify();
+                                            });
+                                        })))
+                                    }),
+                            ),
+                    ),
             );
         }
-        for part in release(r, latest, !highlights.is_empty()) {
+        let signs: Vec<&'static str> = highlights.iter().map(|h| super::release_notes::note(h.en.first().map(String::as_str).unwrap_or_default(), "", "new").sign).collect();
+        for part in super::release_notes::release(r, rel, &signs, inner) {
             body = body.child(part);
         }
-        // (Older versions fold from the foot, beside Got it.)
-        let open = r.extras.older;
-        let fold = this.clone();
-        let n = older.len() as i64;
-        let older_fold = (!older.is_empty()).then(|| {
-            focusable(div().id("wn-older"))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(T_M))
-                .text_color(c(TEXT_2))
-                .cursor_pointer()
-                .hover(|st| st.text_color(c(TEXT)))
-                .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))
-                .child(r.i18n.tv("wn.olderN", &[("n", &n.to_string())]))
-                .on_click(move |_, w, cx| {
-                    let _ = fold.update(cx, |r, _| r.extras.older = !r.extras.older);
-                    w.refresh();
-                })
+        // The versions before it, in a row under the head: the one read is chosen there.
+        let versions = (releases.len() > 1).then(|| {
+            div().px(px(24.)).pb(px(12.)).child(
+                div().id("wn-versions").relative().h(px(H_M)).p(px(2.)).flex().gap(px(2.)).rounded(px(R_S)).bg(c(INSET)).overflow_x_scroll()
+                    .child(flow_from("wn-versions-mark"))
+                    .children(releases.iter().enumerate().map(|(i, rel)| {
+                        let turn = this.clone();
+                        segment(("wn-version", i), i == at).h(px(H_M - 4.)).px(px(11.)).text_size(px(T_S)).font_features(tnum()).child(rel.version.clone()).when(i != at, |d| {
+                            d.on_click(move |_, w, cx| {
+                                let _ = turn.update(cx, |r, _| r.extras.shown = i);
+                                w.refresh();
+                            })
+                        })
+                    }))
+                    .child(flow_to()),
+            )
         });
-        if !older.is_empty() {
-            if open {
-                for rel in older {
-                    body = body.child(
-                        div()
-                            .pt(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(rel.version.clone()))
-                            .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(day(&rel.date))),
-                    );
-                    for part in release(r, rel, false) {
-                        body = body.child(part);
-                    }
-                }
-            }
-        }
         let star = this.clone();
-        // The head: what this is, its version and day, the × at its end.
-        let version = if when.is_empty() { r.i18n.tv("wn.version", &[("v", &latest.version)]) } else { format!("{}, {when}", r.i18n.tv("wn.version", &[("v", &latest.version)])) };
-        let head = div().w_full().px(px(22.)).pt(px(20.)).pb(px(14.)).flex().items_center().gap(px(12.))
-            .child(div().size(px(40.)).flex_none().rounded(px(R_M)).bg(ca(FACE, 0.14)).flex().items_center().justify_center().child(icon("news", 20., c(FACE))))
-            .child(div().min_w_0().flex_1().flex().flex_col().gap(px(2.))
-                .child(div().text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(r.tr("wn.title")))
-                .child(div().text_size(px(T_M)).font_weight(FontWeight::NORMAL).text_color(c(TEXT_2)).child(version)))
-            .child(dialog_x(r.tr("common.close"), |_, w, cx| w.close_dialog(cx)));
+        // The head: Bloxkeep's own logo, the version large and its day, the × at its end.
+        let head = div().w_full().flex().flex_col()
+            .child(div().w_full().pl(px(24.)).pr(px(14.)).pt(px(20.)).pb(px(14.)).flex().items_center().gap(px(14.))
+                .child(div().size(px(44.)).flex_none().child(crate::crisp::mark(44.)))
+                .child(div().min_w_0().flex_1().flex().flex_col()
+                    .child(div().text_size(px(T_FIG)).line_height(px(27.)).font_weight(FontWeight::BOLD).text_color(c(TEXT)).truncate().child(r.tr("wn.title")))
+                    .child(div().text_size(px(T_M)).line_height(px(19.)).font_weight(FontWeight::NORMAL).text_color(c(TEXT_2)).child(if when.is_empty() { r.i18n.tv("wn.version", &[("v", &rel.version)]) } else { format!("{}, {when}", r.i18n.tv("wn.version", &[("v", &rel.version)])) })))
+                .child(div().self_start().child(dialog_x(r.tr("common.close"), |_, w, cx| w.close_dialog(cx)))))
+            .children(versions);
         dialog.close_button(false).p_0().gap_0().title(head)
             .w(px(wide))
             .centered()
             .entrance(DialogEntrance::FadeSlide)
-            .child(dialog_body(body))
+            .rounded(px(R_HERO))
+            // (Each version's own place in it: another one is read from its top.)
+            .child(div().id(("wn-body", at)).child(dialog_body(body)))
             .footer(dialog_foot()
-                .children(older_fold)
-                .child(div().flex_1())
                 .child(Button::new("wn-star", r.tr("star.open")).icon("star").quiet().small().on_click(move |_, _, cx| {
                     let _ = star.update(cx, |r, _| r.send(Cmd::OpenGitHub));
                 }))
+                .child(div().flex_1())
                 .child(Button::new("wn-ok", r.tr("wn.ok")).primary().on_click(|_, w, cx| w.close_dialog(cx))))
     });
 }

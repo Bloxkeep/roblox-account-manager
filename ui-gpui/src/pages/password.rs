@@ -367,13 +367,13 @@ fn block(el: impl IntoElement) -> Div {
 /// The wide yellow button of a screen; with a request on its way it waits (a spinner) and takes no click.
 fn main_button(id: &'static str, label: String, off: bool, busy: bool) -> Stateful<Div> {
     focusable(div().id(id))
-        .h(px(40.))
+        .h(px(H_XL))
         .w_full()
         .flex()
         .items_center()
         .justify_center()
         .gap(px(8.))
-        .rounded(px(R_M + 1.))
+        .rounded(px(R_M))
         .bg(c(FACE))
         .text_color(c(INK))
         .text_size(px(T_L))
@@ -485,11 +485,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             Step::TwoStep => {
                 body = body.child(badge("shieldCheck", r.tr("pw.twoTitle"), r.i18n.tv("pw.twoLead", &[("name", &p.user)])));
                 if p.methods.len() > 1 {
-                    let mut tabs = div().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET));
+                    let mut tabs = div().relative().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).child(flow_from("pw-ways"));
                     for m in p.methods.clone() {
                         let this = this.clone();
                         let on = p.method == m;
-                        tabs = tabs.child(segment(SharedString::from(format!("pw-m-{m}")), on).flex_1().h(px(28.)).justify_center().text_size(px(T_M)).cursor_pointer().child(r.tr(label_of(&m))).on_click(move |_, w, cx| {
+                        tabs = tabs.child(segment(SharedString::from(format!("pw-m-{m}")), on).flex_1().h(px(H_L - 6.)).justify_center().text_size(px(T_M)).cursor_pointer().child(r.tr(label_of(&m))).on_click(move |_, w, cx| {
                             let m = m.clone();
                             let _ = this.update(cx, |r, cx| {
                                 r.pwl.err = None;
@@ -509,7 +509,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             w.refresh();
                         }));
                     }
-                    body = body.child(tabs);
+                    body = body.child(tabs.child(flow_to()));
                 }
                 body = body.child(div().flex().flex_col().gap(px(6.)).child(label("pw.code")).child(field(&r.pl_code, None)));
                 let typed = r.pl_code.read(cx).value().to_string();
@@ -543,10 +543,10 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                     .child(div().flex().justify_center().child(back));
             }
             Step::Login => {
-                let mut realm = div().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET));
+                let mut realm = div().relative().flex().gap(px(2.)).p(px(3.)).rounded(px(R_M)).bg(c(INSET)).child(flow_from("pw-realm"));
                 for (words, vng) in [("Roblox", false), ("Roblox VNG", true)] {
                     let this = this.clone();
-                    realm = realm.child(segment(words, p.vng == vng).flex_1().h(px(28.)).justify_center().text_size(px(T_M)).cursor_pointer().child(words).on_click(move |_, w, cx| {
+                    realm = realm.child(segment(words, p.vng == vng).flex_1().h(px(H_L - 6.)).justify_center().text_size(px(T_M)).cursor_pointer().child(words).on_click(move |_, w, cx| {
                         let _ = this.update(cx, |r, cx| {
                             // (The answer on its way is for the realm it was sent to.)
                             if !r.pwl.pending && r.pwl.vng != vng {
@@ -559,14 +559,14 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         w.refresh();
                     }));
                 }
-                body = body.child(realm);
+                body = body.child(realm.child(flow_to()));
                 if !p.added.is_empty() {
                     let done = this.clone();
                     let names = p.added.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>().join(", ");
                     body = body.child(
                         div()
                             .px(px(12.))
-                            .py(px(9.))
+                            .py(px(8.))
                             .rounded(px(R_M))
                             .bg(ca(OK, 0.12))
                             .flex()
@@ -591,7 +591,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         .items_center()
                         .gap(px(12.))
                         .cursor_pointer()
-                        .child(div().size(px(36.)).flex_none().rounded(px(R_M)).border_1().border_color(ca(WHITE, 0.14)).flex().items_center().justify_center().child(icon("qr", 20., c(TEXT))))
+                        .child(div().size(px(36.)).flex_none().rounded(px(R_S)).border_1().border_color(ca(WHITE, 0.14)).flex().items_center().justify_center().child(icon("qr", 20., c(TEXT))))
                         .child(
                             div()
                                 .min_w_0()
@@ -631,7 +631,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             }))
                             .child(
                             field(&r.pl_pass, Some("lock")).w_full().when(p.err.is_some(), |d| d.border_color(ca(BAD, 0.55))).child(
-                                IconButton::new("pw-eye", if p.shown { "eyeOff" } else { "eye" }).size(30.).tip(r.tr(if p.shown { "lock.hidePw" } else { "lock.showPw" })).on_click(move |_, w, cx| {
+                                IconButton::new("pw-eye", if p.shown { "eyeOff" } else { "eye" }).size(H_S).tip(r.tr(if p.shown { "lock.hidePw" } else { "lock.showPw" })).on_click(move |_, w, cx| {
                                     let _ = eye.update(cx, |r, cx| {
                                         r.pwl.shown = !r.pwl.shown;
                                         let masked = !r.pwl.shown;
@@ -665,7 +665,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                             hot(name)
                                 .flex_1()
                                 .min_w_0()
-                                .min_h(px(40.))
+                                .min_h(px(H_L))
                                 .py(px(4.))
                                 .px(px(12.))
                                 .rounded(px(R_M))
@@ -674,7 +674,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                                 .edge(c(LINE), ca(WHITE, 0.17))
                                 .flex()
                                 .items_center()
-                                .gap(px(9.))
+                                .gap(px(8.))
                                 .cursor_pointer()
                                 .child(icon(ic, 15., c(TEXT_2)))
                                 .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(17.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(r.tr(key)))
@@ -693,7 +693,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         .px(px(28.))
                         .pt(px(14.))
                         .flex()
-                        .gap(px(9.))
+                        .gap(px(8.))
                         .border_t_1()
                         .border_color(c(LINE))
                         .text_size(px(T_S))

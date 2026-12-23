@@ -15,6 +15,8 @@ use crate::ask::answer;
 pub use bk_base::state::{AccountDto, State as CoreState};
 
 pub mod capsule;
+pub mod fly;
+mod launch_form;
 pub mod parts;
 
 use crate::{
@@ -111,6 +113,8 @@ pub struct Root {
     pub i18n: I18n,
     /// The faces of the core's small windows (mini window, dialogs, macro panels, overlays): toolpage.rs.
     pub tool_pages: crate::toolpage::Pages,
+    /// The glass widgets on the desktop (widgets.rs).
+    pub widgets: crate::widgets::Widgets,
     /// The app's state (AppController.BuildState) as it sent it last, without its accounts (`account_list`): the same
     /// value `app_state` holds. Read here where nothing is drawn (commands, events) and in the pages' helpers; a part
     /// reads `state_in`, so that GPUI draws it again when it changes.
@@ -146,8 +150,8 @@ pub struct Root {
     /// Follow Wallpaper Engine was just turned on (its switch): the wallpaper is taken at once, whatever the theme.
     pub we_wake: bool,
     pub toast: Option<(String, String)>,
-    /// The status bar's pill opened into its card (capsule.rs), if one is.
-    pub pill: Option<capsule::Pill>,
+    /// The status bar's pills out of the bar, and the launch the left one shows (shell/fly.rs).
+    pub fly: fly::Fly,
     /// The tray icon's panel and menu, in a window of their own once first opened (tray.rs).
     pub tray: Option<WindowHandle<crate::tray::Tray>>,
     /// The notice last shown and the count it came with (drawn while it leaves), and how many were said so far.
@@ -851,6 +855,7 @@ impl Root {
             link: None,
             i18n,
             tool_pages: Default::default(),
+            widgets: Default::default(),
             state: std::rc::Rc::new(CoreState::default()),
             app_state: cx.new(|_| AppState(std::rc::Rc::new(CoreState::default()))),
             got_state: false,
@@ -868,7 +873,7 @@ impl Root {
             gpv: Default::default(),
             easy: Default::default(),
             toast: None,
-            pill: None,
+            fly: Default::default(),
             tray: None,
             toast_was: Default::default(),
             toast_n: 0,
@@ -1309,9 +1314,10 @@ impl Root {
                         if r.frame.with_side {
                             App::notify(cx, p.side.entity_id());
                         }
-                        if r.pill == Some(capsule::Pill::Left) {
-                            App::notify(cx, p.over.entity_id());
-                        }
+                    }
+                    // (…and the windows' form, how long each has been open.)
+                    if r.fly.shows(capsule::Pill::Left) && !r.fly.launching() {
+                        r.over_changed(cx);
                     }
                     // (…and every 15 s, Home's lines that say when ("4 min ago", a preset's next run), right within 15 s.)
                     if r.page == Page::Home
@@ -1338,6 +1344,9 @@ impl Root {
                         && bar_line_moved(r.music(cx).as_ref())
                     {
                         App::notify(cx, p.status.entity_id());
+                        if r.fly.out(capsule::Pill::Music) {
+                            r.over_changed(cx);
+                        }
                     }
                 });
                 if alive.is_err() {
@@ -1398,6 +1407,13 @@ impl Root {
             // frame, most of which only move what motion.rs paints.
             let me = cx.entity();
             cx.observe_in(&me, window, |r, _, window, cx| r.settle(window, cx)).detach();
+            // (Alt+Tab with a status-bar pill in hand: the window hears nothing more of the mouse.)
+            cx.observe_window_activation(window, |r: &mut Root, window, cx| {
+                if !window.is_window_active() {
+                    r.pill_lost(cx);
+                }
+            })
+            .detach();
             // A dialog opened or closed (the window's root holds them, and is told when they change).
             if let Some(Some(base)) = window.root::<gpui_kit::base::Root>() {
                 cx.observe_in(&base, window, |r, _, window, cx| r.tell_busy(window, cx)).detach();
@@ -1452,7 +1468,15 @@ impl Root {
             self.shot_asked = true;
             // BLOXKEEP_SHOT_ASK=1: a hidden shot opens with a question, to see the box (=multi: the Multi-Roblox one).
             if let Ok(which) = std::env::var("BLOXKEEP_SHOT_ASK") {
-                cx.defer_in(window, move |r, window, cx| Self::shot_ask(r, which, window, cx));
+                // (BLOXKEEP_SHOT_ASK_AT=<ms>: that long after the start, in the middle of what the clip does.)
+                let after = std::env::var("BLOXKEEP_SHOT_ASK_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                cx.spawn_in(window, async move |this, cx| {
+                    if after > 0 {
+                        cx.background_executor().timer(Duration::from_millis(after)).await;
+                    }
+                    let _ = this.update_in(cx, |r, window, cx| Self::shot_ask(r, which, window, cx));
+                })
+                .detach();
             }
         }
         // The opening is this window's from its first frame (start_layer, entrance.rs): bricks fall onto the ground the
@@ -1642,7 +1666,12 @@ impl Root {
     /// app.js's syncBusy: something typed in a form would be lost to an update's restart, so it waits. Told when a
     /// dialog opens or closes, and when Root's data changes (a preset's or a macro's form).
     fn tell_busy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let busy = window.has_active_dialog(cx) || self.auto.form.is_some() || self.auto.macro_form.is_some();
+        let asked = window.has_active_dialog(cx);
+        if asked {
+            // (A dialog over the app in the middle of a pill's way: the pill is put down where it is, under it.)
+            self.pill_lost(cx);
+        }
+        let busy = asked || self.auto.form.is_some() || self.auto.macro_form.is_some();
         if busy != self.busy_told {
             self.busy_told = busy;
             self.send(Cmd::PageBusy { busy });
@@ -1687,6 +1716,8 @@ impl Root {
                 self.news_words.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 let p = self.i18n.t("in.say");
                 self.chat_box.update(cx, |s, cx| s.set_placeholder(p, window, cx));
+                let p = self.tr("pf.emoji.find");
+                self.pf_emoji_find.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 let p = self.i18n.t("shop.find");
                 self.shop_search.update(cx, |s, cx| s.set_placeholder(p, window, cx));
                 let p = self.i18n.t("ps.namePlaceholder");
@@ -1749,6 +1780,8 @@ impl Root {
         pages::friends::follow_feeds(self, cx);
         // (The first question's auto-rejoin, put on the first accounts once they are here.)
         pages::home::setup_follow(self, cx);
+        // (The widgets on the desktop, whether this window is seen or not: what they show comes with each state.)
+        self.follow_widgets(cx);
         // The theme it says is in use (Settings › Appearance): its colours, and the picture behind the window.
         crate::theme::follow(&self.state, cx);
         if !self.locked() {
@@ -2272,7 +2305,7 @@ impl Root {
         #[cfg(feature = "shot")]
         if let Ok(place) = std::env::var("BLOXKEEP_SHOT_CLIP").map(|p| p.parse::<i64>().unwrap_or(0)) {
             if pages::clips::resting(self) != Some(place) {
-                pages::clips::hover(self, place, true, None, cx);
+                pages::clips::hover(self, (place, "".into()), true, None, cx);
             }
         }
         // BLOXKEEP_SHOT_TOAST="words": a notice set the way a page sets one (straight into `toast`, no timer of its
@@ -2631,10 +2664,13 @@ impl Root {
             Tray(view) => crate::tray::show(self, *view, cx),
             ToolPage(page) => crate::toolpage::on_event(&mut self.tool_pages, &self.i18n, page, cx),
             event @ (MacroRecorded { .. } | MacroSeen { .. } | OnGameEdit(_)) => pages::macro_form::on_event(self, event, window, cx),
-            Metrics(data) => self.metrics.update(cx, |m, cx| {
-                m.0 = std::rc::Rc::new(*data);
-                cx.notify();
-            }),
+            Metrics(data) => {
+                self.metrics.update(cx, |m, cx| {
+                    m.0 = std::rc::Rc::new(*data);
+                    cx.notify();
+                });
+                crate::widgets::load_came(self, cx);
+            }
             FeedCards(cards) => {
                 self.games.cards = Some(cards);
                 cx.notify();
@@ -2846,6 +2882,21 @@ impl Root {
         self.played_ver = self.played_ver.wrapping_add(1);
     }
 
+    /// The widgets told of a new state, and what only they ask for while this window is away (the games played, their
+    /// pictures) asked for.
+    fn follow_widgets(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "shot")]
+        crate::widgets::measure(self, cx);
+        if crate::widgets::on() && !self.locked() {
+            if let Some(link) = self.link.clone() {
+                self.want_play_history(&link, cx);
+            }
+            let places = crate::pages::home::game_library(self, false).iter().map(|g| g.place).collect();
+            self.want_looks(places, cx);
+        }
+        crate::widgets::follow(self, cx);
+    }
+
     fn want_play_history(&mut self, link: &crate::link::Link, cx: &mut Context<Self>) {
         let revision = self.metrics(cx).play_revision;
         if self.played_pending || self.played_at.is_some_and(|(at, last_revision)| {
@@ -2870,6 +2921,7 @@ impl Root {
                     pages::games::set_play_history(r, raw);
                     let places: Vec<i64> = crate::pages::accounts::last_games(r).values().map(|g| g.0).collect();
                     r.want_looks(places, cx);
+                    crate::widgets::follow(r, cx);
                 }
                 cx.notify();
             });
@@ -2894,6 +2946,7 @@ impl Root {
             let missed: Vec<i64> = asked.into_iter().filter(|p| !got.contains_key(p)).collect();
             let _ = this.update(cx, |r, cx| {
                 r.looks.extend(got);
+                crate::widgets::follow(r, cx);
                 cx.notify();
             });
             if !missed.is_empty() {
@@ -2962,6 +3015,7 @@ impl Root {
                 // (Refused: the rest are left, as before.)
                 Ok(Err(e)) => {
                     r.toast = Some((e.to_string(), "error".into()));
+                    crate::widgets::answered(r);
                     Vec::new()
                 }
                 Err(_) => Vec::new(),
@@ -3250,13 +3304,30 @@ impl Root {
         let tick = std::rc::Rc::new(std::cell::Cell::new(false));
         window.open_dialog(cx, move |dialog, _, _| {
             let (this, yes, tick, ticked) = (this.clone(), yes.clone(), tick.clone(), tick.clone());
+            // (What the question lists, its "• " lines, on a card under its words, a row each.)
+            let (listed, said): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.trim_start().starts_with("• "));
+            let text = said.join("\n");
+            let list = (!listed.is_empty()).then(|| {
+                div().px(px(14.)).py(px(4.)).rounded(px(R_L)).bg(pages::release_notes::on_dialog()).flex().flex_col().children(listed.iter().enumerate().map(|(i, l)| {
+                    div()
+                        .py(px(8.))
+                        .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
+                        .text_size(px(T_M))
+                        .line_height(px(19.))
+                        .text_color(c(TEXT))
+                        .child(l.trim_start().trim_start_matches("• ").to_string())
+                }))
+            });
             let body = div()
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(div().flex().gap(px(10.)).items_start()
+                .child(div().flex().gap(px(12.)).items_start()
                     .when(danger, |d| d.child(crate::kit::mark_chip("alert", BAD, 32.)))
-                    .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(text.clone())))
+                    // (As tall as the mark at least, its words in the middle: one line stood above the mark's middle.)
+                    .child(div().flex_1().min_w_0().when(danger, |d| d.min_h(px(32.))).flex().items_center()
+                        .child(div().w_full().text_size(px(T_M)).line_height(px(21.)).text_color(c(TEXT_2)).child(text))))
+                .children(list)
                 .when(remember.is_some(), |d| {
                     d.child(div().w_full().flex().child(Check::new("ask-again", ticked.get()).label(again.clone()).on_toggle(move |on, w, _| {
                         ticked.set(*on);
@@ -3360,6 +3431,7 @@ impl Root {
         };
         let cmd = cmd.forced(force);
         let sent = cmd.clone();
+        self.launch_asked(&cmd);
         cx.spawn(async move |this, cx| {
             if let Some((ids, place, pick)) = privacy {
                 let got = crate::pages::game_privacy::apply(link.clone(), ids, place, pick).await;
@@ -3372,8 +3444,12 @@ impl Root {
                     Ok(Ok(v)) => {
                         r.launch_done(cmd, v, Vec::new());
                     }
-                    Ok(Err(e)) => r.toast = Some((e.to_string(), "error".into())),
-                    Err(_) => {}
+                    Ok(Err(e)) => {
+                        r.launch_not_begun();
+                        r.toast = Some((e.to_string(), "error".into()));
+                        crate::widgets::answered(r);
+                    }
+                    Err(_) => r.launch_not_begun(),
                 }
                 cx.notify();
             });
@@ -3390,14 +3466,20 @@ impl Root {
         }
         let count = |l: &Option<Vec<String>>| l.as_ref().map_or(0, Vec::len) as i64;
         if answer.needs_confirm {
+            self.launch_not_begun();
             self.pending.push(Pending::LaunchAsk { cmd, answer, rest });
+            crate::widgets::answered(self);
             return Vec::new();
         }
         let launched = i64::from(answer.launched);
-        if count(&answer.errors) > 0 {
+        // (The launch's form says how each account got on: a box or a notice over it would say it again.)
+        let told = self.launch_told();
+        if count(&answer.errors) > told.unwrap_or(0) as i64 {
             self.pending.push(Pending::LaunchErrors(answer.clone()));
+            crate::widgets::answered(self);
         }
-        if launched > 0 {
+        if launched > 0 && told.is_some() {
+        } else if launched > 0 {
             let key = if answer.cancelled { "t.launchedStopped" } else { "t.launched" };
             self.toast = Some((self.i18n.tn(key, launched, &[("n", &launched.to_string())]), "ok".into()));
         } else if count(&answer.skipped) > 0 && !answer.cancelled {
@@ -3518,17 +3600,18 @@ impl Root {
                 body = body.child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(para.to_string()));
             }
             if !list.is_empty() {
-                let mut rows = div().max_h(px(300.)).id("ask-list").overflow_y_scroll().flex().flex_col().gap(px(6.));
-                for line in &list {
+                // One card, a row each with a hairline between.
+                let mut rows = div().max_h(px(300.)).id("ask-list").overflow_y_scroll().flex().flex_col().px(px(14.)).py(px(4.)).rounded(px(R_L)).bg(pages::release_notes::on_dialog());
+                for (i, line) in list.iter().enumerate() {
                     rows = rows.child(
                         div()
-                            .flex()
-                            .gap(px(8.))
+                            .flex_none()
+                            .py(px(9.))
+                            .when(i > 0, |d| d.border_t_1().border_color(c(LINE)))
                             .text_size(px(T_M))
                             .line_height(px(19.))
                             .text_color(c(TEXT_2))
-                            .child(div().mt(px(7.)).size(px(5.)).flex_none().rounded_full().bg(c(DIM)))
-                            .child(div().min_w_0().flex_1().child(line.clone())),
+                            .child(line.clone()),
                     );
                 }
                 body = body.child(rows);
@@ -3562,7 +3645,7 @@ impl Root {
             let dialog = if closable {
                 crate::kit::framed(dialog, title.clone(), close_tip, |_, w, cx| w.close_dialog(cx))
             } else {
-                dialog.close_button(false).p_0().gap_0().title(
+                dialog.close_button(false).rounded(px(R_HERO)).p_0().gap_0().title(
                     div().w_full().px(px(24.)).pt(px(16.)).pb(px(12.)).border_b_1().border_color(c(LINE)).text_size(px(T_GROUP)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(title.clone()),
                 )
             };
@@ -3610,28 +3693,30 @@ impl Root {
             };
             let (enabled, armed) = (on("enabled"), on("armed"));
             let text = |key: &str| div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).child(pages::lock::plain(r.tr(key)));
-            let mut body = div().flex().flex_col().gap(px(14.));
+            let mut body = div().flex().flex_col().gap(px(12.));
+            // Where it stands: its mark, what that means, and a line under it.
+            let stands = |mark: &str, tone: u32, first: Div, second: Option<Div>| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .px(px(14.))
+                    .py(px(12.))
+                    .rounded(px(R_L))
+                    .bg(pages::release_notes::on_dialog())
+                    .child(pages::release_notes::tile(mark, tone, 40.))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(first.text_color(c(TEXT)).font_weight(FontWeight::MEDIUM)).children(second.map(|s| s.text_color(c(MUTED)))))
+            };
             if !enabled {
-                let this = this.clone();
-                body = body.child(text("mh.off")).child(div().flex().child(Button::new("mh-enable", r.tr("mh.enable")).icon("layers").primary().on_click(move |_, w, cx| {
-                    w.close_dialog(cx);
-                    let _ = this.update(cx, |r, cx| {
-                        r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), w, cx, |r, _| {
-                            r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
-                        })
-                    });
-                })));
+                body = body.child(stands("layers", MUTED, text("mh.off"), None));
             } else if armed {
-                body = body
-                    .child(div().flex().justify_center().child(icon("check", 28., c(OK))))
-                    .child(text("mh.ok1").text_center().text_color(c(TEXT)))
-                    .child(text("mh.ok2").text_center().text_color(c(MUTED)));
+                body = body.child(stands("check", OK, text("mh.ok1"), Some(text("mh.ok2"))));
             } else {
                 let step = |n: usize, key: &str, button: Option<AnyElement>| {
                     div()
                         .flex()
                         .gap(px(10.))
-                        .child(div().size(px(20.)).flex_none().rounded_full().bg(c(RAISED_2)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(n.to_string()))
+                        .child(div().size(px(20.)).flex_none().rounded_full().bg(ca(TEXT, 0.12)).flex().items_center().justify_center().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).child(n.to_string()))
                         .child(div().min_w_0().flex_1().flex().flex_col().items_start().gap(px(8.)).child(text(key)).children(button))
                 };
                 let close = {
@@ -3640,7 +3725,7 @@ impl Root {
                         let _ = this.update(cx, |r, cx| r.close_all_now(false, cx));
                     })
                 };
-                let mut steps = div().flex().flex_col().gap(px(12.)).child(step(1, "mh.s1", Some(close.into_any_element())));
+                let mut steps = div().px(px(14.)).py(px(14.)).rounded(px(R_L)).bg(pages::release_notes::on_dialog()).flex().flex_col().gap(px(14.)).child(step(1, "mh.s1", Some(close.into_any_element())));
                 let mut n = 2;
                 if on("trayAutostart") {
                     let (this, done) = (this.clone(), tray_done.clone());
@@ -3664,15 +3749,13 @@ impl Root {
                     steps = steps.child(step(n, "mh.s2", Some(tray.into_any_element())));
                     n += 1;
                 }
-                body = body.child(text("mh.bad")).child(steps.child(step(n, "mh.s3", None)));
+                body = body.child(stands("alert", WARN, text("mh.bad"), None)).child(steps.child(step(n, "mh.s3", None)));
             }
             if enabled {
                 let flag = |id: &'static str, key: &str, setting: &'static str| {
                     let this = this.clone();
                     div()
-                        .pt(px(12.))
-                        .border_t_1()
-                        .border_color(c(LINE))
+                        .py(px(12.))
                         .flex()
                         .items_center()
                         .gap(px(16.))
@@ -3691,7 +3774,16 @@ impl Root {
                             let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(if setting == "multiWindowed" { SettingsPatch { multi_windowed: Some(v), ..Default::default() } } else { SettingsPatch { multi_tile: Some(v), ..Default::default() } })));
                         }))
                 };
-                body = body.child(flag("mh-windowed", "mh.windowed", "multiWindowed")).child(flag("mh-tile", "mh.tile", "multiTile"));
+                body = body.child(
+                    div()
+                        .px(px(14.))
+                        .rounded(px(R_L))
+                        .bg(pages::release_notes::on_dialog())
+                        .flex()
+                        .flex_col()
+                        .child(flag("mh-windowed", "mh.windowed", "multiWindowed"))
+                        .child(flag("mh-tile", "mh.tile", "multiTile").border_t_1().border_color(c(LINE))),
+                );
             }
             let mut foot = crate::kit::dialog_foot().justify_start();
             if enabled {
@@ -3701,7 +3793,20 @@ impl Root {
                     let _ = this.update(cx, |r, _| r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() })));
                 }));
             }
-            foot = foot.child(div().flex_1()).child(Button::new("mh-done", r.tr("common.done")).primary().on_click(|_, w, cx| w.close_dialog(cx)));
+            // (One yellow button: what there is to do here, Turn on while it is off, else Done.)
+            let done = Button::new("mh-done", r.tr("common.done")).on_click(|_, w, cx| w.close_dialog(cx));
+            foot = foot.child(div().flex_1()).child(if enabled { done.primary() } else { done });
+            if !enabled {
+                let this = this.clone();
+                foot = foot.child(Button::new("mh-enable", r.tr("mh.enable")).icon("layers").primary().on_click(move |_, w, cx| {
+                    w.close_dialog(cx);
+                    let _ = this.update(cx, |r, cx| {
+                        r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), w, cx, |r, _| {
+                            r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
+                        })
+                    });
+                }));
+            }
             // In the dialogs' frame: its head and × over a hairline, the body, the foot over a hairline.
             crate::kit::framed(dialog, r.tr("multi.title"), r.tr("common.close"), |_, w, cx| w.close_dialog(cx))
                 .w(px(480.))
@@ -4007,6 +4112,28 @@ impl Root {
                 .child(IconButton::new("lock", "lock").size(42.).tip(self.tr("side.lockTip")).on_click(cx.listener(|r, _, window, cx| r.lock_app(window, cx)))))
     }
 
+    /// The window's own buttons: the core's to do. (A try behind the made-up core does them itself.)
+    fn window_act(&self, action: &str, window: &mut Window) {
+        #[cfg(feature = "shot")]
+        if std::env::var_os("BLOXKEEP_SHOT_LIVE").is_some() {
+            match action {
+                "minimize" => window.minimize_window(),
+                "zoom" if window.is_maximized() => {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+                    if let Some(h) = crate::hwnd_of(window) {
+                        // SAFETY: a plain call on this app's own window.
+                        unsafe { ShowWindowAsync(h as _, SW_RESTORE) };
+                    }
+                }
+                "zoom" => window.zoom_window(),
+                _ => window.remove_window(),
+            }
+            return;
+        }
+        let _ = window;
+        self.send(Cmd::Window { action: action.into() });
+    }
+
     /// The top bar, which is the window's title bar too: pressing and moving on its empty part moves the window, a double
     /// click maximises it, and the window's buttons sit at its end.
     fn top(&self, with_side: bool, locked: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4025,10 +4152,10 @@ impl Root {
             .when(!locked && !crate::scene::top_reads(cx), |d| d.px(px(8.)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|r, e: &MouseDownEvent, _, _| {
+                cx.listener(|r, e: &MouseDownEvent, window, _| {
                     if e.click_count == 2 {
                         r.drag_from = None;
-                        r.send(Cmd::Window { action: "zoom".into() });
+                        r.window_act("zoom", window);
                     } else {
                         r.drag_from = Some(e.position);
                     }
@@ -4062,8 +4189,10 @@ impl Root {
                         }),
                     )),
             )
+            // (What is free between them: a status bar pill put up here stands in it, shell/fly.rs.)
+            .child(div().relative().flex_1().h_full().child(capsule::note_at(fly::TOP_ROOM_KEY)))
             .child(
-                own(div().ml_auto().flex().items_center())
+                own(div().flex().items_center())
                     // Quick search (Ctrl+K): every place, action, preset, game and account, also reached from here
                     // (the old sidebar's Game monitor and Mini window are in it too).
                     .when(!locked, |d| {
@@ -4090,9 +4219,9 @@ impl Root {
             // (The lock screen over a picture too light along its top: the window's buttons on the ground the language
             // switch under them has. Unlocked, the whole bar is glass there: scene::top_glass.)
             .child(own(div().flex().items_center().gap(px(2.))).when(locked && !crate::scene::top_reads(cx), |d| d.p(px(3.)).rounded(px(R_M)).bg(c(RAISED))).children([
-                window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "minimize".into() }))),
-                window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "zoom".into() }))),
-                window_button("win-close", WinGlyph::Close, cx.listener(|r, _, _, _| r.send(Cmd::Window { action: "close".into() }))),
+                window_button("win-min", WinGlyph::Minimize, cx.listener(|r, _, window, _| r.window_act("minimize", window))),
+                window_button("win-zoom", WinGlyph::Maximize, cx.listener(|r, _, window, _| r.window_act("zoom", window))),
+                window_button("win-close", WinGlyph::Close, cx.listener(|r, _, window, _| r.window_act("close", window))),
             ]))
     }
 
@@ -4172,9 +4301,9 @@ impl Root {
                         .cursor_pointer()
                         .text_size(px(T_S))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(FACE))
+                        .text_color(c(TEXT_2))
                         .child(self.i18n.tv("home.moreN", &[("n", &more.to_string())]))
-                        .child(icon("chevronRight", 13., c(FACE)))
+                        .child(icon("chevronRight", 13., c(MUTED)))
                         .on_click(cx.listener(|r, _, _, cx| {
                             r.go(Page::Accounts);
                             cx.notify();
@@ -4194,7 +4323,9 @@ impl Root {
             .rounded(px(R_PANEL))
             .when(lifted, |d| d.shadow_lg().occlude())
             .children(ground)
-            .child(panel().absolute().inset_0())
+            // (Slid in over the page: solid, whatever the theme. A see-through panel let the page's buttons run through
+            // the names.)
+            .child(panel().absolute().inset_0().when(lifted, |d| d.bg(Hsla { a: 1., ..c(PANEL) })))
             // The column says what it holds, how many, and how to add one; the counts of who plays are on the cards.
             .child(
                 div().pl(px(18.)).pr(px(10.)).pt(px(12.)).pb(px(10.)).child(
@@ -4273,7 +4404,8 @@ impl Root {
     /// leave in one fixed order (BAR_LEVELS) until all three fit, so two pills never overlap. `with_side`: the
     /// accounts column stands over the bar's right end (Home), and the right pill is made as wide as it (a pill 45 px
     /// short of the column over it looked like a slip).
-    fn status(&self, with_side: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `only`: that pill's words alone, laid out as wide as the pill (it is out of the bar, shell/fly.rs).
+    fn status(&self, with_side: bool, only: Option<capsule::Pill>, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let st = self.state_in(cx);
         let m = self.metrics(cx);
         let windows = m.roblox_count as i64;
@@ -4332,7 +4464,9 @@ impl Root {
         let cpu_w = pair_w("CPU");
         let ram_w = pair_w("RAM");
         let gpu_w = gpu.map_or(0., |_| pair_w("GPU"));
-        let progress_w = self.progress.as_deref().map_or(0., |p| tw(p, BAR_VALUE, FontWeight::NORMAL));
+        // (A launch the pill itself shows has its own words there.)
+        let progress = self.progress.clone().filter(|_| !self.fly.launching());
+        let progress_w = progress.as_deref().map_or(0., |p| tw(p, BAR_VALUE, FontWeight::NORMAL));
         let no_roblox_w = if no_roblox { 14. + 6. + tw(&self.tr("side.noRoblox"), BAR_VALUE, FontWeight::NORMAL) } else { 0. };
         let privacy_w = if privacy.is_some() { 14. + 6. + tw(&self.tr("gpv.chip"), BAR_VALUE, FontWeight::NORMAL) } else { 0. };
         // The close button, when it is last, sits in the pill's round end: its round ground just inside the end's curve,
@@ -4381,7 +4515,7 @@ impl Root {
                 // inside one (from the macOS menu bar / iStat Menus). The small switch is 36 wide with the room
                 // around its track, not the track's 30: measured at 30, the pill came 6 short and the last words sat
                 // against its edge.)
-                &[chip_w(l), r, BAR_KEY, if l < 6 || multi_warn { multi_label_w } else { 0. } + 36., a],
+                &[chip_w(l), r, BAR_KEY, BAR_KEY, if l < 6 || multi_warn { multi_label_w } else { 0. } + 36., a],
                 if ready { 4. } else { BAR_PAD },
                 BAR_PAD,
                 BAR_GROUP_GAP,
@@ -4455,7 +4589,8 @@ impl Root {
                         .items_center()
                         .text_size(px(BAR_CHIP))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(c(chip_tone))
+                        // (Its pale colour made to read on a light theme.)
+                        .text_color(if crate::theme::light() { crate::kit::ink_of(chip_tone) } else { c(chip_tone) })
                         .child(name.to_uppercase()),
                 )
                 .child(
@@ -4528,7 +4663,7 @@ impl Root {
                 .children(gpu_el)
                 // Close all: every Roblox window, after a question. (Its own click: not the pill's, which opens it.)
                 .when(windows > 0, |d| d.child(div().flex_none().ml(px(-BAR_CLOSE_IN)).child(no_pick(IconButton::new("sys-close", "power").size(BAR_KEY).tip(self.tr("sys.closeAll")).on_click(cx.listener(|r, _, window, cx| r.close_all(false, window, cx)))))))
-                .when_some(self.progress.clone(), |d, p| d.child(div().flex_none().text_size(px(BAR_VALUE)).font_weight(FontWeight::NORMAL).text_color(c(TEXT_2)).child(p)))
+                .when_some(progress, |d, p| d.child(div().flex_none().text_size(px(BAR_VALUE)).font_weight(FontWeight::NORMAL).text_color(c(TEXT_2)).child(p)))
                 // Nothing can be opened without it: said where it is seen on every page.
                 .when(no_roblox, |d| d.child(div().flex().flex_none().items_center().gap(px(6.)).text_color(c(WARN)).child(icon("alert", 14., c(WARN))).child(self.tr("side.noRoblox"))))
                 .children(privacy.map(no_pick))
@@ -4663,6 +4798,12 @@ impl Root {
                 })
                 // The mini window: the accounts in a small window that stays over Roblox; open, its button is lit.
                 .child(no_pick(IconButton::new("sys-mini", "screens").size(BAR_KEY).on(mini_open).tip(mini_tip).on_click(cx.listener(|r, _, _, _| r.send(Cmd::ToggleMini)))))
+                // The widgets on the desktop, beside it.
+                .child({
+                    let on = crate::widgets::on();
+                    let tip = self.tr(if on { "widget.hide" } else { "widget.show" });
+                    no_pick(IconButton::new("sys-widgets", "grid").size(BAR_KEY).on(on).tip(tip).on_click(cx.listener(|r, _, _, cx| crate::widgets::toggle(r, cx))))
+                })
                 .child(
                     div()
                         .flex()
@@ -4703,6 +4844,17 @@ impl Root {
                 .when(level < 1 && !version.is_empty(), |d| d.child(div().flex().flex_none().items_center().gap(px(5.)).child(div().flex_none().size(px(BAR_MARK)).child(crate::crisp::mark(BAR_MARK))).child(value(version.clone()))))
         };
 
+        if let Some(p) = only {
+            let (to, pad_l, pad_r, inner) = match p {
+                capsule::Pill::Left => (lw, BAR_PAD, left_pad_r, Some(left.into_any_element())),
+                capsule::Pill::Music => (mw, BAR_RING_IN, 4., music.map(IntoElement::into_any_element)),
+                capsule::Pill::Right => (rw, if ready { 4. } else { BAR_PAD }, BAR_PAD, Some(right.into_any_element())),
+            };
+            return bar_words(to, pad_l, pad_r, inner.unwrap_or_else(|| div().into_any_element()));
+        }
+        // (A pill out of the bar leaves its room there, with a mark that brings it back: fly.rs, `fly_slot`.)
+        let away = |p: capsule::Pill, now: f32| div().relative().flex_none().w(px(now.max(0.))).h(px(BAR_PILL_H)).child(capsule::note_at(p.key())).into_any_element();
+        let [hold_left, hold_music, hold_right] = capsule::Pill::ALL.map(|p| cx.listener(move |r: &mut Root, e: &MouseDownEvent, window, cx| r.pill_down(p, e.position, window, cx)));
         div()
             .relative()
             .flex_none()
@@ -4730,13 +4882,20 @@ impl Root {
                 .absolute()
                 .inset_0(),
             )
-            // (A click on a pill's empty part opens its card, capsule.rs; its buttons keep their own clicks.)
-            .child(bar_pill("bar-left", lw_now, lw, BAR_PAD, left_pad_r, 1., None, left.into_any_element()).on_click(cx.listener(|r, _, _, cx| r.pill_toggle(capsule::Pill::Left, cx))))
-            .child(div().flex_1().min_w_0().flex().justify_center().children(music.map(|d| {
-                bar_pill("bar-music", mw_now, mw, BAR_RING_IN, 4., m_fade, music_shade, d.into_any_element())
-                    .on_click(cx.listener(|r, _, _, cx| r.pill_toggle(capsule::Pill::Music, cx)))
+            // (A press on a pill's empty part takes hold of it: let go at once it opens, pulled it comes along,
+            // shell/fly.rs. Its buttons keep their own presses.)
+            .child(match self.fly.out(capsule::Pill::Left) {
+                true => away(capsule::Pill::Left, lw_now),
+                false => bar_pill("bar-left", lw_now, lw, BAR_PAD, left_pad_r, 1., None, left.into_any_element()).on_mouse_down(MouseButton::Left, hold_left).into_any_element(),
+            })
+            .child(div().flex_1().min_w_0().flex().justify_center().children(music.map(|d| match self.fly.out(capsule::Pill::Music) {
+                true => away(capsule::Pill::Music, mw_now),
+                false => bar_pill("bar-music", mw_now, mw, BAR_RING_IN, 4., m_fade, music_shade, d.into_any_element()).on_mouse_down(MouseButton::Left, hold_music).into_any_element(),
             })))
-            .child(bar_pill("bar-right", rw_now, rw, if ready { 4. } else { BAR_PAD }, BAR_PAD, 1., None, right.into_any_element()).on_click(cx.listener(|r, _, _, cx| r.pill_toggle(capsule::Pill::Right, cx))))
+            .child(match self.fly.out(capsule::Pill::Right) {
+                true => away(capsule::Pill::Right, rw_now),
+                false => bar_pill("bar-right", rw_now, rw, if ready { 4. } else { BAR_PAD }, BAR_PAD, 1., None, right.into_any_element()).on_mouse_down(MouseButton::Left, hold_right).into_any_element(),
+            })
             .child(crate::scene::on_page(false))
     }
 
@@ -4782,11 +4941,8 @@ impl Root {
                 .flex()
                 .items_center()
                 .gap(px(11.))
-                .rounded(px(R_L))
-                .bg(c(RAISED_2))
-                .border_1()
-                .border_color(ca(WHITE, 0.1))
-                .shadow_lg()
+                .relative()
+                .child(crate::kit::menu_glass(R_L + 4.))
                 .text_size(px(T_M))
                 .child(div().flex_none().child(crate::kit::spinner(16., c(WARN))))
                 .child(div().min_w_0().line_height(px(19.)).child(self.tr(words)));
@@ -4850,14 +5006,10 @@ impl Root {
                     .flex()
                     .items_center()
                     .gap(px(11.))
-                    .rounded(px(R_L))
-                    .bg(c(RAISED_2))
-                    .border_1()
-                    .border_color(ca(WHITE, 0.1))
-                    .shadow_lg()
                     .text_size(px(T_M))
                     .relative()
                     .child(self.live.cover())
+                    .child(crate::kit::menu_glass(R_L + 4.))
                     .child(div().size(px(25.)).flex_none().rounded_full().bg(ca(dot,0.14)).flex().items_center().justify_center().child(icon(mark, 15., c(dot))))
                     .child(div().min_w_0().line_height(px(19.)).child(text))
                     // Something failed: reporting it is one click away, on the notice itself.
@@ -5035,7 +5187,7 @@ fn bar_text_w(window: &Window, s: &str, size: f32, weight: FontWeight) -> f32 {
     if s.is_empty() {
         return 0.;
     }
-    let mut f = gpui_kit::font(FONT);
+    let mut f = gpui_kit::font(crate::theme::font_name());
     f.weight = weight;
     f.features = tnum();
     let run = TextRun { len: s.len(), font: f, color: c(TEXT), background_color: None, underline: None, strikethrough: None };
@@ -5069,7 +5221,6 @@ fn bar_line_moved(now: Option<&crate::media::Playing>) -> bool {
 /// (artifacts/mock/con-nhong.html).
 fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: f32, shade: Option<Hsla>, inner: AnyElement) -> Stateful<Div> {
     let light = crate::theme::light();
-    let ring = if light { c(LINE) } else { ca(WHITE, 0.06) };
     let group = SharedString::from(format!("{id}-g"));
     let r = BAR_PILL_H / 2.;
     div()
@@ -5081,27 +5232,35 @@ fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: 
         .h(px(BAR_PILL_H))
         .rounded(px(r))
         .overflow_hidden()
-        .opacity(if capsule::covers(id) { 0. } else { alpha })
+        .opacity(alpha)
         .cursor_pointer()
         .shadow(vec![
             BoxShadow { color: hsla(0., 0., 0., if light { 0.12 } else { 0.3 }), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false },
             BoxShadow { color: shade.unwrap_or(hsla(0., 0., 0., if light { 0.18 } else { 0.45 })), offset: point(px(0.), px(8.)), blur_radius: px(22.), spread_radius: px(-8.), inset: false },
         ])
         .child(capsule::note_at(id))
-        .child(div().absolute().inset_0().child(crate::kit::glass_pane(r)))
-        // (Made as the dark half of an iOS 26 Liquid Glass button, Dribbble 26133226: a deep,
-        // near-black body over the glass, and thick glass's edge: a bright line where the light comes in at the top, a
-        // fainter one where it leaves at the bottom, a soft light just inside the rim.)
-        // (Stronger since: the rim lines brighter, a second softer light under the top one, and the
-        // upper half of the body faintly lit, as the reference's glass is lighter where the light falls.)
-        .when(!light, |d| d.child(div().absolute().inset_0().rounded(px(r)).bg(hsla(0., 0., 0., BAR_BODY))))
-        .when(light, |d| d.child(div().absolute().inset_0().rounded(px(r)).bg(hsla(0., 0., 1., 0.35))))
-        .child(div().absolute().inset_0().rounded(px(r)).bg(linear_gradient(
-            180.,
-            linear_color_stop(hsla(0., 0., 1., if light { 0.4 } else { 0.08 }), 0.),
-            linear_color_stop(hsla(0., 0., 1., 0.), 0.6),
-        )))
-        .child(div().absolute().inset_0().rounded(px(r)).shadow(if light {
+        .children(bar_skin(r, Some(group)))
+        .child(bar_words(to, pad_l, pad_r, inner))
+}
+
+/// A pill's things, laid out at `to` wide.
+fn bar_words(to: f32, pad_l: f32, pad_r: f32, inner: AnyElement) -> Div {
+    div().absolute().top_0().left_0().h_full().w(px(to)).pl(px(pad_l)).pr(px(pad_r)).flex().items_center().child(inner)
+}
+
+/// A pill's glass, `r` its corner: made as the dark half of an iOS 26 Liquid Glass button (Dribbble 26133226): a deep,
+/// near-black body over the glass, and thick glass's edge: a bright line where the light comes in at the top, a fainter
+/// one where it leaves at the bottom, a soft light just inside the rim, the upper half of the body faintly lit.
+/// `group`: its rim brightens under the mouse with it.
+fn bar_skin(r: f32, group: Option<SharedString>) -> Vec<Div> {
+    let light = crate::theme::light();
+    let ring = if light { c(LINE) } else { ca(WHITE, 0.06) };
+    let whole = || div().absolute().inset_0().rounded(px(r));
+    vec![
+        div().absolute().inset_0().child(crate::kit::glass_pane(r)),
+        whole().bg(if light { hsla(0., 0., 1., 0.35) } else { hsla(0., 0., 0., BAR_BODY) }),
+        whole().bg(linear_gradient(180., linear_color_stop(hsla(0., 0., 1., if light { 0.4 } else { 0.08 }), 0.), linear_color_stop(hsla(0., 0., 1., 0.), 0.6))),
+        whole().shadow(if light {
             vec![bar_inset(hsla(0., 0., 1., 1.), 1., 0.), bar_inset(hsla(0., 0., 1., 0.6), 2., 3.), bar_inset(hsla(0., 0., 0., 0.1), -1., 0.)]
         } else {
             vec![
@@ -5110,9 +5269,9 @@ fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: 
                 bar_inset(hsla(0., 0., 1., 0.16), -1., 0.),
                 bar_inset(hsla(0., 0., 1., 0.08), 0., 12.),
             ]
-        }))
-        .child(div().absolute().inset_0().rounded(px(r)).border_1().border_color(ring).group_hover(group, |s| s.border_color(if light { ca(TEXT, 0.2) } else { ca(WHITE, 0.14) })))
-        .child(div().absolute().top_0().left_0().h_full().w(px(to)).pl(px(pad_l)).pr(px(pad_r)).flex().items_center().child(inner))
+        }),
+        whole().border_1().border_color(ring).when_some(group, |d, g| d.group_hover(g, |s| s.border_color(if light { ca(TEXT, 0.2) } else { ca(WHITE, 0.14) }))),
+    ]
 }
 
 /// A light (or shade) inside a pill's rim, `y` down from the top edge (up from the bottom when below 0).
@@ -5208,6 +5367,9 @@ fn side_groups(all: &[AccountDto], query: &str, state: u64) -> std::rc::Rc<SideG
             if !dropped && !menu {
                 g.fine.push(i);
             }
+        } else if a.state == "launching" {
+            // On its way in: with the ones playing, its line says it is opening.
+            g.fine.push(i);
         } else if side_trouble(a).is_some() {
             // Not open and in trouble: with the dropped ones, on top, said in red.
             troubled.push(i);
@@ -5249,7 +5411,7 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     let id = a.id.clone();
     let can_open = pages::tabs::can_open_account(a);
     let open_tip: SharedString = root.tr("tabs.openAccount").into();
-    let trouble = side_trouble(a);
+    let trouble = side_trouble(a).filter(|_| a.state != "launching");
     // (Banned: grey, not red, critique 2026-11-13: nothing to do now, Play skips it; red is for a sign-in to do.)
     // What Roblox says of it when it isn't open here (as the Accounts page's dot): in a game elsewhere green, online blue.
     let presence = a.presence_type();
@@ -5288,7 +5450,9 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
         }
     });
     let game = game.or(last);
+    let opening = a.state == "launching";
     let (sub, sub_col) = match trouble {
+        _ if opening => (Some(root.tr("act.opening")), c(MUTED)),
         // (One account: the card's words, not the filter chip's: Spanish and Portuguese say the chip's in the plural.)
         Some(k) => (Some(root.tr(if k == "chip.banned" { "card.banned" } else { "card.expired" })), c(if k == "chip.banned" { MUTED } else { BAD })),
         // (Online in Roblox's blue, as the Accounts page writes it.)
@@ -5297,7 +5461,8 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
     let first: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let fix: Option<AnyElement> = if dropped {
         let me = vec![a.clone()];
-        Some(Button::new(SharedString::from(format!("rejoin-{id}")), root.tr("card.rejoinNow")).small().tint().on_click(cx.listener(move |r: &mut Root, _, _, cx| {
+        // (Its icon alone, as the sign-in one under it: the word took a third of the row and cut the name.)
+        Some(IconButton::new(SharedString::from(format!("rejoin-{id}")), "refresh").size(30.).filled().tip(root.tr("card.rejoinNow")).on_click(cx.listener(move |r: &mut Root, _, _, cx| {
             cx.stop_propagation();
             r.rejoin(&me, cx);
         })).into_any_element())
@@ -5317,9 +5482,8 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
         .items_center()
         .gap(px(12.))
         .rounded(px(R_M))
-        .tones(ca(WHITE, 0.), ca(WHITE, 0.045))
+        .tones(ca(WHITE, 0.), ca(WHITE, if can_open { 0.045 } else { 0. }))
         .when(can_open, |d| d.cursor_pointer().tab_index(0)
-            .tooltip(move |_, cx| cx.new(|_| Tip(open_tip.clone())).into())
             .on_click(cx.listener(move |r, _, _, cx| {
                 r.go(Page::Games);
                 pages::tabs::open(r, id.clone());
@@ -5343,14 +5507,18 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
                 .child(div().absolute().right(px(-2.)).bottom(px(-2.)).size(px(12.)).rounded_full().border_2().border_color(c(PANEL)).bg(c(dot))),
         )
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(div().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).truncate().child(name))
-                .when_some(sub, |d, g| d.child(div().text_size(px(T_S)).line_height(px(16.)).text_color(sub_col).truncate().child(g))),
+            // (As wide as its words, in the room the row has: what a press does is told over them alone.)
+            div().flex_1().min_w_0().flex().child(
+                div()
+                    .id("words")
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .when(can_open, |d| d.tooltip(move |_, cx| cx.new(|_| Tip(open_tip.clone())).into()))
+                    .child(div().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).truncate().child(name))
+                    .when_some(sub, |d, g| d.child(div().text_size(px(T_S)).line_height(px(16.)).text_color(sub_col).truncate().child(g))),
+            ),
         )
         .map(|d| match fix {
             Some(b) => d.child(b),
@@ -5384,6 +5552,17 @@ enum Pending {
     WhatsNew(Vec<bk_base::state::ReleaseDto>),
     /// "A new version is ready": the version.
     UpdateReady(String),
+}
+
+impl Root {
+    #[cfg(feature = "shot")]
+    fn strip_shot(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        crate::toolpage::mini::shot(self, window, cx)
+    }
+    #[cfg(not(feature = "shot"))]
+    fn strip_shot(&self, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
+        None
+    }
 }
 
 impl Render for Root {
@@ -5496,10 +5675,9 @@ impl Render for Root {
             .on_action(cx.listener(|r, _: &EditPicked, window, cx| Self::acc_key(r, pages::accounts::Key::Edit, window, cx)))
             .on_action(cx.listener(|r, _: &PlayPicked, window, cx| Self::acc_key(r, pages::accounts::Key::Play, window, cx)))
             .on_action(cx.listener(|r, _: &ClearPicked, window, cx| {
-                // Esc with a status-bar pill open: it closes first.
-                if r.pill.is_some() {
-                    r.pill = None;
-                    return cx.notify();
+                // Esc with a status-bar pill's form open: it goes back first.
+                if r.pills_all_home(cx) {
+                    return;
                 }
                 // Esc in a preset's or a macro's form: leaving it, asking first when something would be lost (app.js's
                 // askClose).
@@ -5545,6 +5723,8 @@ impl Render for Root {
             .children(crate::scene::fade_layer(window, cx))
             // (The window's start logo, over all of it until the parts come in.)
             .children(self.start_layer(window))
+            // (The mini window's bar alone, for a shot: toolpage/mini.rs.)
+            .children(self.strip_shot(window, cx))
     }
 }
 
@@ -5929,7 +6109,7 @@ impl Root {
     /// The status bar (parts::StatusPart).
     fn status_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let with_side = self.frame.with_side;
-        parts::begin(me, &self.live).child(app_in("app-in-status", self.intro_seen(), false, self.status(with_side, window, cx))).child(parts::end()).into_any_element()
+        parts::begin(me, &self.live).child(app_in("app-in-status", self.intro_seen(), false, self.status(with_side, None, window, cx))).child(parts::end()).into_any_element()
     }
 
     /// What floats over the rest (parts::OverPart): the status bar's open card, the notices.
@@ -5941,11 +6121,11 @@ impl Root {
 
     fn over_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let toast = self.toast_layer(window, cx);
-        let covered = capsule::covered();
-        let pill_card = self.pill_layer(window, cx);
-        // The status bar leaves out the pill its card stands over: drawn before this part, it is told to draw again
-        // when that changes (one frame after, where the card is the pill's size and shape, so it doesn't show).
-        if capsule::covered() != covered
+        let out = capsule::Pill::ALL.map(|p| self.fly.out(p));
+        let pills = self.fly_layer(window, cx);
+        // The status bar leaves out a pill that is out of it: drawn before this part, it is told to draw again when that
+        // changes (one frame after, where the two lie over each other, so it doesn't show).
+        if capsule::Pill::ALL.map(|p| self.fly.out(p)) != out
             && let Some(status) = self.parts.as_ref().map(|p| p.status.entity_id())
         {
             window.on_next_frame(move |_, cx| cx.notify(status));
@@ -5954,6 +6134,6 @@ impl Root {
         let tray_shot = crate::tray::shot_layer(self, window, cx);
         #[cfg(not(feature = "shot"))]
         let tray_shot: Option<AnyElement> = None;
-        parts::begin(me, &self.live).children(pill_card).children(tray_shot).children(toast).child(parts::end()).into_any_element()
+        parts::begin(me, &self.live).children(pills).children(tray_shot).children(toast).child(parts::end()).into_any_element()
     }
 }

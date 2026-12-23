@@ -412,7 +412,8 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                     div()
                         .absolute()
                         .left(px(-2.))
-                        .bottom_full()
+                        // (An area at the window's top has no room over it: its name then stands inside.)
+                        .map(|d| if tp < 18. { d.top_0() } else { d.bottom_full() })
                         .max_w(px(aw + 4.))
                         .px(px(5.))
                         .py(px(1.))
@@ -488,8 +489,8 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                 .items_center()
                 .gap(px(12.))
                 .pl(px(14.))
-                .pr(px(5.))
-                .py(px(5.))
+                .pr(px(6.))
+                .py(px(6.))
                 .rounded(px(R_M))
                 .border_1()
                 .border_color(c(LINE))
@@ -502,7 +503,7 @@ pub fn render(t: &ToolPage, window: &mut Window, cx: &mut Context<ToolPage>) -> 
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_move(|_, _, cx| cx.stop_propagation()))
                 .child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .children(hint.filter(|_| w > 520.).map(|hn| div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).child(hn)))
+                .children(hint.filter(|_| w > 720.).map(|hn| div().flex_none().text_size(px(T_S)).text_color(c(TEXT_2)).child(hn)))
                 .child(button),
         );
     root = root.child(bar);

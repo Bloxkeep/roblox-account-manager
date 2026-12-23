@@ -53,6 +53,17 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
+/// What the process takes now, in MB with a decimal, for a measurement (widgets.rs): in RAM as Task Manager counts it,
+/// kept (private), on the graphics card, in system memory for it, and the pictures' and text's textures.
+#[cfg(feature = "shot")]
+pub fn now() -> String {
+    let (private, ram, _, _) = process();
+    let (card, system) = gpu();
+    let ((_, atlas), _) = gpui_kit::atlas_textures();
+    let m = |b: usize| b as f64 / 1048576.;
+    format!("in RAM {:.1}, private {:.1}, on the card {:.1}, in system memory {:.1}, textures {:.1}", m(ram), m(private), m(card), m(system), m(atlas))
+}
+
 /// Writes the line; the memory in RAM it saw (Task Manager's number).
 fn line(why: &str, cx: &mut App) -> usize {
     let (private, private_working, working, peak_working) = process();

@@ -1340,9 +1340,9 @@ fn share(r: &Root, x: &Recap, s: &State, t: f32, w: f32, h: f32, u: f32, window:
     let all = &s.data.accounts;
     let from = s.from.min(all.len().saturating_sub(1)) / FACES * FACES;
     let turn = |id: &'static str, mark: &'static str, to: Option<usize>, cx: &mut Context<Root>| {
-        let b = hot(id).size(px(28.)).rounded_full().flex().items_center().justify_center().child(icon(mark, 16., ca(pal::TEXT, if to.is_some() { 0.9 } else { 0.25 })));
+        let b = hot(id).size(px(H_S)).rounded_full().flex().items_center().justify_center().child(icon(mark, 16., ca(pal::TEXT, if to.is_some() { 0.9 } else { 0.25 })));
         match to {
-            Some(to) => b.on_click(cx.listener(move |r, _, _, cx| {
+            Some(to) => b.cursor_pointer().on_click(cx.listener(move |r, _, _, cx| {
                 cx.stop_propagation();
                 let Some(x) = r.recap.as_mut() else { return };
                 let seq = x.seq;

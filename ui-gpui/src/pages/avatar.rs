@@ -1561,6 +1561,12 @@ fn change(r: &mut Root, what: Change, cx: &mut Context<Root>) {
     if r.avatar.busy.is_some() || user != r.avatar.of {
         return;
     }
+    // (Its tile goes from under the mouse and never hears it leave: the avatar stops looking there.)
+    if let Change::Off(id) = &what
+        && r.avatar.focus_to.is_some_and(|(i, _)| i == *id)
+    {
+        r.avatar.focus_to = None;
+    }
     // (The body's changes have no thing of their own to fade: a mark below zero says one is under way.)
     r.avatar.busy = Some(match &what {
         Change::Off(id) | Change::Outfit(id) | Change::On(id, _) | Change::EmoteOff(id, _) | Change::Add(id) => *id,
@@ -1665,7 +1671,7 @@ pub fn avatar(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEleme
         .relative().child(crate::pages::games::island(root, cx))
         .child(div().flex_1())
         .when(viewer.is_some(), |d| {
-            d.child(IconButton::new("av-refresh", "refresh").size(34.).busy(av.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx))))
+            d.child(IconButton::new("av-refresh", "refresh").size(H_L).busy(av.loading).tip(root.tr("fr.refresh")).on_click(cx.listener(|r, _, _, cx| again(r, cx))))
         });
 
     let body: AnyElement = if able.is_empty() || friends::nobody(root) {
@@ -1674,25 +1680,21 @@ pub fn avatar(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEleme
         match &av.got {
             // (The page's blocks breathing in their place: a lone "Loading…" over a theme's picture stood on its sun.)
             None => waiting_page(width - 2. * PAGE_X, 300.),
-            Some(Err(why)) => div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(14.))
-                .child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("av.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])))
-                .child(Button::new("av-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| again(r, cx))))
-                .into_any_element(),
+            Some(Err(why)) => friends::blank(
+                "alert",
+                root.i18n.tv("av.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                Some(Button::new("av-retry", root.tr("fr.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| again(r, cx)))),
+            )
+            .into_any_element(),
             Some(Ok(a)) => filled(root, a, width, cx).into_any_element(),
         }
     };
     shell.child(header).child(body)
 }
 
-/// The avatar's square: with depth once Roblox's model is in (a drag turns and tilts it, the wheel brings it nearer,
 /// A word over the stage's corner: its model on its way (with a turning mark), or none to be had.
 fn stage_note(words: String, coming: bool) -> Div {
+    let white = on_glass(0.92);
     div()
         .absolute()
         .top(px(12.))
@@ -1703,13 +1705,14 @@ fn stage_note(words: String, coming: bool) -> Div {
         .px(px(8.))
         .py(px(4.))
         .rounded(px(R_S))
-        .bg(ca(GROUND, 0.74))
         .text_size(px(T_S))
-        .text_color(on_picture(0.92))
-        .when(coming, |d| d.child(spinner(12., on_picture(0.92))))
+        .text_color(white)
+        .child(picture_glass(R_S))
+        .when(coming, |d| d.child(spinner(12., white)))
         .child(words)
 }
 
+/// The avatar's square: with depth once Roblox's model is in (a drag turns and tilts it, the wheel brings it nearer,
 /// a double click puts it back; its controls over it), else Roblox's flat picture.
 fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful<Div> {
     let av = &root.avatar;
@@ -1737,7 +1740,7 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
         return d.bg(c(INSET)).when_some(picture(&a.pic, cx), |d, p| d.child(fade_in(img(p.clone()).h_full().object_fit(ObjectFit::Contain), &p)))
             .when(coming || av.no_solid, |d| d.child(stage_note(root.tr(if coming { "av3.loading" } else { "av3.fallback" }), coming)));
     };
-    let glass = |id: &'static str, icon: &'static str, tip: String| IconButton::new(id, icon).size(30.).glass().tip(tip);
+    let glass = |id: &'static str, icon: &'static str, tip: String| IconButton::new(id, icon).size(H_M).glass().tip(tip);
     d.cursor(if av.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
         .child(match frame {
             Shown::Picture(frame) => img(frame).size_full().object_fit(ObjectFit::Contain).into_any_element(),
@@ -1899,7 +1902,11 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
                 .top(px(10.))
                 .right(px(10.))
                 .flex()
+                // (Down the edge of the small box: in a row, the five stood over the avatar's head.)
+                .when(side < 480., |d| d.flex_col())
                 .gap(px(6.))
+                // (Two quick presses here are not a double click on the stage, which puts the view back.)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(glass("av3-spin", "repeat", root.tr("av3.spin")).on(av.spin).on_click(cx.listener(|r, _, _, cx| {
                     let on = !r.avatar.spin;
                     set_spin(r, on, cx)
@@ -1923,8 +1930,9 @@ fn stage(root: &Root, a: &Avatar, side: f32, cx: &mut Context<Root>) -> Stateful
                     .right(px(12.))
                     .flex()
                     .justify_center()
-                    .child(div().min_w_0().max_w_full().px(px(10.)).py(px(6.)).rounded(px(R_S))
-                        .bg(ca(GROUND, 0.78)).text_center().text_size(px(T_S)).text_color(on_picture(0.92))
+                    .child(div().relative().min_w_0().max_w_full().px(px(10.)).py(px(6.)).rounded(px(R_S))
+                        .text_center().text_size(px(T_S)).text_color(on_glass(0.92))
+                        .child(picture_glass(R_S))
                         .child(root.tr(if big { "av3.hintBig" } else { "av3.hint" }))),
             )
         })
@@ -1937,7 +1945,7 @@ fn rooms_row(root: &Root, cx: &mut Context<Root>) -> Div {
     let roblox_background = av.background.is_none() && !av.studio_override;
     div().flex().flex_wrap().items_center().gap(px(6.))
         .when(av.profile_background.is_some(), |d| d.child(
-            chip("av3-profile-background", roblox_background).h(px(30.))
+            chip("av3-profile-background", roblox_background)
                 .child(root.tr("av3.profileBackground"))
                 .on_click(cx.listener(|r, _, _, cx| {
                     r.avatar.background = None;
@@ -2089,6 +2097,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(Button::new("av3-reset-b", root.tr("av3.reset")).icon("refresh").on_click(cx.listener(|r, _, _, cx| reset_view(r, cx))))
                     .child(Button::new("av3-save-b", root.tr("av3.save")).icon("download").disabled(av.saving).on_click(cx.listener(|r, _, _, cx| save_picture(r, cx)))),
@@ -2112,7 +2121,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 .pt(px(4.))
                 .pb(px(24.))
                 .flex()
-                .when(side_by, |d| d.items_start().gap(px(24.)))
+                .when(side_by, |d| d.items_start().justify_center().gap(px(24.)))
                 .when(!side_by, |d| d.flex_col().items_center().gap(px(16.)))
                 .child(stage(root, a, stage_side, cx))
                 .child(panel),
@@ -2168,7 +2177,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 .child(
                     div().absolute().top(px(6.)).right(px(6.)).child(
                         IconButton::new(("av-off", id as usize), "x")
-                            .size(26.)
+                            .size(H_S)
                             .filled()
                             .disabled(busy.is_some())
                             .tip(root.tr("av.takeOff"))
@@ -2193,7 +2202,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 .child(
                     div().absolute().top(px(6.)).right(px(6.)).child(
                         IconButton::new(("av-emote-off", slot as usize), "x")
-                            .size(26.)
+                            .size(H_S)
                             .filled()
                             .disabled(busy.is_some())
                             .tip(root.tr("av.takeOff"))
@@ -2218,7 +2227,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 ))
                 // The menu: make it what is worn now, or delete it (a second click), as Roblox's own outfit menu.
                 .when(can_save, |d| {
-                    let mut more = div().absolute().top(px(6.)).right(px(6.)).child(IconButton::new(("av-of-more", n), "more").size(26.).filled().disabled(busy.is_some()).tip(root.tr("av.outfitMore")).on_click(cx.listener(move |r, _, _, cx| {
+                    let mut more = div().absolute().top(px(6.)).right(px(6.)).child(IconButton::new(("av-of-more", n), "more").size(H_S).filled().disabled(busy.is_some()).tip(root.tr("av.outfitMore")).on_click(cx.listener(move |r, _, _, cx| {
                         r.avatar.outfit_menu = if r.avatar.outfit_menu == Some(id) { None } else { Some(id) };
                         r.avatar.outfit_armed = None;
                         cx.notify();
@@ -2229,11 +2238,9 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                             .occlude()
                             .w(px(230.))
                             .p(px(4.))
-                            .rounded(px(R_M))
-                            .bg(c(RAISED))
+                            .rounded(px(R_L))
                             .border_1()
-                            .border_color(c(LINE))
-                            .shadow_lg()
+                            .border_color(ca(WHITE, 0.))
                             .flex()
                             .flex_col()
                             .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -2241,10 +2248,9 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                                 r.avatar.outfit_armed = None;
                                 cx.notify();
                             }))
-                            .child(menu_row(("av-of-update", n)).h(px(34.)).px(px(8.)).child(icon("refresh", 14., c(TEXT_2))).child(root.tr("av.outfitUpdate")).on_click(cx.listener(move |r, _, _, cx| outfit_do(r, id, false, cx))))
+                            .child(menu_row(("av-of-update", n)).px(px(8.)).child(icon("refresh", 14., c(TEXT_2))).child(root.tr("av.outfitUpdate")).on_click(cx.listener(move |r, _, _, cx| outfit_do(r, id, false, cx))))
                             .child(
                                 menu_row(("av-of-delete", n))
-                                    .h(px(34.))
                                     .px(px(8.))
                                     .text_color(c(BAD))
                                     .child(icon("trash", 14., c(BAD)))
@@ -2258,7 +2264,7 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                                         }
                                     })),
                             );
-                        more = more.child(popup(PopAt::BelowRight(30.), format!("av-of-pop-{id}"), open, menu));
+                        more = more.child(popup(PopAt::BelowRight(H_S + 4.), format!("av-of-pop-{id}"), open, menu));
                     }
                     d.child(more)
                 })
@@ -2371,7 +2377,7 @@ fn worth(root: &Root, a: &Avatar) -> Option<Div> {
             .gap(px(10.))
             .child(
                 div().flex().flex_col().gap(px(2.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.worth"))).child(
-                    div().flex().items_center().gap(px(7.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(sum))),
+                    div().flex().items_center().gap(px(8.)).child(icon("robux", 18., c(TEXT))).child(div().text_size(px(T_TITLE)).font_weight(FontWeight::BOLD).font_features(tnum()).child(thousands(sum))),
                 ),
             )
             .child(div().pb(px(4.)).text_size(px(T_S)).text_color(c(MUTED)).child(note)),
@@ -2381,7 +2387,7 @@ fn worth(root: &Root, a: &Avatar) -> Option<Div> {
 /// Under a worn thing's name: what it is worth, or that it is free or has no price; a Limited says so, and a part of
 /// a bundle that the price is the bundle's. Empty (the same height) until Roblox has said.
 fn price_row(root: &Root, known: Option<Option<Price>>) -> Div {
-    let row = div().px(px(2.)).pb(px(4.)).h(px(22.)).flex().items_center().gap(px(5.)).text_size(px(T_S)).font_features(tnum());
+    let row = div().px(px(2.)).pb(px(4.)).h(px(22.)).flex().items_center().gap(px(6.)).text_size(px(T_S)).font_features(tnum());
     match known {
         None => row,
         Some(None) => row.text_color(c(MUTED)).child(root.tr("av.offSale")),
@@ -2406,7 +2412,7 @@ fn history(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
         .map(|(i, l)| {
             let pic = picture(&l.pic, cx);
             tile(tile_w, pic, crate::time::day_time(l.at), busy == Some(-2 - i as i64))
-                .child(div().pb(px(4.)).h(px(34.)).flex().items_center().map(|d| {
+                .child(div().pb(px(4.)).h(px(H_M + 4.)).flex().items_center().map(|d| {
                     if i == a.now {
                         d.child(div().px(px(2.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("av.now")))
                     } else {
@@ -2431,14 +2437,14 @@ fn history(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
 fn body(root: &Root, a: &Avatar, cx: &mut Context<Root>) -> impl IntoElement {
     let busy = root.avatar.busy.is_some();
     let label = |key: &str| div().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr(key));
-    let rig = div().flex().items_center().gap(px(4.)).children([(false, "R6"), (true, "R15")].into_iter().map(|(r15, word)| {
+    let rig = div().relative().flex().items_center().gap(px(4.)).child(flow_from("av-rig")).children([(false, "R6"), (true, "R15")].into_iter().map(|(r15, word)| {
         let on = (a.rig == "R15") == r15;
         chip(SharedString::from(format!("av-rig-{word}")), on).h(px(TOOL_H)).px(px(14.)).cursor_pointer().child(word).on_click(cx.listener(move |r, _, _, cx| {
             if matches!(&r.avatar.got, Some(Ok(a)) if (a.rig == "R15") != r15) {
                 change(r, Change::Rig(r15), cx);
             }
         }))
-    }));
+    })).child(flow_to());
     let mut col = div().flex().flex_col().gap(px(14.)).when(busy, |d| d.opacity(0.6)).child(div().flex().child(rig));
     if !a.palette.is_empty() {
         // The colour worn leads when it isn't one of Roblox's skin tones (a colour set elsewhere), so what is worn
@@ -2454,7 +2460,7 @@ fn body(root: &Root, a: &Avatar, cx: &mut Context<Root>) -> impl IntoElement {
             // Picked: the yellow ring round it, a gap between (as everything chosen in the app); the others a
             // hairline, so a dark one still shows on the card.
             focusable(div().id(("av-skin", i)))
-                .size(px(28.))
+                .size(px(H_S))
                 .p(px(2.))
                 .rounded_full()
                 .border_2()
@@ -2485,8 +2491,8 @@ fn body(root: &Root, a: &Avatar, cx: &mut Context<Root>) -> impl IntoElement {
                     .h(px(10.))
                     .rounded(px(3.))
                     .cursor_pointer()
-                    .bg(if i <= at { ca(WHITE, 0.55) } else { ca(WHITE, 0.1) })
-                    .hover(|d| d.bg(ca(WHITE, 0.8)))
+                    .bg(if i <= at { ca(TEXT, 0.55) } else { ca(TEXT, 0.12) })
+                    .hover(|d| d.bg(ca(TEXT, 0.8)))
                     .on_click(cx.listener(move |r, _, _, cx| {
                         if i != at {
                             change(r, Change::Scale(which, value), cx);
@@ -2504,9 +2510,9 @@ fn shelves(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
     let av = &root.avatar;
     let busy = av.busy;
     // The shelves as the page's filters: no track, the one shown a yellow block.
-    let track = div().flex().flex_wrap().items_center().gap(px(4.)).children(roblox::SHELVES.iter().enumerate().map(|(i, (key, _))| {
+    let track = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("av-shelves")).children(roblox::SHELVES.iter().enumerate().map(|(i, (key, _))| {
         chip(("av-shelf", i), av.shelf == i).h(px(TOOL_H)).px(px(12.)).cursor_pointer().child(root.tr(&format!("av.shelf.{key}"))).on_click(cx.listener(move |r, _, _, cx| pick_shelf(r, i, cx)))
-    }));
+    })).child(flow_to());
     let said = |text: String| div().text_size(px(T_M)).text_color(c(MUTED)).child(text);
     let body: AnyElement = match &av.owned {
         None => waiting_tiles(10, tile_w, TGAP).into_any_element(),
@@ -2527,7 +2533,7 @@ fn shelves(root: &Root, a: &Avatar, tile_w: f32, cx: &mut Context<Root>) -> impl
                     let background = kind == "AvatarBackground";
                     let previewed = av.background.as_ref().is_some_and(|asset| asset.id == id);
                     tile_of(tile_w, &o.pic, o.name.clone(), busy == Some(id), cx)
-                        .child(div().pb(px(4.)).h(px(34.)).flex().items_center().map(|d| {
+                        .child(div().pb(px(4.)).h(px(H_M + 4.)).flex().items_center().map(|d| {
                             if background {
                                 let asset = o.clone();
                                 d.child(Button::new(("av-background", n), root.tr(if previewed { "av3.backgroundRemove" } else { "av3.backgroundPreview" }))

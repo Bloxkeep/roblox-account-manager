@@ -21,6 +21,13 @@ const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
     height: DevicePixels(1024),
 };
 
+/// (Bloxkeep) A window's first texture of each kind: a small window (the tray's panel, the mini window, the desktop
+/// widgets) fills no more, and a whole 1024×1024 one took 4 MB of the card for a few icons. The next are full size.
+const FIRST_ATLAS_SIZE: Size<DevicePixels> = Size {
+    width: DevicePixels(512),
+    height: DevicePixels(512),
+};
+
 const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
     width: DevicePixels(16384),
     height: DevicePixels(16384),
@@ -240,7 +247,19 @@ impl DirectXAtlasTextures {
         let size = if dedicated {
             min_size.min(&MAX_ATLAS_SIZE)
         } else {
-            DEFAULT_ATLAS_SIZE
+            let textures = match kind {
+                AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
+                AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
+                AtlasTextureKind::Subpixel => &mut self.subpixel_textures,
+            };
+            if textures
+                .iter_mut()
+                .any(|texture| !texture.dedicated && texture.is_image == is_image)
+            {
+                DEFAULT_ATLAS_SIZE
+            } else {
+                FIRST_ATLAS_SIZE
+            }
         };
         let pixel_format;
         let bind_flag;

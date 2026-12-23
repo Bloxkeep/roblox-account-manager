@@ -630,6 +630,7 @@ impl App {
             }
 
             started = true;
+            self.steps_begin(launch_start, self.preset_for(preset_id).map(|p| p.name.clone()), target.as_ref().map(|t| t.place_id), accounts.iter().map(|acc| acc.id));
             let where_to = match &target {
                 None => "home screen".to_string(),
                 Some(t) => format!(
@@ -703,6 +704,7 @@ impl App {
                 // earlier ones opened is the one used.
                 let Some(account) = self.find_account(accounts[i as usize].id) else {
                     log::note(&format!("Launch: account {} skipped, deleted meanwhile.", short(accounts[i as usize].id)));
+                    self.steps_skipped(accounts[i as usize].id);
                     i += 1;
                     continue; // deleted while the earlier ones opened
                 };
@@ -712,6 +714,7 @@ impl App {
                     // Roblox would refuse the new window (signed out, no connection): the one in the old game stays.
                     if let Some(why) = self.sign_in_refused_now(account.id, &ct).await {
                         log::note_file(&format!("Launch: account {} not switched, was told: {}", short(account.id), self.scrub(&why)));
+                        self.steps_not_opened(account.id, &why);
                         errors.push(format!("{}: {why}", self.name_text(&account)));
                         i += 1;
                         continue;
@@ -742,6 +745,7 @@ impl App {
                 }
                 if is_running(self, account.id) || self.still_opening(account.id) {
                     let stayed = is_running(self, account.id) && !switching.contains(&account.id);
+                    self.steps_skipped(account.id);
                     log::note(&format!(
                         "Launch: account {} skipped, {}.",
                         short(account.id),
@@ -771,6 +775,7 @@ impl App {
                 if let Open::Refuse(no) = self.may_open(Who::Person, Some(account.id), launch_start) {
                     log::note(&format!("Launch: account {} skipped, {}.", short(account.id), no.words()));
                     if let Some(text) = App::open_refused_text(no) {
+                        self.steps_not_opened(account.id, &text);
                         errors.push(format!("{}: {text}", self.name_text(&account)));
                     }
                     i += 1;
@@ -780,6 +785,7 @@ impl App {
                 let (at, of) = (i + 1, accounts.len());
                 self.progress(Some(&l::f("Launching {0} ({1}/{2})…", &[&n, &at, &of])));
                 let started_at = Stamp::utc_now();
+                self.steps_turn(account.id, started_at);
                 if !multi_instance::armed() {
                     let others: Vec<(Guid, i32)> = self.controller.running.borrow().iter().map(|(id, (pid, _))| (*id, *pid)).collect();
                     for (id, pid) in others {
@@ -830,6 +836,7 @@ impl App {
                         };
                         // The words the person was shown, not just the kind (names scrubbed).
                         log::note_file(&format!("Launch: account {} was told: {}", short(account.id), self.scrub(&text)));
+                        self.steps_not_opened(account.id, &text);
                         errors.push(format!("{}: {}", self.name_text(&account), text));
                         if !moved && sign_in_refused(&ex) && realm::normalize(Some(&account.realm)) != realm::VNG {
                             refused_sign_in.push(account.id);
@@ -842,6 +849,7 @@ impl App {
                 if (i as usize) < accounts.len() - 1 {
                     let next: Vec<Guid> = accounts[(i as usize + 1)..].iter().map(|acc| acc.id).collect();
                     self.wait_before_next_launch(&account, started_at, delay_seconds, next, &ct).await?;
+                    self.steps_go();
                     let Some(t) = target.clone() else {
                         i += 1;
                         continue;
@@ -935,6 +943,7 @@ impl App {
         // finally
         release(self);
         if started {
+            self.steps_end(ct.is_cancelled());
             let replaced_now = replaced.clone();
             rt::spawn({
                 let app = self.clone();
@@ -1140,7 +1149,15 @@ impl App {
     /// `next`: the accounts still to open: their own rejoins don't go during the wait.
     pub(crate) async fn wait_before_next_launch(self: &Rc<Self>, account: &Account, started_at: Stamp, delay_seconds: i32, next: Vec<Guid>, ct: &Cancel) -> Res<()> {
         let waiting_for_it = |app: &App| app.controller.pending.borrow().iter().any(|p| p.account_id == account.id);
+        // (The launch form says it on the account that waits.)
+        let wait_ends = |from: Stamp| from.plus_secs(delay_seconds as f64);
+        if delay_seconds > 0 {
+            self.steps_wait(&next, account.id, "delay", Some(wait_ends(started_at)), delay_seconds);
+        }
         while waiting_for_it(self) && Stamp::utc_now().secs_since(started_at) < secs(PENDING_TIMEOUT) {
+            if Stamp::utc_now().secs_since(started_at) >= delay_seconds as f64 {
+                self.steps_wait(&next, account.id, "window", None, 0);
+            }
             if Stamp::utc_now().secs_since(started_at) > (delay_seconds.max(10)) as f64 {
                 let version = self.roblox_version_dto();
                 let n = self.name(account);
@@ -1170,12 +1187,12 @@ impl App {
         // Rejoins may go during the wait, or one dropped early in a long launch would wait for all of it. A rejoin
         // started meanwhile counts as a start, so windows still open one every delay_seconds.
         if delay_seconds <= 0 {
-            return self.wait_for_ram(account, ct).await;
+            return self.wait_for_ram(account, &next, ct).await;
         }
         let own_start = self.controller.last_session_start.get();
         let mut said: Option<String> = None;
         let mut waited_join = false;
-        *self.controller.launch_waiting.borrow_mut() = Some(next.into_iter().collect());
+        *self.controller.launch_waiting.borrow_mut() = Some(next.iter().copied().collect());
         let result: Res<()> = async {
             loop {
                 let last = self.controller.last_session_start.get();
@@ -1193,7 +1210,7 @@ impl App {
                             if joined { "joined its game" } else { "not in its game" }
                         ));
                     }
-                    return self.wait_for_ram(account, ct).await;
+                    return self.wait_for_ram(account, &next, ct).await;
                 }
                 waited_join |= rest <= 0.0 && !opening && joining;
                 let text = if rest > 0.0 {
@@ -1204,6 +1221,11 @@ impl App {
                 } else {
                     l::t("Waiting for the previous account to join its game…")
                 };
+                if rest > 0.0 {
+                    self.steps_wait(&next, account.id, "delay", Some(wait_ends(from)), delay_seconds);
+                } else {
+                    self.steps_wait(&next, account.id, if opening { "window" } else { "join" }, None, 0);
+                }
                 if said.as_deref() != Some(text.as_str()) {
                     self.progress(Some(&text));
                     said = Some(text);
@@ -1227,7 +1249,7 @@ impl App {
     /// `launch_room`): windows opened a few seconds apart all load at once, about 2.5 GB each before they settle, and on
     /// a 16 GB PC three of them ran it out of RAM and Roblox closed all three on its own low-memory signal. With none
     /// loading any more, it goes on. Off with the memory warnings, as a rejoin's hold for memory is.
-    async fn wait_for_ram(self: &Rc<Self>, account: &Account, ct: &Cancel) -> Res<()> {
+    async fn wait_for_ram(self: &Rc<Self>, account: &Account, next: &[Guid], ct: &Cancel) -> Res<()> {
         if self.vault(|d| d.settings.memory_warnings).ok() == Some(false) {
             return Ok(());
         }
@@ -1264,6 +1286,7 @@ impl App {
                     room.need_mb
                 ));
                 self.progress(Some(&l::t("Waiting for the windows still loading to free RAM before the next account…")));
+                self.steps_wait(next, account.id, "ram", None, 0);
                 said = true;
             }
             delay(ct, Duration::from_secs(1)).await?;
@@ -1676,9 +1699,11 @@ impl App {
             log::note(&format!("Roblox start: account {} waits for Roblox's update to finish.", short(account.id)));
         }
         while self.controller.roblox_updating.get() {
+            self.steps_held(account.id, Some("update"));
             self.progress(Some(&l::t("Waiting for Roblox to finish updating…")));
             delay(ct, Duration::from_millis(500)).await?;
         }
+        self.steps_held(account.id, None);
         // A window just asked to close may still start Roblox's tray copy, which the close's sweep then ends: a client
         // started meanwhile would hand its launch to that copy and quit (roblox_processes::soft_close_under_way).
         let closing_since = Stamp::utc_now();
@@ -1734,6 +1759,11 @@ impl App {
         }
         let ticket = ticket?;
         ct.check()?;
+        // (The launch's own, or the one its closed window is opened again as.)
+        let of_launch = !rejoin || self.steps_goes_on(account.id);
+        if of_launch {
+            self.steps_signed_in(account.id);
+        }
         let Some(now_account) = self.find_account(account.id) else { return Err(Fail::user(l::t("Account not found."))) };
         let account = &now_account;
         // Read after the ticket's wait, as the C# reads them: Fast Flags, Apply to, the window mode changed meanwhile count.
@@ -1848,6 +1878,9 @@ impl App {
             handed_to_tray: std::cell::Cell::new(false),
             debug_port: std::cell::Cell::new(debug_port),
         });
+        if of_launch {
+            self.steps_started(&launch);
+        }
         self.controller.pending.borrow_mut().push(launch);
         self.note_activity(
             if restart {
@@ -2395,6 +2428,7 @@ impl App {
         );
         if closed { log::note(&report) } else { log::warn(&report) }
         let handed = remove_by(&mut self.launching.handed_over.borrow_mut(), launch);
+        self.steps_no_window(launch, closed, late);
         if let Some(handed) = handed
             && !closed
         {

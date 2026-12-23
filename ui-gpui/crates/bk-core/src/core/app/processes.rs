@@ -591,6 +591,10 @@ impl App {
             changed |= polled && !self.controller.running.borrow().is_empty();
             Ok(())
         });
+        self.step("StepsCheck(now)", || {
+            changed |= self.steps_check(now);
+            Ok(())
+        });
         if scan {
             self.step("AdoptWindowsOpenedElsewhere(players)", || {
                 changed |= self.adopt_windows_opened_elsewhere(&players);
@@ -715,7 +719,9 @@ impl App {
         // account of a launch starts when the one before has its window, and that window was noticed up to 1.5 s late,
         // 5 s with Bloxkeep's own window minimised.
         let awaited = pending_count(self) > 0 || !self.controller.rejoin_queue.borrow().is_empty();
-        let interval: u64 = if awaited {
+        // (So does a launch on its way into its game, while its form shows how far it has got.)
+        let on_way = self.steps_under_way(now) && !self.controller.background.get();
+        let interval: u64 = if awaited || on_way {
             500
         } else if self.controller.background.get() {
             5000
@@ -1061,10 +1067,10 @@ impl App {
         }
         let working_sets: HashMap<i32, i64> = players.iter().map(|p| (p.pid, p.ram())).collect();
         let keys: Vec<i32> = working_sets.keys().copied().collect();
-        let (cpu, gpu) = {
+        let (cpu, gpu, pc_gpu) = {
             let usage = self.controller.roblox_usage.borrow();
             usage.refresh(&keys, unfocused);
-            (usage.cpu_pct(), usage.gpu_pct())
+            (usage.cpu_pct(), usage.gpu_pct(), usage.pc_gpu_pct())
         };
         let accounts: Vec<bk_base::events::AccountMemory> = running(self)
             .into_iter()
@@ -1087,6 +1093,7 @@ impl App {
             gpu_pct: gpu,
             // The whole PC's CPU, and the memory Windows has handed out (the Game monitor's load).
             pc_cpu_pct: crate::core::capacity::pc_busy().map(|b| b.round()),
+            pc_gpu_pct: pc_gpu,
             commit_mb: (memory.commit_limit_mb - memory.commit_available_mb).max(0) / 128 * 128,
         };
         if self.controller.last_metrics.borrow().as_ref() == Some(&data) {

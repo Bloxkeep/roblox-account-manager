@@ -10,7 +10,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{
     images,
     kit::*,
-    pages::{friends, profile},
+    pages::{friends, games::nothing, profile},
     roblox::GameBadge as Badge,
     shell::Root,
     theme::*,
@@ -126,11 +126,17 @@ fn share(rate: f64) -> String {
 
 pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let bd = &root.badges;
-    let said = |text: String| div().w_full().py(px(28.)).flex().justify_center().rounded(px(R_L)).bg(c(PANEL)).border_1().border_color(c(LINE)).text_size(px(T_M)).text_color(c(MUTED)).child(text);
     let list = match &bd.list {
-        None => return said(root.tr("av.reading")).into_any_element(),
-        Some(Err(why)) => return said(root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())])).into_any_element(),
-        Some(Ok(l)) if l.is_empty() => return said(root.tr("bd.none")).into_any_element(),
+        // (The rows it will have, under its title.)
+        None => return div().w_full().flex().flex_col().gap(px(16.)).child(section_head(root.tr("bd.title"), None)).children((0..4).map(|_| waiting_rows(1, width - 2. * PAGE_X, 82., 0.))).into_any_element(),
+        Some(Err(why)) => {
+            return nothing("alert", root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]), Some(Button::new("bd-retry", root.tr("srv.retry")).icon("refresh").on_click(cx.listener(|r, _, _, cx| {
+                r.badges.list = None;
+                cx.notify();
+            }))))
+            .into_any_element();
+        }
+        Some(Ok(l)) if l.is_empty() => return nothing("star", root.tr("bd.none"), None).into_any_element(),
         Some(Ok(l)) => l,
     };
     let accounts = profile::named(root);
@@ -146,9 +152,12 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         }))
     };
     let head = section_head(root.tr("bd.title"), Some(list.len()))
+        .relative()
+        .child(flow_from("bd-orders"))
         .child(order_seg("bd-o-roblox", Order::Roblox, "bd.orderRoblox"))
         .child(order_seg("bd-o-easy", Order::Easy, "bd.orderEasy"))
         .child(order_seg("bd-o-rare", Order::Rare, "bd.orderRare"))
+        .child(flow_to())
         .when_some(lacking.filter(|_| me > 0), |d, n| {
             d.child(div().w(px(1.)).h(px(18.)).mx(px(4.)).bg(c(LINE))).child(
                 chip("bd-missing", bd.missing).child(root.tr("bd.missing")).child(chip_count(n, bd.missing)).on_click(cx.listener(|r, _, _, cx| {
@@ -220,14 +229,14 @@ pub fn view(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let rows: Vec<AnyElement> = shown.iter().enumerate().map(|(i, b)| row(root, i, b, &accounts, wide, cx).into_any_element()).collect();
     // On wide layouts share the column labels. A narrow row can wrap, so it carries its labels with it.
     let body: AnyElement = if rows.is_empty() {
-        said(root.tr("bd.allWon")).into_any_element()
+        nothing("star", root.tr("bd.allWon"), None).into_any_element()
     } else {
         let header = || surface().flex().items_center().gap(px(12.)).px(px(15.)).py(px(9.))
             .text_size(px(T_S)).text_color(c(TEXT_2)).font_weight(FontWeight::SEMIBOLD)
             .child(div().flex_1().child(root.tr("bd.title")))
             .children(["bd.rarity", "bd.yesterday", "bd.ever"].into_iter().map(|k|
                 div().flex_none().w(px(128.)).child(root.tr(k))));
-        div().flex().flex_col().gap(px(7.)).children(wide.then(header)).children(rows).into_any_element()
+        div().flex().flex_col().gap(px(8.)).children(wide.then(header)).children(rows).into_any_element()
     };
     div().w_full().flex().flex_col().gap(px(16.)).child(head).children(progress).child(body).into_any_element()
 }
@@ -249,11 +258,11 @@ fn row(root: &Root, i: usize, b: &Badge, accounts: &[(i64, String)], wide: bool,
                 hot(("bd-who", i * 1000 + (u as u64 % 997) as usize))
                     .h(px(24.))
                     .px(px(8.))
-                    .rounded(px(R_S))
+                    .rounded(px(R_XS))
                     .flex()
                     .items_center()
                     .gap(px(5.))
-                    .tones(ca(OK, 0.10), ca(OK, 0.16))
+                    .tones(ca(OK, 0.10), ca(OK, 0.10))
                     .text_size(px(T_S))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(TEXT))

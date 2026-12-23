@@ -72,8 +72,10 @@ pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols:
         .map(|(i, layout)| {
             let current = value == layout;
             let group = SharedString::from(format!("{key}-{layout}"));
+            // (The chosen layout's windows are in the accent, so its picture is still read.)
+            let rest = if current { ca(FACE, 0.75) } else { ca(WHITE, 0.17) };
             let lit = |d: Div, on: bool| d.when(on, |d| d.group_hover(group.clone(), |s| s.bg(c(TEXT_2))));
-            let screen = div().w(px(screen_w)).h(px(screen_h)).flex_none().p(px(3.)).rounded(px(6.)).border_1().border_color(ca(WHITE, 0.1)).bg(c(GROUND));
+            let screen = div().w(px(screen_w)).h(px(screen_h)).flex_none().p(px(3.)).rounded(px(R_M - 6.)).border_1().border_color(ca(WHITE, 0.1)).bg(c(GROUND));
             let screen = match grid_of(layout, count) {
                 Some((gc, gr)) => {
                     let on = count.min(gc * gr);
@@ -85,9 +87,9 @@ pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols:
                             let cell = div().w(px(cw)).h(px(ch)).flex_none().rounded(px(2.));
                             // Auto's cells are only outlines: the windows take whatever room there is.
                             let cell = if fill {
-                                cell.border_1().border_dashed().border_color(ca(WHITE, 0.17)).when(n < on, |d| d.group_hover(group.clone(), |s| s.border_color(c(TEXT_2))))
+                                cell.border_1().border_dashed().border_color(if current { c(FACE) } else { ca(WHITE, 0.3) }).when(n < on, |d| d.group_hover(group.clone(), |s| s.border_color(c(TEXT_2))))
                             } else {
-                                lit(cell.bg(ca(WHITE, 0.17)), n < on)
+                                lit(cell.bg(rest), n < on)
                             };
                             cell
                         }))
@@ -95,9 +97,11 @@ pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols:
                 }
                 // A size of one's own: one window of that size in the corner (as wide a share of a 1920 × 1080 screen).
                 None => {
-                    let ow = (w as f32 / 1920.).clamp(0.05, 1.) * inner_w;
-                    let oh = (h as f32 / 1080.).clamp(0.05, 1.) * inner_h;
-                    screen.child(lit(div().w(px(ow)).h(px(oh)).rounded(px(2.)).bg(ca(WHITE, 0.17)), count > 0))
+                    // (No size kept yet: Roblox's smallest; and never so small that the window can't be seen.)
+                    let (w, h) = if w > 0 && h > 0 { (w, h) } else { (640, 480) };
+                    let ow = (w as f32 / 1920.).clamp(0.22, 1.) * inner_w;
+                    let oh = (h as f32 / 1080.).clamp(0.22, 1.) * inner_h;
+                    screen.child(lit(div().w(px(ow)).h(px(oh)).rounded(px(2.)).bg(rest), count > 0))
                 }
             };
             let tip: SharedString = if layout == "custom" { format!("{}, {}", root.tr("snap.customName"), root.i18n.tv("snap.custom", &[("w", &w.to_string()), ("h", &h.to_string())])) } else { name_of(root, layout) }.into();
@@ -111,10 +115,11 @@ pub fn picker(root: &Root, key: &'static str, value: &str, w: i64, h: i64, cols:
                 .flex_col()
                 .items_center()
                 .gap(px(5.))
-                .rounded(px(R_M + 1.))
+                .rounded(px(R_M))
                 .border_1()
-                // The chosen layout is the solid yellow block (1.1's "chosen" look), its little screen dark on it.
-                .map(|d| if current { d.tones(c(FACE), c(FACE_HI)).edge(ca(FACE, 0.), ca(FACE, 0.)).text_color(c(INK)).font_weight(FontWeight::SEMIBOLD) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).edge(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))) })
+                // The chosen layout is ringed on a faint ground of the accent: a solid block hid the little screen's cells
+                // and was the brightest thing on the page.
+                .map(|d| if current { d.tones(ca(FACE, 0.12), ca(FACE, 0.16)).edge(c(FACE), c(FACE)).text_color(c(TEXT)).font_weight(FontWeight::SEMIBOLD) } else { d.tones(ca(WHITE, 0.), ca(WHITE, 0.06)).edge(ca(WHITE, 0.), ca(WHITE, 0.)).text_color(c(TEXT_2)).hover(|d| d.text_color(c(TEXT))) })
                 .cursor_pointer()
                 .text_size(px(T_S))
                 .child(screen)
@@ -242,9 +247,8 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .overflow_y_scroll()
         .p(px(6.))
         .rounded(px(R_L))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -257,7 +261,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     // Which screen: the second step, once a layout is picked and there are several.
     if root.snap.screens {
         let (layout, _, _) = kept(root);
-        let mut m = shell.child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("m.arrange")));
+        let mut m = shell.child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).text_size(px(T_S)).text_color(glass_quiet()).child(root.tr("m.arrange")));
         for (i, (index, w, h, main)) in screens(root).into_iter().enumerate() {
             let mut text = root.i18n.tv("m.monitor", &[("n", &(index + 1).to_string()), ("w", &w.to_string()), ("h", &h.to_string())]);
             if main {
@@ -307,13 +311,13 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let (layout, w, h) = kept(root);
     let pick: Pick = std::rc::Rc::new(|r: &mut Root, layout: &'static str, _: &mut Window, cx: &mut Context<Root>| picked(r, layout, cx));
     m.child(div().h(px(1.)).my(px(6.)).mx(px(4.)).bg(c(LINE)))
-        .child(div().px(px(8.)).pt(px(2.)).pb(px(8.)).text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("m.arrange")))
+        .child(div().px(px(8.)).pt(px(2.)).pb(px(8.)).text_size(px(T_S)).text_color(glass_quiet()).child(root.tr("m.arrange")))
         .child(div().flex_none().px(px(1.)).pb(px(2.)).child(picker(root, "snap-menu", &layout, w, h, 3, MENU_TILE, pick, cx)))
 }
 
 /// A line of the menu.
 fn row(id: impl Into<ElementId>, icon_name: &'static str, label: String) -> Hot {
-    menu_row(id).h(px(36.)).flex_none().child(icon(icon_name, 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(label))
+    menu_row(id).flex_none().child(icon(icon_name, 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(label))
 }
 
 /// A shot opens Accounts with the Windows menu open.

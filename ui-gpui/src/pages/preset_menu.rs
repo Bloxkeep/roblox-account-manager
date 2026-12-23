@@ -97,11 +97,11 @@ pub fn button(root: &Root, labelled: bool, cx: &mut Context<Root>) -> Div {
     let trigger = if labelled {
         Button::new("bar-presets", root.tr("ps.listTitle")).icon("layers").icon_end(if open { "chevronDown" } else { "chevronUp" }).quiet().on_click(toggle).into_any_element()
     } else {
-        IconButton::new("bar-presets", "layers").size(32.).selected(open).tip(root.tr("ps.listTitle")).on_click(toggle).into_any_element()
+        IconButton::new("bar-presets", "layers").size(H_L).selected(open).tip(root.tr("ps.listTitle")).on_click(toggle).into_any_element()
     };
     let mut wrap = div().relative().flex_none().child(trigger);
     if open || root.preset_menu.was {
-        wrap = wrap.child(popup(PopAt::AboveRight(38.), "bar-presets-pop", open, menu(root, cx)));
+        wrap = wrap.child(popup(PopAt::AboveRight(H_L + 6.), "bar-presets-pop", open, menu(root, cx)));
     }
     wrap
 }
@@ -112,7 +112,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     // (A long list scrolls while Save and Edit stay at its foot.)
     let mut rows = div().id("bar-presets-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col();
     if list.is_empty() {
-        rows = rows.child(menu_row("bp-none").h(px(36.)).opacity(0.38).cursor_default().child(icon("layers", 15., c(TEXT_2))).child(div().flex_1().child(root.tr("pv.emptyTitle"))));
+        rows = rows.child(menu_row("bp-none").tones(ca(WHITE, 0.), ca(WHITE, 0.)).opacity(0.38).cursor_default().child(icon("layers", 15., c(TEXT_2))).child(div().flex_1().child(root.tr("pv.emptyTitle"))));
     }
     for (i, p) in list.iter().enumerate() {
         let n = accounts_of(root, p);
@@ -124,7 +124,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         let lead = div()
             .size(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(R_S))
             .overflow_hidden()
             .bg(c(RAISED_2))
             .flex()
@@ -135,13 +135,12 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 None => d.child(icon("play", 13., c(TEXT_2))),
             });
         let mut row = menu_row(("bp-run", i))
-            .h(px(40.))
             .child(lead)
             .child(div().flex_1().min_w_0().truncate().text_color(c(TEXT)).child(p.name.clone()))
             .when(scheduled, |d| d.child(icon("clock", 13., c(MUTED))))
-            .child(div().flex_none().text_size(px(T_S)).text_color(c(MUTED)).font_features(tnum()).child(acc_count(root, n)));
+            .child(div().flex_none().text_size(px(T_S)).text_color(glass_quiet()).font_features(tnum()).child(acc_count(root, n)));
         row = if off {
-            row.opacity(0.38).cursor_default()
+            row.tones(ca(WHITE, 0.), ca(WHITE, 0.)).opacity(0.38).cursor_default()
         } else {
             row.on_click(cx.listener(move |r, _, _, cx| {
                 shut(r, cx);
@@ -157,9 +156,8 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .w(px(320.))
         .p(px(6.))
         .rounded(px(R_L))
-        .bg(c(RAISED))
         .border_1()
-        .border_color(ca(WHITE, 0.1))
+        .border_color(ca(WHITE, 0.))
         .flex()
         .flex_col()
         .on_mouse_down_out(cx.listener(|r, _, _, cx| {
@@ -169,11 +167,11 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 cx.notify();
             }
         }))
-        .child(div().px(px(10.)).pt(px(6.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(MUTED)).child(root.tr("ps.listTitle")).child(div().font_features(tnum()).text_color(c(DIM)).child(list.len().to_string())))
+        .child(div().px(px(10.)).pt(px(6.)).pb(px(6.)).flex().items_center().gap(px(6.)).text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(glass_quiet()).child(root.tr("ps.listTitle")).child(div().font_features(tnum()).child(list.len().to_string())))
         .child(rows)
         .child(div().h(px(1.)).my(px(6.)).mx(px(4.)).bg(c(LINE)))
-        .child(menu_row("bp-save").h(px(36.)).child(icon("plus", 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.save"))).on_click(cx.listener(|r, _, window, cx| save_as(r, window, cx))))
-        .child(menu_row("bp-manage").h(px(36.)).child(icon("edit", 15., c(TEXT_2))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.manage"))).on_click(cx.listener(|r, _, _, cx| {
+        .child(menu_row("bp-save").child(div().w(px(26.)).flex_none().flex().justify_center().child(icon("plus", 15., c(TEXT_2)))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.save"))).on_click(cx.listener(|r, _, window, cx| save_as(r, window, cx))))
+        .child(menu_row("bp-manage").child(div().w(px(26.)).flex_none().flex().justify_center().child(icon("edit", 15., c(TEXT_2)))).child(div().flex_1().min_w_0().truncate().child(root.tr("ps.manage"))).on_click(cx.listener(|r, _, _, cx| {
             shut(r, cx);
             r.auto.tab = Tab::Presets;
             r.go(Page::Auto);

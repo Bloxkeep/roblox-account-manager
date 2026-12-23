@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bloxkeep online</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f4f4f2; --surface: #fcfcfb; --line: #e3e2de; --grid: #ecebe7;
+  --text: #0b0b0b; --text-2: #52514e; --muted: #7a7974; --series: #2a78d6; --tip: #0b0b0b; --tip-text: #f0efec;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #111110; --surface: #1a1a19; --line: #2e2d2b; --grid: #262624;
+    --text: #f0efec; --text-2: #c3c2b7; --muted: #8f8e88; --series: #3987e5; --tip: #f0efec; --tip-text: #0b0b0b;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #111110; --surface: #1a1a19; --line: #2e2d2b; --grid: #262624;
+  --text: #f0efec; --text-2: #c3c2b7; --muted: #8f8e88; --series: #3987e5; --tip: #f0efec; --tip-text: #0b0b0b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 880px; margin: 0 auto; padding: 24px 16px 40px; }
+h1 { font-size: 15px; font-weight: 600; margin: 0 0 16px; color: var(--text-2); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+.label { color: var(--text-2); font-size: 13px; }
+.big { font-size: 44px; font-weight: 600; line-height: 1.1; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; color: var(--text-2); }
+.chart { position: relative; height: 180px; margin-left: 28px; border-bottom: 1px solid var(--muted);
+  display: flex; align-items: flex-end; gap: 2px; }
+.gridline { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
+.tick { position: absolute; left: -28px; width: 22px; text-align: right; font-size: 11px; color: var(--muted); transform: translateY(-50%); }
+.slot { flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; position: relative; }
+.bars { display: flex; align-items: flex-end; justify-content: center; gap: 1px; width: 100%; height: 100%; }
+.bar { width: 50%; max-width: 12px; background: var(--series); border-radius: 4px 4px 0 0; }
+.bar.most { opacity: .45; }
+.key { display: flex; gap: 14px; margin: 8px 0 0 28px; font-size: 12px; color: var(--muted); }
+.key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--series); margin-right: 5px; vertical-align: -1px; }
+.key i.most { opacity: .45; }
+.slot:hover .bar, .slot:focus .bar { opacity: .8; }
+.slot:focus { outline: none; }
+.xaxis { display: flex; justify-content: space-between; margin: 6px 0 0 28px; font-size: 11px; color: var(--muted); }
+.tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); background: var(--tip); color: var(--tip-text);
+  font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none; display: none; z-index: 1; }
+.slot:hover .tip, .slot:focus .tip { display: block; }
+.slot:first-child .tip { left: 0; transform: none; }
+.slot:last-child .tip { left: auto; right: 0; transform: none; }
+.lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+td { padding: 5px 0; border-top: 1px solid var(--grid); }
+td:last-child { text-align: right; font-weight: 600; }
+tr:first-child td { border-top: 0; }
+.empty { color: var(--muted); }
+details { margin-top: 12px; color: var(--text-2); font-size: 13px; }
+details table { margin-top: 8px; max-width: 320px; }
+footer { color: var(--muted); font-size: 12px; margin-top: 16px; }
+.error { color: var(--text-2); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Bloxkeep · online</h1>
+  <div class="tiles">
+    <div class="card"><div class="label" data-t="now">Online now</div><div class="big" id="now">–</div><div class="sub" id="nowSub"></div></div>
+    <div class="card"><div class="label" data-t="peak">Peak today</div><div class="big" id="peak">–</div><div class="sub" id="peakSub"></div></div>
+    <div class="card"><div class="label" data-t="people">People today</div><div class="big" id="people">–</div><div class="sub" data-t="peopleSub"></div></div>
+  </div>
+  <div class="tiles">
+    <div class="card"><div class="label" data-t="installs">New installs today</div><div class="big" id="installs">–</div><div class="sub" data-t="installsSub"></div></div>
+    <div class="card"><div class="label" data-t="ages">Today, they've had it</div><div class="big" id="ages">–</div><div class="sub" data-t="agesSub"></div></div>
+    <div class="card"><div class="label" data-t="removed">Removed today</div><div class="big" id="removed">–</div><div class="sub" id="removedSub"></div></div>
+  </div>
+  <div class="card">
+    <h2 data-t="days">Online, day by day</h2>
+    <div class="chart" id="chart" role="img"></div>
+    <div class="xaxis"><span id="from"></span><span id="to"></span></div>
+    <div class="key"><span><i class="most"></i><span data-t="most">Most at once</span></span><span><i></i><span data-t="peopleDay">People that day</span></span></div>
+    <details><summary data-t="table">As a table</summary><table id="dayTable"></table></details>
+  </div>
+  <div class="lists">
+    <div class="card"><h2 data-t="byApp">Online now, by version</h2><table id="apps"></table></div>
+    <div class="card"><h2 data-t="byLang">Online now, by language</h2><table id="langs"></table></div>
+  </div>
+  <footer id="foot"></footer>
+</main>
+<script>
+const vi = (navigator.language || '').toLowerCase().startsWith('vi');
+const T = vi ? {
+  now: 'Đang online', peak: 'Cao nhất hôm nay', people: 'Người dùng hôm nay', peopleSub: 'Số máy khác nhau đã mở Bloxkeep', most: 'Cao nhất cùng lúc', peopleDay: 'Người dùng trong ngày', days: 'Số người online mỗi ngày', table: 'Xem dạng bảng', byApp: 'Đang online, theo phiên bản',
+  installs: 'Cài mới hôm nay', installsSub: 'Máy mở Bloxkeep lần đầu', ages: 'Hôm nay, đã dùng', agesSub: '1 ngày / 1 tuần / lâu hơn', removed: 'Gỡ hôm nay',
+  why: { broken: 'không dùng được', signin: 'không đăng nhập được', launch: 'Roblox không mở', antivirus: 'bị diệt virus chặn', unneeded: 'không cần nữa', hard: 'khó dùng', other: 'lý do khác', none: 'không nói' }, installsDay: 'Cài mới', removedDay: 'Gỡ',
+  byLang: 'Đang online, theo ngôn ngữ', nobody: 'Chưa có ai', at: t => 'lúc ' + t, none: 'Chưa có ai trong hôm nay', day: 'Ngày',
+  foot: m => 'Tính các app Bloxkeep đã báo đang mở trong ' + m + ' phút qua. Tự cập nhật mỗi 30 giây.', error: 'Không tải được số liệu. Thử lại sau ít phút.',
+  langs: { ...{"en":"English","vi":"Tiếng Việt","es":"Español","pt":"Português (Brasil)","id":"Bahasa Indonesia","fr":"Français","de":"Deutsch","ru":"Русский","ja":"日本語","ko":"한국어","tr":"Türkçe","pl":"Polski","th":"ไทย","lo":"ລາວ","fil":"Filipino","ms":"Bahasa Melayu"}, vi: 'Tiếng Việt', en: 'Tiếng Anh' }, updated: t => 'Cập nhật lúc ' + t,
+} : {
+  now: 'Online now', peak: 'Peak today', people: 'People today', peopleSub: 'Different PCs that opened Bloxkeep', most: 'Most at once', peopleDay: 'People that day', days: 'Online, day by day', table: 'As a table', byApp: 'Online now, by version',
+  installs: 'New installs today', installsSub: 'PCs that opened Bloxkeep for the first time', ages: "Today, they've had it", agesSub: 'a day / a week / longer', removed: 'Removed today',
+  why: { broken: "didn't work", signin: "couldn't sign in", launch: "Roblox didn't open", antivirus: 'antivirus', unneeded: 'not needed', hard: 'too hard', other: 'other', none: 'no reason' }, installsDay: 'New installs', removedDay: 'Removed',
+  byLang: 'Online now, by language', nobody: 'Nobody', at: t => 'at ' + t, none: 'Nobody today yet', day: 'Day',
+  foot: m => "Counts the Bloxkeep apps that said they're open in the last " + m + ' minutes. Updates every 30 seconds.',
+  error: "Couldn't load the numbers. Try again in a few minutes.", langs: { ...{"en":"English","vi":"Tiếng Việt","es":"Español","pt":"Português (Brasil)","id":"Bahasa Indonesia","fr":"Français","de":"Deutsch","ru":"Русский","ja":"日本語","ko":"한국어","tr":"Türkçe","pl":"Polski","th":"ไทย","lo":"ລາວ","fil":"Filipino","ms":"Bahasa Melayu"}, vi: 'Vietnamese', en: 'English' }, updated: t => 'Updated ' + t,
+};
+if (vi) document.documentElement.lang = 'vi';
+document.querySelectorAll('[data-t]').forEach(e => { e.textContent = T[e.dataset.t]; });
+const $ = id => document.getElementById(id);
+const clock = ms => new Date(ms).toLocaleTimeString(vi ? 'vi-VN' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+const shortDay = d => new Date(d + 'T00:00:00Z').toLocaleDateString(vi ? 'vi-VN' : 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const rows = (list, name) => list.length ? list.map(r => '<tr><td>' + esc(name(r.name)) + '</td><td>' + r.n + '</td></tr>').join('') : '<tr><td class="empty">' + T.nobody + '</td></tr>';
+function draw(o) {
+  $('now').textContent = o.now;
+  $('nowSub').textContent = T.updated(clock(Date.parse(o.at)));
+  $('peak').textContent = o.today.peak;
+  $('peakSub').textContent = o.today.peak ? T.at(clock(o.today.at)) : T.none;
+  $('people').textContent = o.today.people ?? 0;
+  $('installs').textContent = o.today.installs ?? 0;
+  const ages = o.today.ages || {};
+  $('ages').textContent = (ages.new || 0) + ' / ' + (ages.week || 0) + ' / ' + (ages.old || 0);
+  $('removed').textContent = o.today.removed ?? 0;
+  $('removedSub').textContent = Object.entries(o.today.why || {}).map(([k, n]) => (T.why[k] || k) + ' ' + n).join(' · ');
+  const max = Math.max(1, ...o.days.map(d => Math.max(d.peak, d.people ?? 0)));
+  const step = max <= 5 ? 1 : Math.ceil(max / 4);
+  const top = Math.ceil(max / step) * step;
+  let html = '';
+  for (let v = step; v <= top; v += step)
+    html += '<div class="gridline" style="bottom:' + (v / top * 100) + '%"></div><div class="tick" style="bottom:' + (v / top * 100) + '%;transform:translateY(50%)">' + v + '</div>';
+  html += '<div class="tick" style="bottom:0;transform:translateY(50%)">0</div>';
+  html += o.days.map(d => '<div class="slot" tabindex="0"><div class="bars"><div class="bar most" style="height:' + (d.peak / top * 100) + '%"></div>'
+    + '<div class="bar" style="height:' + ((d.people ?? 0) / top * 100) + '%"></div></div><div class="tip">'
+    + shortDay(d.day) + ': ' + T.most + ' ' + d.peak + (d.peak ? ' (' + clock(d.at) + ')' : '') + ' · ' + T.peopleDay + ' ' + (d.people ?? '–') + '</div></div>').join('');
+  $('chart').innerHTML = html;
+  $('chart').setAttribute('aria-label', T.days);
+  $('from').textContent = shortDay(o.days[0].day);
+  $('to').textContent = shortDay(o.days[o.days.length - 1].day);
+  $('dayTable').innerHTML = '<tr><td>' + T.day + '</td><td>' + T.most + '</td><td>' + T.peopleDay + '</td><td>' + T.installsDay + '</td><td>' + T.removedDay + '</td></tr>'
+    + o.days.slice().reverse().map(d => '<tr><td>' + shortDay(d.day) + '</td><td>' + d.peak + '</td><td>' + (d.people ?? '–') + '</td><td>' + (d.installs ?? 0)
+      + '</td><td>' + (d.removed ?? 0) + '</td></tr>').join('');
+  $('apps').innerHTML = rows(o.apps, n => 'Bloxkeep ' + n);
+  $('langs').innerHTML = rows(o.languages, n => T.langs[n] || n);
+  $('foot').textContent = T.foot(o.forMinutes);
+}
+async function load() {
+  try {
+    const res = await fetch('online.json' + location.search, { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    draw(await res.json());
+  } catch {
+    $('foot').innerHTML = '<span class="error">' + T.error + '</span>';
+  }
+}
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>

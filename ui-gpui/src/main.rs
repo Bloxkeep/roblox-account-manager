@@ -34,6 +34,8 @@ mod requests;
 #[path = "../crates/bk-core/src/catalog.rs"]
 mod catalog;
 mod frame_tally;
+#[cfg(windows)]
+mod glass;
 mod heap;
 mod mem_regions;
 mod mem_tally;
@@ -73,6 +75,8 @@ mod theme;
 mod toolpage;
 mod tray;
 mod video;
+#[cfg(windows)]
+mod widgets;
 mod wikihtml;
 mod wikitext;
 
@@ -82,7 +86,7 @@ mod wikitext;
 use bk_core::core;
 use bk_base::{countries, game_stats, history, i18n, lang, mesh, modstore, net, recap_shape, roblox, roblox_codes, target, theme_table, threads, time, val};
 
-use std::{borrow::Cow, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::*;
 
@@ -205,6 +209,13 @@ fn main() {
     #[cfg(feature = "core")]
     if let Some(out) = arg("--tool-window-check") {
         toolpage::window_check(PathBuf::from(out), assets);
+        return;
+    }
+    // --mini-window-try FILE [--seconds N]: the mini window itself, on screen, with the accounts of that JSON file and
+    // no core behind it (toolpage/check.rs): to try it over a running game.
+    #[cfg(feature = "core")]
+    if let Some(file) = arg("--mini-window-try") {
+        toolpage::mini_window_try(PathBuf::from(file), assets, arg("--seconds").and_then(|s| s.parse().ok()));
         return;
     }
     // --core-vault-test PATH --password PW: the port's own check of the vault file, on made-up data (core/selftest.rs).
@@ -373,12 +384,7 @@ fn run_ui(link: Option<(link::Link, futures::channel::mpsc::UnboundedReceiver<li
         ]);
         pages::palette::bind(cx);
         pages::recap::bind(cx);
-        let fonts = ["Regular", "Medium", "SemiBold", "Bold"]
-            .iter()
-            .filter_map(|w| std::fs::read(assets.join(format!("fonts/BeVietnamPro-{w}.ttf"))).ok())
-            .map(Cow::Owned)
-            .collect::<Vec<_>>();
-        cx.text_system().add_fonts(fonts).ok();
+        theme::load_fonts(&assets, cx);
         let words = i18n::I18n::from_assets(&assets);
 
         let options = WindowOptions {

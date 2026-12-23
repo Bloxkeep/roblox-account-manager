@@ -55,6 +55,9 @@ pub struct State {
     pub paths: PathsDto,
     pub roblox_installed: bool,
     pub launching: bool,
+    /// How far the launch asked for last has got (app/launch_steps.rs): kept until the next one, so the form can still
+    /// say how it ended.
+    pub launch_steps: Option<LaunchStepsDto>,
     pub checking: bool,
     pub boot: Option<BootDto>,
     pub multi: MultiDto,
@@ -780,6 +783,78 @@ pub struct SessionDto {
     pub old_build: bool,
     pub auto_rejoin: bool,
     pub next: Option<NextDto>,
+}
+
+/// A launch's accounts and how far each has got.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchStepsDto {
+    /// Which launch of this run it is.
+    pub n: u64,
+    /// When it was asked for.
+    pub began: Stamp,
+    /// The preset's name, when one opened them.
+    pub preset: Option<String>,
+    /// Stopped by the person before every account had its turn.
+    pub stopped: bool,
+    /// What the next account waits for, between two accounts.
+    pub wait: Option<LaunchWaitDto>,
+    pub rows: Vec<LaunchStepDto>,
+}
+
+/// Why the next account of a launch isn't opened yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchWaitDto {
+    /// The account that waits, and the one opened before it.
+    pub id: String,
+    pub after: String,
+    /// "delay" (the wait set between two accounts: over at `until`, `whole` seconds long), "window" (the window before
+    /// it is still opening), "join" (the account before it is still joining its game), "ram" (the windows still loading
+    /// leave too little RAM for one more).
+    pub why: String,
+    pub until: Option<Stamp>,
+    pub whole: i32,
+}
+
+/// One account's way into its game: when each part was seen done, None while it hasn't.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchStepDto {
+    pub id: String,
+    /// The game it was opened for; none for Roblox's home screen.
+    pub game: Option<GameDto>,
+    /// Its turn came.
+    pub from: Option<Stamp>,
+    /// Roblox was asked whether it wants a human check of this join first, and the check is behind it.
+    pub checked: Option<Stamp>,
+    /// How that went: "ask" (being asked), "asked" (it wants one), "auto" (Bloxkeep is solving it), "yours" (it waits for
+    /// the person), "solved", "none" (it wants none), "unasked" (it couldn't be asked: Roblox opens as it is).
+    pub check: Option<String>,
+    /// Roblox took its sign-in.
+    pub ticket: Option<Stamp>,
+    /// Roblox's client is up.
+    pub app: Option<Stamp>,
+    /// A server was found.
+    pub server: Option<Stamp>,
+    /// In the game (its window up, for one opened on the home screen).
+    pub done: Option<Stamp>,
+    /// Where its server runs: country code and city.
+    pub region: Option<(String, String)>,
+    /// Why it didn't get in: "start" (Bloxkeep couldn't open it, `text` says why), "closed" (Roblox quit), "noWindow",
+    /// "left", "disconnected" (`code`), "signedout", "banned", "stopped".
+    pub failed: Option<String>,
+    pub failed_at: Option<Stamp>,
+    pub code: Option<i32>,
+    pub text: Option<String>,
+    /// Already in this game, or gone meanwhile: nothing was opened for it.
+    pub skipped: bool,
+    /// What holds it up: "update" (Roblox is updating), "download" (its build is on its way), "full" (its server's line),
+    /// "challenged" (Roblox's human check, in its window).
+    pub note: Option<String>,
 }
 
 /// A rejoin waiting its turn or under way.

@@ -675,11 +675,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         .pb(px(6.))
                         .flex()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(8.))
                         .text_size(px(T_S))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(MUTED))
-                        .child(icon(e.kind.icon(), 13., c(MUTED)))
+                        .text_color(glass_quiet())
+                        .child(icon(e.kind.icon(), 13., glass_quiet()))
                         .child(heads[k].clone())
                         .into_any_element(),
                 );
@@ -687,7 +687,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             was = Some(e.kind);
             // The highlighted row is the one solid yellow block in the list (1.1's "chosen" look).
             let on = at == index;
-            let (ink, soft) = if on { (c(INK), ca(INK, 0.66)) } else { (c(TEXT), c(MUTED)) };
+            let (ink, soft) = if on { (c(INK), ca(INK, 0.66)) } else { (c(TEXT), glass_quiet()) };
             let lead = match &e.lead {
                 Lead::Face(a) => crate::pages::accounts::avatar(a, 36., RAISED, cx),
                 Lead::Pic(url) => {
@@ -703,11 +703,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .id(("pal-row", at))
                 .min_h(px(52.))
                 .px(px(10.))
-                .py(px(7.))
+                .py(px(8.))
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .rounded(px(R_L))
+                .rounded(px(R_M))
                 .cursor_pointer()
                 .when(on, |d| d.bg(c(FACE)))
                 .child(lead)
@@ -729,11 +729,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         div()
                             .id(("pal-alt", k))
                             .flex_none()
-                            .h(px(30.))
+                            .h(px(H_M))
                             .px(px(10.))
                             .flex()
                             .items_center()
-                            .gap(px(7.))
+                            .gap(px(6.))
                             .rounded(px(R_S))
                             .bg(ca(INK, 0.1))
                             .hover(|d| d.bg(ca(INK, 0.18)))
@@ -772,14 +772,23 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             list.push(row.into_any_element());
         }
         if more > 0 {
-            list.push(div().px(px(12.)).pt(px(10.)).pb(px(6.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(more_text).into_any_element());
+            list.push(div().px(px(12.)).pt(px(10.)).pb(px(6.)).text_center().text_size(px(T_M)).text_color(glass_quiet()).child(more_text).into_any_element());
         }
         let body = if rows.is_empty() {
-            div().py(px(28.)).px(px(10.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(none).into_any_element()
+            div()
+                .py(px(36.))
+                .px(px(24.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.))
+                .child(super::release_notes::tile("search", MUTED, 40.))
+                .child(div().max_w_full().text_center().text_size(px(T_M)).line_height(px(20.)).text_color(glass_quiet()).child(none))
+                .into_any_element()
         } else {
             div().id("pal-list").max_h(px(460.)).overflow_y_scroll().track_scroll(&scroll).px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(2.)).children(list).into_any_element()
         };
-        // A key is a small block standing on its darker base, like the kit's buttons.
+        // A key: a small flat block.
         let kbd = |t: &str| {
             div()
                 .min_w(px(24.))
@@ -788,13 +797,11 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(R_XS))
                 .bg(c(RAISED_2))
-                .border_b_2()
-                .border_color(c(GROUND))
                 .text_size(px(T_XS))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(TEXT_2))
+                .text_color(glass_quiet())
                 .child(t.to_string())
         };
         let [w_move, w_open, w_close] = foot_words;
@@ -808,10 +815,10 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .border_t_1()
             .border_color(c(LINE))
             .text_size(px(T_S))
-            .text_color(c(MUTED))
-            .child(div().flex().items_center().gap(px(5.)).child(kbd("↑")).child(kbd("↓")).child(div().pl(px(2.)).child(w_move)))
-            .child(div().flex().items_center().gap(px(5.)).child(kbd("Enter")).child(div().pl(px(2.)).child(w_open)))
-            .child(div().flex().items_center().gap(px(5.)).child(kbd("Esc")).child(div().pl(px(2.)).child(w_close)));
+            .text_color(glass_quiet())
+            .child(div().flex().items_center().gap(px(6.)).child(kbd("↑")).child(kbd("↓")).child(div().pl(px(2.)).child(w_move)))
+            .child(div().flex().items_center().gap(px(6.)).child(kbd("Enter")).child(div().pl(px(2.)).child(w_open)))
+            .child(div().flex().items_center().gap(px(6.)).child(kbd("Esc")).child(div().pl(px(2.)).child(w_close)));
 
         let moves = |by: i32, page: bool| {
             let this = this.clone();
@@ -834,10 +841,12 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .on_action(move |_: &PalAltEnter, w, cx| run_at(&alt0, None, Some(0), w, cx))
             .on_action(move |_: &PalShiftEnter, w, cx| run_at(&alt1, None, Some(1), w, cx))
             .on_action(|_: &PalTab, _, _| {})
+            .relative()
             .w_full()
             .flex()
             .flex_col()
-            .child(div().p(px(14.)).border_b_1().border_color(c(LINE)).child(field(&input, Some("search")).h(px(56.)).px(px(16.)).text_size(px(17.)).rounded(px(R_L))))
+            .child(Glassy { over: true, ..Glassy::panel(R_HERO) }.ground())
+            .child(div().p(px(14.)).border_b_1().border_color(c(LINE)).child(field(&input, Some("search")).h(px(H_XL)).px(px(16.)).text_size(px(T_SEC)).rounded(px(R_M))))
             .child(div().pt(px(6.)).child(body))
             .child(foot);
         let closed = this.clone();
@@ -846,6 +855,9 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             .p_0()
             .gap_0()
             .w(px(680.))
+            .bg(ca(WHITE, 0.))
+            .border_color(ca(WHITE, 0.))
+            .shadow_none()
             .margin_top(top)
             .entrance(DialogEntrance::FadeSlide)
             // (Esc, or a click beside it.)
@@ -866,5 +878,5 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
 /// The square an icon or a game's picture sits in.
 fn lead_box(on: bool) -> Div {
-    div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(R_M)).overflow_hidden().bg(if on { ca(INK, 0.12) } else { c(RAISED_2) })
+    div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(R_S)).overflow_hidden().bg(if on { ca(INK, 0.12) } else { c(RAISED_2) })
 }

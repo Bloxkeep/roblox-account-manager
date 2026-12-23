@@ -53,21 +53,69 @@ A private server shows **Private server**, a game with a Job ID shows **Specific
 
 **Roblox** in the bar on the left (Roblox's own mark) is Roblox inside Bloxkeep. Each account gets a tab of its own along the top: **+** adds one, so you can look at Roblox as any of your accounts without signing in anywhere.
 
-<img src="../screenshots/games.png" width="760" alt="The Roblox tab: Keep playing with Blox Fruits large, the games played lately beside it, Roblox charts below, and the row of pages at the top">
-
 The row at the top switches between its pages:
 
-| Page | What it has |
-|---|---|
-| **Games** | **Keep playing** (the games your accounts play, the one being played first), **Roblox charts**, and **Search Roblox games** at the top right, which finds games as you type, even short names (gpo, ps99) or a typo. |
-| **Friends** | The account's friends and where each is now (in a game, online, offline), **Join** for a friend whose server Roblox shows, friend requests and **Add friend**. |
-| **Avatar** | Its avatar (in 3D too), what it wears, its outfits and its inventory to dress it; and every look Bloxkeep has seen it in, to put on again. |
-| **Profile** | Who it is, its friends and followers, its Robux and its communities. |
-| **Marketplace** | Roblox's catalog: an item's page says which of your accounts own it already. |
-| **Inbox** | Its chats, messages, notifications, Robux lines and trades (with Accept and Decline). |
-| **Inventory** | What your accounts own, with every account's private servers together first. |
-| **Mods** | Roblox mods to put in with one click, each on or off; they apply to every account on this PC. |
-| **Settings** | The account's own Roblox settings, such as **Account status** and **Privacy**. |
+### Games
+
+**Keep playing** (the games your accounts play, the one being played first), friends online with **Join**, **Roblox charts**, and **Search Roblox games** at the top right, which finds games as you type, even short names (gpo, ps99) or a typo.
+
+<img src="../screenshots/1.1/roblox.webp" width="760" alt="The Games page: friends with Join and the games to keep playing">
+
+### Friends
+
+The account's friends and where each is now (in a game, online, offline), **Join** for a friend whose server Roblox shows, labels to sort them, friend requests with **Accept**, and **Add friend**.
+
+<img src="../screenshots/1.1/roblox/friends.webp" width="760" alt="Friends: friend requests with Accept">
+
+### Avatar
+
+Its avatar (in 3D too), what it wears, its skin colour, R6 or R15, what the outfit is worth, its outfits and its inventory to dress it; and every look Bloxkeep has seen it in, to put on again.
+
+<img src="../screenshots/1.1/roblox/avatar.webp" width="760" alt="Avatar: the avatar in 3D beside what it wears">
+
+### Profile
+
+Who it is: its banner and profile song, its friends and followers, its Robux, its game collection and its communities.
+
+<img src="../screenshots/1.1/roblox/profile.webp" width="760" alt="Profile: banner, profile song and the account's figures">
+
+### Communities
+
+Each community's members, roles and what your account may do in it, its store, games and allies. Under **Your accounts**, the accounts not in it yet each have **Join**, and **Join with all** joins them one after another; a check Roblox asks for opens in Bloxkeep.
+
+<img src="../screenshots/1.1/roblox/communities.webp" width="760" alt="Communities: a community with its members and your permissions">
+
+### Marketplace
+
+Roblox's catalog: clothing, accessories and animations, new free items and Limiteds. An item's page says which of your accounts own it already, and **Watching** keeps the items you wait on for a lower price. **Limited deals** lists the Limiteds selling now below their RAP or Value (from Rolimons), the best deal first.
+
+<img src="../screenshots/1.1/roblox/shop.webp" width="760" alt="Marketplace: free items in a grid">
+
+<img src="../screenshots/1.1/roblox/deals.webp" width="760" alt="Limited deals: Limiteds with how far under their RAP they sell">
+
+### Inbox
+
+Its chats and group chats, messages, notifications, Robux lines and trades (with Accept and Decline).
+
+<img src="../screenshots/1.1/roblox/inbox.webp" width="760" alt="Inbox: chats with friends and groups">
+
+### Inventory
+
+What your accounts own, by kind, with every account's private servers together first.
+
+<img src="../screenshots/1.1/roblox/inventory.webp" width="760" alt="Inventory: the account's accessories">
+
+### Mods
+
+Roblox mods (skyboxes, textures, fonts, effects) to put in with one click, each on or off; they apply to every account on this PC.
+
+<img src="../screenshots/1.1/roblox/mods.webp" width="760" alt="Mods: skyboxes, textures and effects to install">
+
+### Settings
+
+The account's own Roblox settings, such as **Account status** (with any violations), **Privacy**, where it is signed in, and trades.
+
+<img src="../screenshots/1.1/roblox/settings.webp" width="760" alt="Settings: the account's status and details">
 
 These use the account's own sign-in, as Roblox's app does.
 

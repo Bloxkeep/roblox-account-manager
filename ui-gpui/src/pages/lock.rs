@@ -154,7 +154,7 @@ fn opening(layer: Div, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Wind
             .top_0()
             .w(px(W))
             .h(px(h))
-            .rounded(px(24.))
+            .rounded(px(R_HERO))
             .map(card_ground)
             .border_1()
             .border_color(ca(WHITE, 0.07))
@@ -528,7 +528,7 @@ fn card() -> Div {
         .flex()
         .flex_col()
         .items_center()
-        .rounded(px(24.))
+        .rounded(px(R_HERO))
         .relative()
         .map(card_ground)
         .child(garland::layer(1.))
@@ -549,7 +549,7 @@ fn card_ground(card: Div) -> Div {
     // (Its place is the caller's: the card as it opens is laid by hand, absolute, and a `relative` here put it in the
     // card's own flow instead, where it pushed the card's lines out and grew with the card it measures: the opening
     // showed a tall empty pane for its few seconds, alpha.22, a screenshot.)
-    card.child(crate::scene::frost_lazy(Corners::all(px(23.)), |_| c(PANEL)))
+    card.child(crate::scene::frost_lazy(Corners::all(px(R_HERO - 1.)), |_| c(PANEL)))
 }
 
 /// Under the card, near the foot of the window: whose screen this is, quietly (Bloxkeep, what it is, its version).
@@ -589,7 +589,7 @@ fn asks_language(root: &Root, mode: Mode) -> bool {
 }
 
 /// A row of the language step's list.
-const LANG_ROW: f32 = 40.;
+const LANG_ROW: f32 = H_L;
 
 /// The first open's language step, in the card the password form has: the languages each by its own name, Windows'
 /// own first (picked already) and the rest A to Z under a line, a tick on the one shown; a row clicked shows the
@@ -643,7 +643,7 @@ fn language_lines(root: &Root, cx: &mut Context<Root>) -> Vec<AnyElement> {
         go_block(
             focusable(div().id("lang-first-go"))
                 .mt(px(20.))
-                .h(px(46.))
+                .h(px(H_XL))
                 .w_full()
                 .flex()
                 .items_center()
@@ -706,7 +706,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     let boxed = |state: &Entity<InputState>, bad: bool| {
         div()
             .w_full()
-            .h(px(46.))
+            .h(px(H_XL))
             .pl(px(14.))
             .pr(px(6.))
             .flex()
@@ -724,7 +724,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     };
     // The eye, in the first box: both boxes show what is typed, or hide it again.
     let eye = IconButton::new("lock-eye", if root.lock.shown { "eyeOff" } else { "eye" })
-        .size(32.)
+        .size(H_M)
         .tip(root.tr(if root.lock.shown { "lock.hidePw" } else { "lock.showPw" }))
         .on_click(cx.listener(|r, _, window, cx| {
             r.lock.shown = !r.lock.shown;
@@ -757,14 +757,14 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
         lines.push(
             div()
                 .mt(px(18.))
-                .pl(px(5.))
+                .pl(px(4.))
                 .pr(px(14.))
-                .py(px(5.))
+                .py(px(4.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(10.))
-                .rounded(px(R_M + 2.))
+                .rounded(px(R_L))
                 .bg(ca(WHITE, 0.045))
                 .border_1()
                 .border_color(c(LINE))
@@ -798,7 +798,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             .into_any_element(),
     );
     if let Some(n) = notice {
-        lines.push(div().mb(px(24.)).px(px(12.)).py(px(9.)).rounded(px(R_M)).bg(ca(WHITE, 0.04)).text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).text_center().child(n).into_any_element());
+        lines.push(div().mb(px(24.)).px(px(12.)).py(px(8.)).rounded(px(R_M)).bg(ca(WHITE, 0.04)).text_size(px(T_S)).line_height(px(17.)).text_color(c(MUTED)).text_center().child(n).into_any_element());
     }
     // (A try turned down shakes the boxes.)
     let mut stack = div().w_full().flex().flex_col().gap(px(10.));
@@ -840,7 +840,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
             .w_full()
             .min_h(px(18.))
             .mt(px(6.))
-            .mb(px(4.))
+            .mb(px(8.))
             .text_size(px(T_M))
             .line_height(px(18.))
             .text_color(c(BAD))
@@ -854,7 +854,7 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     }
     lines.push(go_block(
         focusable(div().id("lock-go"))
-            .h(px(46.))
+            .h(px(H_XL))
             .w_full()
             .flex()
             .items_center()
@@ -1022,7 +1022,7 @@ fn picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         let remove = (id != open).then(|| {
             let (id, name) = (id.clone(), name.clone());
             div().absolute().top(px(-10.)).right(px(-10.)).opacity(0.85).group_hover("vp-item", |s| s.opacity(1.)).child(
-                IconButton::new(("vp-remove", i), "x").size(30.).filled().round().tip(root.tr("vault.remove")).on_click(cx.listener(move |r, _, window, cx| {
+                IconButton::new(("vp-remove", i), "x").size(H_S).filled().round().tip(root.tr("vault.remove")).on_click(cx.listener(move |r, _, window, cx| {
                     let id = id.clone();
                     r.confirm(r.i18n.tv("vault.removeTitle", &[("name", &name)]), r.tr("vault.removeText"), r.tr("vault.removeOk"), true, None, window, cx, move |r, cx| {
                         run(r, Cmd::RemoveVault { id: id.to_string() }, cx)

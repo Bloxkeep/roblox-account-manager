@@ -307,7 +307,7 @@ pub fn label(a: &AccountDto) -> String {
 // No numbered tags: the face's dot and the state line say how an account is.
 
 /// An account card's and an open window's tile corner.
-const R_CARD: f32 = 18.;
+const R_CARD: f32 = R_L;
 
 /// Free to join a game: not open, signed in, not banned (as the Accounts bar's Play).
 pub fn can_play(a: &AccountDto) -> bool {
@@ -858,7 +858,7 @@ fn tag(text: impl Into<SharedString>, col: u32) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .rounded(px(6.))
+        .rounded(px(R_XS))
         .bg(if col == TEXT_2 { ca(WHITE, 0.08) } else { ca(col, 0.14) })
         .text_color(c(col))
         .text_size(px(T_XS))
@@ -1025,6 +1025,12 @@ pub(crate) fn letter(name: &str, id: &str) -> (String, Hsla) {
     let first: String = name.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
     let h = id.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
     (first, hsla((h % 360) as f32 / 360., 0.38, 0.40, 1.))
+}
+
+/// `letter` as a face with no ring: a list of people that isn't the accounts' own (a file's, a box's head).
+pub(crate) fn letter_tile(name: &str, id: &str, size: f32) -> Div {
+    let (first, ground) = letter(name, id);
+    div().size(px(size)).flex_none().rounded(px((size * 0.3).round())).bg(ground).flex().items_center().justify_center().text_color(c(WHITE)).text_size(px((size * 0.42).round())).font_weight(FontWeight::BOLD).child(first)
 }
 
 /// The face itself: the picture (or the first letter) inside the ring of its state, an edge of `ring` between them.
@@ -1407,10 +1413,10 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
                 .child(
                     div()
                         .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(div().flex_1().min_w_0().text_size(px(T_S)).text_color(c(MUTED)).child(root.tr("mon.hint")))
-                        .child(load::strip(root, cx)),
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(load::strip(root, &every, inner, cx))
+                        .child(div().text_size(px(T_S)).line_height(px(16.)).text_color(c(MUTED)).child(root.tr("mon.hint"))),
                 )
                 .child(w),
             None => body.child(
@@ -1594,7 +1600,7 @@ fn windows(root: &Root, shown: &[AccountDto], inner: f32, cx: &mut Context<Root>
     let many = lanes.iter().map(|l| l.items.len()).sum::<usize>() > MON_MANY;
     let tile_n = if many { 0 } else { lanes.iter().flat_map(|l| l.items.iter()).map(|a| tile_lines(root, a)).max().unwrap_or(0) };
     let height = root.live.area_height().unwrap_or_else(|| (root.window_h.get() - 210.).max(0.));
-    let tile_room = (height - 112.).max(0.);
+    let tile_room = (height - 176.).max(0.);
     Some(
         div().w_full().flex().flex_wrap().items_start().gap_x(px(GRID_GAP)).gap_y(px(SECTION_GAP)).children(
             lanes
@@ -1615,7 +1621,7 @@ fn monitor_grid(count: usize, width: f32, height: f32, detail_lines: usize, many
     let (max_cols, _) = grid_fit(width, narrowest, GRID_GAP);
     let max_cols = max_cols.min(count).max(1);
     let minimum = width.min(narrowest);
-    let chrome = if many { 110. } else { 175. + 30. * detail_lines as f32 };
+    let chrome = if many { 104. } else { 132. + 30. * detail_lines as f32 };
     // When no layout fits the screen (30 windows of a farm), the most columns, the tiles across the whole width: they
     // stayed at their smallest and left a band empty at the right.
     let across_all = ((width - (max_cols - 1) as f32 * GRID_GAP) / max_cols as f32).min(MON_COL_MAX).max(minimum).floor();
@@ -1768,9 +1774,9 @@ fn look_row(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> impl IntoEle
         )
         .when(on, |d| d.child(tick_mark(22.)))
         .child(alert_fix(div().children(fix.map(no_pick))))
-        .child(main_button(root, a, "look", 28., cx))
-        .child(edit_button(root, a, "look", 28., cx))
-        .child(more_button(root, a, "look", 28., cx))
+        .child(main_button(root, a, "look", H_M, cx))
+        .child(edit_button(root, a, "look", H_M, cx))
+        .child(more_button(root, a, "look", H_M, cx))
         // Picked: the yellow ring every picked card has (the tick alone was easy to miss on a long row).
         .when(on, |d| d.child(div().absolute().inset_0().rounded(px(R_M)).border_2().border_color(c(FACE))))
 }

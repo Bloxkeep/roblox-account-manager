@@ -102,7 +102,7 @@ pub fn panel<V: 'static>(
     let blank = || div().size(px(CELL)).flex_none();
     let mut names = row();
     for i in 0..7 {
-        names = names.child(div().w(px(CELL)).h(px(24.)).flex_none().flex().items_center().justify_center().text_size(px(T_XS)).font_weight(FontWeight::MEDIUM).text_color(c(MUTED)).child(crate::time::day_short(((i + first) % 7).into())));
+        names = names.child(div().w(px(CELL)).h(px(24.)).flex_none().flex().items_center().justify_center().text_size(px(T_XS)).font_weight(FontWeight::MEDIUM).text_color(glass_quiet()).child(crate::time::day_short(((i + first) % 7).into())));
     }
     let mut grid = div().flex().flex_col().gap(px(GAP)).child(names);
     let mut week = row();
@@ -168,11 +168,10 @@ pub fn panel<V: 'static>(
     div()
         .id(SharedString::from(format!("{key}-menu")))
         .occlude()
+        .relative()
         .p(px(10.))
-        .rounded(px(R_M))
-        .bg(c(RAISED))
-        .border_1()
-        .border_color(c(LINE))
+        .rounded(px(R_L))
+        .child(crate::kit::menu_glass(R_L))
         .flex()
         .flex_col()
         .child(head)

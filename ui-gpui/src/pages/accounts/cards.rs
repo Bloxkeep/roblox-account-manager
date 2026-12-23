@@ -229,7 +229,7 @@ pub(super) fn card_lines(root: &Root, a: &AccountDto) -> usize {
 /// A card's height with `lines` extra lines of facts: its padding, the face's row, the state's line and the extra
 /// lines, today's strip, the foot.
 pub(super) fn card_h(lines: usize) -> f32 {
-    18. + 44. + 12. + 20. + 2. + 24. + lines as f32 * 20. + 12. + 12. + 14. + 1. + 12. + 30. + 14.
+    18. + 44. + 12. + 20. + 2. + 24. + lines as f32 * 20. + 12. + 12. + 14. + 1. + 12. + H_M + 14.
 }
 
 /// `lines`: the most lines of facts a card in its grid has, so all of them are one height.
@@ -256,13 +256,13 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
     // Playing: the game's wide picture behind the card's right, melting leftward into the card and down before its
     // foot (the buttons stand on the card's own ground). As tall as the part above the foot's hairline, its own 16:9
     // where the card is wide enough, cut from its middle where it isn't.
-    let art_h = h - 57.;
+    let art_h = h - (14. + H_M + 12. + 1.);
     let art_w = (w * 0.64).min(art_h * 16. / 9.).floor();
     let art = playing_cover(root, a).and_then(|u| banner_el(&u, art_w, art_h, banner_fade(82, 0, 0, 34, 70), cx));
     let behind = art.is_some();
-    let robux = robux.map(|r| if behind { r.px(px(7.)).h(px(20.)).rounded(px(6.)).bg(ca(RAISED, 0.86)) } else { r });
+    let robux = robux.map(|r| if behind { r.px(px(7.)).h(px(20.)).rounded(px(R_XS)).bg(ca(RAISED, 0.86)) } else { r });
     // (A tag laid on the picture keeps a ground of the card's own under its faint one, so its word reads.)
-    let tags: Vec<Div> = if behind { tags.into_iter().map(|t| div().flex_none().rounded(px(6.)).bg(ca(RAISED, 0.9)).child(t)).collect() } else { tags };
+    let tags: Vec<Div> = if behind { tags.into_iter().map(|t| div().flex_none().rounded(px(R_XS)).bg(ca(RAISED, 0.9)).child(t)).collect() } else { tags };
     let body = hot_block(SharedString::from(format!("card-{id}")), R_CARD)
         .stationary()
         .children(art.map(|p| div().absolute().inset_0().rounded(px(R_CARD)).overflow_hidden().child(p.top_0().right_0())))
@@ -349,7 +349,7 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
                         .child(div().min_w_0().truncate().text_color(c(if tone == TEXT_2 || tone == OK || tone == ONLINE || tone == MUTED { TEXT_2 } else { tone })).child(line)),
                 )
                 .child(div().h(px(24.)).mt(px(2.)).flex().items_center().child(game_line))
-                .when_some(opened, |d, t| d.child(last_line(root, a, t)))
+                .when_some(opened, |d, t| d.child(div().flex().child(last_line(root, a, t))))
                 .when_some(note, |d, n| d.child(small_line("message", n)))
                 // Today, at the foot of the facts (the room a card with fewer lines keeps is above it, not a gap).
                 .child(div().flex_1())
@@ -360,16 +360,16 @@ pub(super) fn card(root: &Root, a: &AccountDto, w: f32, lines: usize, cx: &mut C
         .child(
             div()
                 .mt(px(12.))
-                .h(px(30.))
+                .h(px(H_M))
                 .flex()
                 .items_center()
                 .gap(px(4.))
                 .children(main.map(no_pick))
                 .child(div().flex_1())
-                .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "card", 30., cx)))
-                .child(main_button(root, a, "card", 30., cx))
-                .child(edit_button(root, a, "card", 30., cx))
-                .child(more_button(root, a, "card", 30., cx)),
+                .when(!foreign(a), |d| d.child(super::status::shortcut(root, a, "card", H_M, cx)))
+                .child(main_button(root, a, "card", H_M, cx))
+                .child(edit_button(root, a, "card", H_M, cx))
+                .child(more_button(root, a, "card", H_M, cx)),
         )
         .children(menu::place(root, a, false, cx))
         .relative()

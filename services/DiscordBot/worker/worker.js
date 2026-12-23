@@ -11,22 +11,28 @@
 // HTTP (/interactions, signed by Discord), so they work even while the object reconnects; so do the Verify button and
 // its form (/verify: a captcha drawn by captcha.js, solved in Discord, for a role). It also counts how many people have
 // Bloxkeep open right now (online.js): the app says so to /online/ping while it's open.
+import { wantPictures, workPictures, picturesStatus } from './itempics.js';
+export { ItemPics } from './itempics.js';
+import { sayPicks, picksStatus } from './statpicks.js';
+export { StatPicks } from './statpicks.js';
 import { DurableObject } from 'cloudflare:workers';
 import { onceMore } from './calls.js';
 import { CODE_LENGTH, captcha } from './captcha.js';
 import { COMMANDS, api, inviteUrl, replyUrl, verify } from './discord.js';
-import { DAYS_SHOWN, GRACE, GRACE_SLACK_SECONDS, RADAR_MINUTES, beatEvery, communityOf, scramble, dashboardKey, dashboardPage, dayOf, onlineMessage, readBeat, versionsOf } from './online.js';
-import { ALL_ACCOUNTS_COMMANDS, ALLOW_FOR, APP_COMMANDS, ANSWER_WAIT, CODE_FOR, CODE_GRACE, COMMANDS_PER_MINUTE, MAX_CODES, MAX_MESSAGE, MAX_PCS, MAX_UNLINKED, MESSAGES_PER_MINUTE, PC_TEXT, REASKED_GAP, SHOTS_PER_MINUTE, TOKEN_FOR, WRONG_CODES, WRONG_WINDOW, choices, handleOf, makeCode, pcId, readAnswer, readCode, readHello } from './remote.js';
+import { DAYS_SHOWN, GRACE, GRACE_SLACK_SECONDS, RADAR_MINUTES, beatEvery, communityOf, scramble, dashboardKey, dashboardPage, dayOf, onlineMessage, readBeat } from './online.js';
+import { ALL_ACCOUNTS_COMMANDS, ALLOW_FOR, APP_COMMANDS, ANSWER_WAIT, BOARD_FOR, BOARD_GAP, MAX_BOARDS, CODE_FOR, CODE_GRACE, COMMANDS_PER_MINUTE, MAX_CODES, MAX_MESSAGE, MAX_PCS, MAX_UNLINKED, MESSAGES_PER_MINUTE, PC_TEXT, REASKED_GAP, SHOTS_PER_MINUTE, TOKEN_FOR, WRONG_CODES, WRONG_WINDOW, choices, handleOf, makeCode, pcId, readAnswer, readCode, readHello, readIcons, CARD as LAYOUT } from './remote.js';
+import { MAKE_AT_ONCE, MAX_EMOJIS, emojiName, keysIn, pictureOf, putEmojis } from './emojis.js';
 import { CARDS_KEPT, MAX_FEED_SOCKETS, RAW_KEPT, cardsOf, gameId, isNotice, makeFeedChannel, rawLine, rawOf } from './feeds.js';
 import { PRICES_EVERY, PRICES_RETRY, PRICE_SOURCES, readPrices } from './prices.js';
 import { WIKI_EVERY, WIKI_ITEMS_MAX, WIKI_REQUESTS_PER_TICK, WIKI_RETRY, WIKI_SOURCES, POPULAR_GAMES, apiOf, readBatch } from './wiki.js';
-import { setupServer } from './setup.js';
-import * as setups from './setups.js';
+import { TRAP_REASON, setupServer, trapCount, trapEmbed } from './setup.js';
 import { errorChoices, errorMessage } from './errors.js';
+import { FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY, aiOf, ideaMessage, readFeatures, readIdea } from './ideas.js';
+import { ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY, FORGET_AFTER, MUTES_PER_DAY, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, MUTE_FOR, OUT_EVERY, REACT_MOODS, outMessage, spamLine, spamOf, HISTORY_FOR, POINTER_GAP, answer, answerMessage, embedTexts, findGif, nearestNotes, searchWeb, sectionsOf, WEB_PER_DAY, WEB_PER_PERSON, webQuery, gifMessage, emojiList, muteNotice, lineOf, nameOf, picturesOf, placeOf, placesOf, pointerMessage, questionOf, reactionOf, readBook, TOP_EVERY, topGames } from './asks.js';
 import { newer, readInstallDownloads, readLatestTag, readNotes, readRelease, readStatus, readWatch, release } from './sources.js';
 import {
-  COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, helpMessage, lang,
-  multiEmbed, outageMessage, presenceLines, releaseMessage, replies, statusEmbed, verifyPanel,
+  COUNT_CHANNEL, SITE, addressed, boardEmbed, buildMessage, captchaMessage, codeForm, countChannelName, downloadMessage, downloadsMessage, helpMessage, lang,
+  multiEmbed, outageMessage, presenceLines, releaseMessage, replies, statusEmbed, verifyPanel, words,
 } from './texts.js';
 
 const GATEWAY = 'wss://gateway.discord.gg';
@@ -87,12 +93,30 @@ export class Gateway extends DurableObject {
     this.connecting = null;
     ctx.blockConcurrencyWhile(async () => {
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS events (at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT)');
-      // Where each server wants its news, and which kinds; its language for the posts.
-      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS subs (guild TEXT PRIMARY KEY, channel TEXT NOT NULL, role TEXT,
-        roblox INTEGER NOT NULL, outages INTEGER NOT NULL, bloxkeep INTEGER NOT NULL, locale TEXT)`);
-      // Each server's board: the message edited in place, and a fingerprint of what it shows now.
-      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS boards (guild TEXT PRIMARY KEY, channel TEXT NOT NULL, message TEXT NOT NULL,
-        locale TEXT, shown TEXT)`);
+      // Where each server wants its news, and which kinds; its language for the posts. A server may split the kinds
+      // over several channels (Roblox's news in one, Bloxkeep's in another), each kind in one channel only.
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS subs (guild TEXT NOT NULL, channel TEXT NOT NULL, role TEXT,
+        roblox INTEGER NOT NULL, outages INTEGER NOT NULL, bloxkeep INTEGER NOT NULL, locale TEXT, PRIMARY KEY (guild, channel))`);
+      // Made before that, with one channel per server: the same rows in the new shape.
+      if ([...ctx.storage.sql.exec('PRAGMA table_info(subs)')].filter(c => c.pk).length === 1) {
+        ctx.storage.sql.exec(`CREATE TABLE subs_new (guild TEXT NOT NULL, channel TEXT NOT NULL, role TEXT,
+          roblox INTEGER NOT NULL, outages INTEGER NOT NULL, bloxkeep INTEGER NOT NULL, locale TEXT, PRIMARY KEY (guild, channel))`);
+        ctx.storage.sql.exec('INSERT INTO subs_new SELECT guild, channel, role, roblox, outages, bloxkeep, locale FROM subs');
+        ctx.storage.sql.exec('DROP TABLE subs');
+        ctx.storage.sql.exec('ALTER TABLE subs_new RENAME TO subs');
+      }
+      // Each server's boards, one of each kind (status, downloads): the message edited in place, and a fingerprint of
+      // what it shows now.
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS boards (guild TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'status', channel TEXT NOT NULL,
+        message TEXT NOT NULL, locale TEXT, shown TEXT, PRIMARY KEY (guild, kind))`);
+      // Made before there were kinds, with one board per server: the same rows as status boards.
+      if (![...ctx.storage.sql.exec('PRAGMA table_info(boards)')].some(c => c.name === 'kind')) {
+        ctx.storage.sql.exec(`CREATE TABLE boards_new (guild TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'status', channel TEXT NOT NULL,
+          message TEXT NOT NULL, locale TEXT, shown TEXT, PRIMARY KEY (guild, kind))`);
+        ctx.storage.sql.exec("INSERT INTO boards_new (guild, kind, channel, message, locale, shown) SELECT guild, 'status', channel, message, locale, shown FROM boards");
+        ctx.storage.sql.exec('DROP TABLE boards');
+        ctx.storage.sql.exec('ALTER TABLE boards_new RENAME TO boards');
+      }
       // Roblox updates posted before Roblox's notes were out, to edit them in: which release, which post, as it was made.
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS waiting (release INTEGER NOT NULL, kind TEXT NOT NULL, build TEXT NOT NULL,
         channel TEXT NOT NULL, message TEXT NOT NULL, locale TEXT, role TEXT, at INTEGER NOT NULL)`);
@@ -130,6 +154,12 @@ export class Gateway extends DurableObject {
       // PC's name as its app last said it (to name it while it's offline).
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS pc_names (pc TEXT PRIMARY KEY, accounts TEXT NOT NULL, presets TEXT NOT NULL)');
       ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS links (pc TEXT PRIMARY KEY, user TEXT NOT NULL, label TEXT NOT NULL, at INTEGER NOT NULL)');
+      // Live game stats cards (/pc stats live): a DM message the PC's numbers are edited into, until `until`.
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS stat_boards (id TEXT PRIMARY KEY, pc TEXT NOT NULL, user TEXT NOT NULL, channel TEXT NOT NULL,
+        message TEXT NOT NULL, game TEXT NOT NULL, until INTEGER NOT NULL)`);
+      // The bot's own emojis made from pictures in /pc stats cards (emojis.js): a picture's KEY → the emoji, and when it
+      // was last used (the least used lately go past MAX_EMOJIS).
+      ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS app_emojis (key TEXT PRIMARY KEY, id TEXT NOT NULL, name TEXT NOT NULL, used INTEGER NOT NULL)');
       // Codes waiting to be typed (code → { pc, until }), commands waiting for their PC's answer (id → { pc, done }),
       // commands whose outcome may still be followed up (id → { pc, token, until }), each person's last commands and
       // screenshots, and the names Discord shows linked people by (for their app's Settings).
@@ -139,6 +169,9 @@ export class Gateway extends DurableObject {
       this.sent = new Map();
       this.shots = new Map();
       this.names = new Map();
+      this.boardEdits = new Map(); // live card id → when it was last edited
+      this.boardLast = new Map(); // live card id → the card it last showed (its numbers stay when it stops)
+      this.emojiMaking = new Map(); // a picture's KEY → its emoji being made
       // Their unique usernames (@name), what a PC asked to allow a link is told (remote.js handleOf).
       this.handles = new Map();
       // Links waiting for the PC to allow them (pc → { user, label, token, until, replacedAt }), each person's wrong
@@ -171,8 +204,6 @@ export class Gateway extends DurableObject {
         ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${table} (game TEXT NOT NULL, id TEXT NOT NULL, cat TEXT NOT NULL, n INTEGER NOT NULL,
           data TEXT NOT NULL, PRIMARY KEY (game, id))`);
       this.feeds = new Set([...ctx.storage.sql.exec('SELECT channel FROM feeds')].map(r => r.channel));
-      // Game stats setups players share (setups.js).
-      setups.makeTables(ctx.storage.sql);
       this.noContent = (await ctx.storage.get('noContent')) ?? false; // Discord refused Message Content: not asked for
       this.session = (await ctx.storage.get('session')) ?? null; // { id, url, seq }
       this.stopped = (await ctx.storage.get('stopped')) ?? null;
@@ -668,6 +699,8 @@ export class Gateway extends DurableObject {
       me.hello = hello;
       ws.serializeAttachment(me);
       sql.exec('UPDATE links SET label = ? WHERE pc = ?', me.hello.name, pc);
+      if (me.hello.stats) // its live cards, again after a restart
+        ws.send(JSON.stringify(this.boardsOf(pc)));
       return;
     }
     if (m.t === 'code') { // a code to link it, replacing any earlier one
@@ -694,6 +727,8 @@ export class Gateway extends DurableObject {
       ws.send(JSON.stringify({ t: 'code', code, until }));
       return;
     }
+    if (m.t === 'board' && typeof m.id === 'string') // a live card's numbers
+      return this.editBoard(ws, pc, m);
     if (m.t === 'unlink') { // turned off in the app, or unlinked there
       sql.exec('DELETE FROM links WHERE pc = ?', pc);
       sql.exec('DELETE FROM pc_names WHERE pc = ?', pc);
@@ -706,9 +741,13 @@ export class Gateway extends DurableObject {
       return;
     }
     if (m.t === 'answer' && typeof m.id === 'string') {
+      if (this.answers.get(m.id)?.pc !== pc)
+        return;
+      const data = await this.withEmojis(readAnswer(m), readIcons(m));
+      // (Looked up again: making emojis can outlast the quick answer, which then waits as a late one.)
       const waiting = this.answers.get(m.id);
       if (waiting?.pc === pc)
-        waiting.done(readAnswer(m));
+        waiting.done(data);
       return;
     }
     if (m.t === 'shown' && typeof m.id === 'string') { // a screenshot's pictures sent to Discord by the PC itself
@@ -836,6 +875,8 @@ export class Gateway extends DurableObject {
     }
     if (!Object.hasOwn(APP_COMMANDS, sub?.name ?? ''))
       return mine({ content: '?' });
+    if (sub.name === 'stats' && opt('live') === false) // works with the PC off too
+      return mine(this.stopBoards(user, pc, app));
     if (!app)
       return mine({ content: PC_TEXT.offline(pc.label) });
     // A screenshot is always "thinking…" first: the PC is handed this answer's own link (replyUrl) and edits its
@@ -844,6 +885,10 @@ export class Gateway extends DurableObject {
     const watch = sub.name === 'watch' && opt('action') !== 'stop';
     if (sub.name === 'watch' && !app.hello?.watch)
       return mine({ content: PC_TEXT.updateFirstWatch(pc.label) });
+    if (sub.name === 'stats' && !app.hello?.stats)
+      return mine({ content: PC_TEXT.updateFirstStats(pc.label) });
+    if (sub.name === 'stats' && opt('live') === true)
+      return mine(await this.startBoard(user, pc, app, opt('game')));
     const shot = sub.name === 'screenshot' || watch;
     if (sub.name === 'screenshot' && !app.hello?.shots)
       return mine({ content: PC_TEXT.updateFirst(pc.label) });
@@ -878,6 +923,139 @@ export class Gateway extends DurableObject {
     return { type: 5, data: { flags: 64 } };
   }
 
+  /** A PC's live cards still running, as its app is told them (it sends each one's numbers every minute). */
+  boardsOf(pc) {
+    const rows = [...this.ctx.storage.sql.exec('SELECT id, game FROM stat_boards WHERE pc = ? AND until > ?', pc, Date.now())];
+    return { t: 'boards', boards: rows.map(r => ({ id: r.id, game: r.game })) };
+  }
+
+  /** /pc stats live:True: a card in the person's DMs (any game, or the one named), its numbers edited in by the PC. */
+  async startBoard(user, pc, app, game) {
+    const sql = this.ctx.storage.sql, now = Date.now();
+    if ([...sql.exec('SELECT id FROM stat_boards WHERE user = ? AND until > ?', user.id, now)].length >= MAX_BOARDS)
+      return { content: PC_TEXT.tooManyBoards };
+    const dm = await api(this.env, 'POST', '/users/@me/channels', { recipient_id: user.id }).catch(() => null);
+    const channel = dm?.ok ? (await dm.json().catch(() => ({}))).id : null;
+    const first = { flags: LAYOUT, components: [{ type: 17, accent_color: 0x4E5058, components: [{ type: 10, content: PC_TEXT.boardStarting(pc.label) }] }], allowed_mentions: { parse: [] } };
+    const posted = channel ? await api(this.env, 'POST', `/channels/${channel}/messages`, first).catch(() => null) : null;
+    const message = posted?.ok ? (await posted.json().catch(() => ({}))).id : null;
+    if (!message)
+      return { content: PC_TEXT.noDm };
+    const id = crypto.randomUUID(), until = now + Number(this.env.BOARD_FOR_MS ?? BOARD_FOR);
+    sql.exec('DELETE FROM stat_boards WHERE until <= ?', now);
+    sql.exec('INSERT INTO stat_boards (id, pc, user, channel, message, game, until) VALUES (?, ?, ?, ?, ?, ?, ?)', id, pc.pc, user.id, channel, message, String(game ?? '').slice(0, 100), until);
+    app.ws.send(JSON.stringify(this.boardsOf(pc.pc)));
+    return { content: PC_TEXT.boardStarted(`https://discord.com/channels/@me/${channel}/${message}`, Math.round(until / 1000)) };
+  }
+
+  /** /pc stats live:False: the person's live cards from that PC stop, each saying so under its last numbers. */
+  stopBoards(user, pc, app) {
+    const sql = this.ctx.storage.sql;
+    const rows = [...sql.exec('SELECT id, channel, message FROM stat_boards WHERE pc = ? AND user = ?', pc.pc, user.id)];
+    sql.exec('DELETE FROM stat_boards WHERE pc = ? AND user = ?', pc.pc, user.id);
+    for (const r of rows) {
+      this.boardEdits.delete(r.id);
+      api(this.env, 'PATCH', `/channels/${r.channel}/messages/${r.message}`, this.boardCard(this.boardLast.get(r.id), PC_TEXT.boardStopped)).catch(() => {});
+      this.boardLast.delete(r.id);
+    }
+    app?.ws.send(JSON.stringify(this.boardsOf(pc.pc)));
+    return { content: rows.length ? PC_TEXT.boardsStopped(rows.length) : PC_TEXT.noBoards };
+  }
+
+  /** A live card's numbers from its PC, edited in (once a minute at most); one that ended, was deleted in Discord or
+   *  whose PC was unlinked goes, and the PC is told. */
+  async editBoard(ws, pc, m) {
+    const sql = this.ctx.storage.sql, now = Date.now();
+    const b = [...sql.exec('SELECT s.* FROM stat_boards s JOIN links l ON l.pc = s.pc AND l.user = s.user WHERE s.id = ? AND s.pc = ?', m.id, pc)][0];
+    if (!b) {
+      sql.exec('DELETE FROM stat_boards WHERE id = ? AND pc = ?', m.id, pc);
+      return ws.send(JSON.stringify(this.boardsOf(pc)));
+    }
+    if (now - (this.boardEdits.get(b.id) ?? 0) < Number(this.env.BOARD_GAP_MS ?? BOARD_GAP))
+      return;
+    this.boardEdits.set(b.id, now);
+    const ended = b.until <= now, answer = await this.withEmojis(readAnswer(m), readIcons(m));
+    // (Words only, a game gone from Game stats: in a card all the same, as the message was posted.)
+    const components = answer.components ?? [{ type: 17, accent_color: 0x4E5058, components: [{ type: 10, content: answer.content ?? '…' }] }];
+    this.boardLast.set(b.id, components);
+    const line = ended ? PC_TEXT.boardEnded : PC_TEXT.boardLive(Math.round(b.until / 1000));
+    const res = await api(this.env, 'PATCH', `/channels/${b.channel}/messages/${b.message}`, this.boardCard(components, line)).catch(() => null);
+    if (ended || res?.status === 404 || res?.status === 403) {
+      sql.exec('DELETE FROM stat_boards WHERE id = ?', b.id);
+      this.boardEdits.delete(b.id);
+      this.boardLast.delete(b.id);
+      ws.send(JSON.stringify(this.boardsOf(pc)));
+    }
+  }
+
+  /** A live card as it is edited in: its last card (or none) with a small line at its foot (when it stops updating). */
+  boardCard(components, line) {
+    const card = structuredClone(components ?? [{ type: 17, accent_color: 0x4E5058, components: [] }]);
+    const box = card.findLast(c => c.type === 17);
+    (box ? box.components : card).push({ type: 10, content: line });
+    return { flags: LAYOUT, components: card, allowed_mentions: { parse: [] } };
+  }
+
+  /** A card's {{i:KEY}} made the bot's emojis (emojis.js): those it has, and up to MAKE_AT_ONCE new ones made now. */
+  async withEmojis(data, icons) {
+    if (!data.components)
+      return data;
+    const keys = keysIn(data.components);
+    if (!keys.length)
+      return data;
+    const sql = this.ctx.storage.sql, now = Date.now(), found = new Map();
+    let made = 0;
+    for (const key of keys) {
+      const row = [...sql.exec('SELECT id, name FROM app_emojis WHERE key = ?', key)][0];
+      if (row) {
+        sql.exec('UPDATE app_emojis SET used = ? WHERE key = ?', now, key);
+        found.set(key, `<:${row.name}:${row.id}>`);
+        continue;
+      }
+      if (made >= MAKE_AT_ONCE)
+        continue;
+      made++;
+      const emoji = await this.makeEmoji(key, icons.get(key));
+      if (emoji)
+        found.set(key, `<:${emoji.name}:${emoji.id}>`);
+    }
+    putEmojis(data.components, found);
+    return data;
+  }
+
+  /** One of the bot's emojis made from a picture (once: two cards asking at the same time share it); null when it can't be. */
+  makeEmoji(key, address) {
+    if (this.emojiMaking.has(key))
+      return this.emojiMaking.get(key);
+    const making = (async () => {
+      const sql = this.ctx.storage.sql, app = this.env.DISCORD_APP_ID, name = emojiName(key);
+      const image = await pictureOf(key, address, this.env.EMOJI_HOSTS ?? 'rbxcdn.com').catch(() => null);
+      if (!image)
+        return null;
+      // Room first: the least used lately go.
+      const over = [...sql.exec('SELECT COUNT(*) AS n FROM app_emojis')][0].n - (Number(this.env.MAX_EMOJIS ?? MAX_EMOJIS) - 1);
+      if (over > 0)
+        for (const old of [...sql.exec('SELECT key, id FROM app_emojis ORDER BY used LIMIT ?', over)]) {
+          await api(this.env, 'DELETE', `/applications/${app}/emojis/${old.id}`).catch(() => null);
+          sql.exec('DELETE FROM app_emojis WHERE key = ?', old.key);
+        }
+      let res = await api(this.env, 'POST', `/applications/${app}/emojis`, { name, image }).catch(() => null);
+      let emoji = res?.ok ? await res.json().catch(() => null) : null;
+      // One of that name made before (a restart forgot it): found among the bot's emojis.
+      if (!emoji?.id) {
+        res = await api(this.env, 'GET', `/applications/${app}/emojis`).catch(() => null);
+        const all = res?.ok ? (await res.json().catch(() => ({}))).items ?? [] : [];
+        emoji = all.find(e => e.name === name) ?? null;
+      }
+      if (!emoji?.id)
+        return null;
+      sql.exec('INSERT OR REPLACE INTO app_emojis (key, id, name, used) VALUES (?, ?, ?, ?)', key, emoji.id, name, Date.now());
+      return { id: emoji.id, name };
+    })().finally(() => this.emojiMaking.delete(key));
+    this.emojiMaking.set(key, making);
+    return making;
+  }
+
   /** /pc's autocomplete: the person's PCs, and the chosen (or only) PC's presets or accounts, as its app last said them. */
   pcChoices(i) {
     const user = (i.member?.user ?? i.user)?.id, sub = i.data?.options?.[0], options = sub?.options ?? [];
@@ -891,6 +1069,8 @@ export class Gateway extends DurableObject {
     const hello = typeof pc !== 'string' && this.appOf(pc.pc) ? this.namesOf(pc.pc) : null;
     if (focused.name === 'name')
       return answer(hello?.presets ?? []);
+    if (focused.name === 'game') // the games its Game stats tracks, kept with its socket
+      return answer(typeof pc !== 'string' ? this.appOf(pc.pc)?.hello?.games ?? [] : []);
     if (focused.name === 'account')
       return answer([...(ALL_ACCOUNTS_COMMANDS.includes(sub.name) ? [PC_TEXT.allAccounts] : []), ...(hello?.accounts ?? [])]);
     return answer([]);
@@ -921,7 +1101,7 @@ export class Gateway extends DurableObject {
         if (!await this.isDeveloper(i.member?.user?.id ?? i.user?.id))
           return reply(onlineMessage(this.onlineNow(), null, null, false));
         const key = await dashboardKey(this.env.DISCORD_TOKEN);
-        return reply(onlineMessage(this.onlineNow(), key ? `${this.env.PUBLIC_URL || PUBLIC_URL}/online?key=${key}` : null, await this.botReach()), true);
+        return reply(onlineMessage(this.onlineNow(), key ? `${this.env.PUBLIC_URL || PUBLIC_URL}/online?key=${key}` : null, await this.botReach(), true, await this.gapsNow()), true);
       }
     }
     if (!i.guild_id)
@@ -937,11 +1117,16 @@ export class Gateway extends DurableObject {
       if (!kinds.roblox && !kinds.outages && !kinds.bloxkeep)
         return reply({ content: r.noKinds }, true);
       // A first post there says what will come, and proves the bot may post in that channel.
-      const hello = await api(this.env, 'POST', `/channels/${channel}/messages`, { content: replies(lang(locale)).hello, allowed_mentions: { parse: [] } });
+      const posted = replies(lang(locale)), named = Object.keys(kinds).filter(k => kinds[k]).map(k => posted.kinds[k]).join(', ');
+      const hello = await api(this.env, 'POST', `/channels/${channel}/messages`, { content: posted.hello(named), allowed_mentions: { parse: [] } });
       if (!hello.ok)
         return reply({ content: r.cantPost(channel) }, true);
       sql.exec('INSERT OR REPLACE INTO subs (guild, channel, role, roblox, outages, bloxkeep, locale) VALUES (?, ?, ?, ?, ?, ?, ?)',
         guild, channel, role, +kinds.roblox, +kinds.outages, +kinds.bloxkeep, locale);
+      // Each kind goes to one channel: the kinds chosen here leave the server's other channels, emptied ones dropped.
+      for (const k of Object.keys(kinds).filter(k => kinds[k]))
+        sql.exec(`UPDATE subs SET ${k} = 0 WHERE guild = ? AND channel != ?`, guild, channel);
+      sql.exec('DELETE FROM subs WHERE guild = ? AND roblox = 0 AND outages = 0 AND bloxkeep = 0', guild);
       const muted = role && i.data.resolved?.roles?.[role]?.mentionable === false;
       const list = Object.entries(kinds).filter(([, on]) => on).map(([k]) => r.kinds[k]).join(', ');
       return reply({ content: r.notifyOn(channel, role, list) + (muted ? r.roleMuted(role) : '') }, true);
@@ -951,24 +1136,23 @@ export class Gateway extends DurableObject {
       return reply({ content: r.notifyOff }, true);
     }
     if (name === 'notify' && sub?.name === 'show') {
-      const s = [...sql.exec('SELECT * FROM subs WHERE guild = ?', guild)][0];
-      if (!s)
+      const all = [...sql.exec('SELECT * FROM subs WHERE guild = ?', guild)];
+      if (!all.length)
         return reply({ content: r.notifyNone }, true);
-      const list = ['roblox', 'outages', 'bloxkeep'].filter(k => s[k]).map(k => r.kinds[k]).join(', ');
-      return reply({ content: r.notifyOn(s.channel, s.role, list) }, true);
+      return reply({ content: all.map(s => r.notifyOn(s.channel, s.role, ['roblox', 'outages', 'bloxkeep'].filter(k => s[k]).map(k => r.kinds[k]).join(', '))).join('\n') }, true);
     }
     if (name === 'board' && sub?.name === 'set') {
-      const channel = opt('channel'), board = { embeds: [boardEmbed(lang(locale), snap)], allowed_mentions: { parse: [] } };
+      const channel = opt('channel'), kind = opt('kind') ?? 'status', board = await this.boardBody(kind, lang(locale), snap);
       const res = await api(this.env, 'POST', `/channels/${channel}/messages`, board);
       if (!res.ok)
         return reply({ content: r.cantPost(channel) }, true);
       const message = (await res.json()).id;
-      sql.exec('INSERT OR REPLACE INTO boards (guild, channel, message, locale, shown) VALUES (?, ?, ?, ?, ?)',
-        guild, channel, message, locale, await tokenHash(JSON.stringify(boardShown(lang(locale), snap))));
+      sql.exec('INSERT OR REPLACE INTO boards (guild, kind, channel, message, locale, shown) VALUES (?, ?, ?, ?, ?, ?)',
+        guild, kind, channel, message, locale, await boardShown(board));
       return reply({ content: r.boardOn(channel) }, true);
     }
     if (name === 'board' && sub?.name === 'off') {
-      sql.exec('DELETE FROM boards WHERE guild = ?', guild);
+      sql.exec('DELETE FROM boards WHERE guild = ? AND kind = ?', guild, opt('kind') ?? 'status');
       return reply({ content: r.boardOff }, true);
     }
     if (name === 'verify' && sub?.name === 'set') {
@@ -1030,6 +1214,20 @@ export class Gateway extends DurableObject {
     return { reply: mine({ content: '?' }) };
   }
 
+  /** The topics the bot's notes didn't answer in the last 7 days, the most asked first: [{topic, n}]. */
+  async gapsNow(now = Date.now()) {
+    const counts = new Map();
+    for (const g of (await this.ctx.storage.get('gaps')) ?? []) {
+      if (now - g.at > 7 * 86_400_000)
+        continue;
+      const key = g.topic.toLowerCase();
+      const seen = counts.get(key) ?? { topic: g.topic, n: 0 };
+      seen.n++;
+      counts.set(key, seen);
+    }
+    return [...counts.values()].sort((a, b) => b.n - a.n);
+  }
+
   /** Bloxkeep's developers: the application's owner, or its team's owner and admins (asked Discord now and then). */
   async isDeveloper(who) {
     if (!who)
@@ -1089,7 +1287,7 @@ export class Gateway extends DurableObject {
       sql.exec('INSERT INTO watchers (day, n) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET n = n + 1', day);
     const was = this.here.get(b.id);
     this.here.set(b.id, { until: now, app: b.app, lang: b.lang, counted: dayOf(now), games: b.games, alts: b.alts, name: b.name,
-      theme: b.theme, update: b.update, held: b.held, watching: b.watching, tracking: b.tracking, since: b.name ? (was?.name ? was.since : now) : null });
+      theme: b.theme, watching: b.watching, since: b.name ? (was?.name ? was.since : now) : null });
     for (const d of b.drops)
       this.drops.push({ id: b.id, game: d.game, why: d.why, at: now });
     const count = this.countHere(now), next = this.beatEvery(count), until = now + this.onlineFor(next);
@@ -1100,25 +1298,6 @@ export class Gateway extends DurableObject {
     const c = this.community(now), rank = c.ranked.indexOf(b.id);
     const { ranked, ...shown } = c;
     return { next, community: { ...shown, you: b.name ? { rank: rank >= 0 ? rank + 1 : null, of: ranked.length } : null } };
-  }
-
-  /** Game stats setups (setups.js): a game's, or all; one whole; the games; share one; take, like, report… one. */
-  setupList(q) {
-    return { setups: setups.list(this.ctx.storage.sql, q) };
-  }
-  setupOne(id, pc) {
-    return { setup: setups.one(this.ctx.storage.sql, id, pc) };
-  }
-  setupGames() {
-    const { tracking } = this.community();
-    const named = new Map([...this.universes.values()].filter(u => u.place).map(u => [u.place, u.name]));
-    return { games: setups.games(this.ctx.storage.sql, tracking ?? []).map(g => ({ ...g, game: g.game ?? named.get(g.place) ?? null })) };
-  }
-  setupShare(s) {
-    return setups.share(this.ctx.storage.sql, s);
-  }
-  setupMark(id, pc, what) {
-    return setups.mark(this.ctx.storage.sql, id, pc, what);
   }
 
   /** The sums alone, for an app not in the count (GET /online/community): no PC's id, no place of its own. */
@@ -1133,7 +1312,7 @@ export class Gateway extends DurableObject {
       return this.communityNow;
     this.countHere(now);
     this.drops = this.drops.filter(d => d.at >= now - RADAR_MINUTES * 60_000).slice(-5000);
-    const min = this.env.COMMUNITY_MIN ? { game: Number(this.env.COMMUNITY_MIN), radar: Number(this.env.COMMUNITY_MIN), track: Number(this.env.COMMUNITY_MIN) } : {};
+    const min = this.env.COMMUNITY_MIN ? { game: Number(this.env.COMMUNITY_MIN), radar: Number(this.env.COMMUNITY_MIN) } : {};
     this.communityNow = communityOf(this.here, this.drops, this.universes, now, min);
     this.communityAt = now;
     return this.communityNow;
@@ -1244,7 +1423,7 @@ export class Gateway extends DurableObject {
       goneAges: goneAges.get(day) ?? {}, goneApps: goneApps.get(day) ?? {} }));
     return {
       now: count, watching: [...this.here.values()].filter(h => h.watching).length, at: new Date(now).toISOString(), forMinutes: Math.round(this.onlineFor(this.beatEvery(count)) / 60_000),
-      today: shown.at(-1), days: shown, apps: versionsOf(this.here), languages: tally('lang'), community: (({ ranked, ...c }) => c)(this.community(now)),
+      today: shown.at(-1), days: shown, apps: tally('app'), languages: tally('lang'), community: (({ ranked, ...c }) => c)(this.community(now)),
     };
   }
 
@@ -1457,13 +1636,13 @@ export class Gateway extends DurableObject {
       const sql = this.ctx.storage.sql;
       sql.exec('INSERT OR REPLACE INTO subs (guild, channel, role, roblox, outages, bloxkeep, locale) VALUES (?, ?, ?, 1, 1, 1, ?)',
         i.guild_id, result.updates, result.pings, 'en-US');
-      if (![...sql.exec('SELECT guild FROM boards WHERE guild = ?', i.guild_id)].length) {
-        const snap = await this.snapshot(), l = lang('en-US');
-        const res = await api(this.env, 'POST', `/channels/${result.updates}/messages`, { embeds: [boardEmbed(l, snap)], allowed_mentions: { parse: [] } });
+      if (![...sql.exec("SELECT guild FROM boards WHERE guild = ? AND kind = 'status'", i.guild_id)].length) {
+        const board = await this.boardBody('status', lang('en-US'), await this.snapshot());
+        const res = await api(this.env, 'POST', `/channels/${result.updates}/messages`, board);
         if (res.ok) {
           const message = (await res.json()).id;
-          sql.exec('INSERT OR REPLACE INTO boards (guild, channel, message, locale, shown) VALUES (?, ?, ?, ?, ?)',
-            i.guild_id, result.updates, message, 'en-US', await tokenHash(JSON.stringify(boardShown(l, snap))));
+          sql.exec("INSERT OR REPLACE INTO boards (guild, kind, channel, message, locale, shown) VALUES (?, 'status', ?, ?, ?, ?)",
+            i.guild_id, result.updates, message, 'en-US', await boardShown(board));
           await api(this.env, 'PUT', `/channels/${result.updates}/pins/${message}`);
           result.made.push('board in #roblox-updates');
         } else {
@@ -1495,8 +1674,10 @@ export class Gateway extends DurableObject {
     this.banned.add(key);
     setTimeout(() => this.banned.delete(key), 10 * 60_000);
     const res = await api(this.env, 'PUT', `/guilds/${d.guild_id}/bans/${user}`, { delete_message_seconds: 3600 },
-      { 'X-Audit-Log-Reason': encodeURIComponent('Posted in #dont-type-here, the trap for scam bots and hacked accounts') });
+      { 'X-Audit-Log-Reason': encodeURIComponent(TRAP_REASON) });
     this.log('trap', `${d.guild_id} HTTP ${res.status}`);
+    if (res.ok)
+      await this.countTrapped(d.guild_id, t.channel).catch(() => {});
     if (!t.log)
       return;
     const name = String(d.author?.username ?? '').replace(/[\\*_`~|>]/g, m => `\\${m}`);
@@ -1511,6 +1692,446 @@ export class Gateway extends DurableObject {
       }],
       allowed_mentions: { parse: [] },
     });
+  }
+
+  /**
+   * A new post in the community server's #ideas forum (its first message has the thread's own id): Workers AI reads
+   * it once (ideas.js) and the bot answers in the thread, then puts 👍 and 👎 on the post for votes.
+   */
+  async idea(d) {
+    const guild = this.env.COMMUNITY_GUILD;
+    if (!aiOf(this.env) || !guild || d.guild_id !== guild || d.id !== d.channel_id || d.author?.bot || d.webhook_id)
+      return;
+    if ((this.ideasSeen ??= new Set()).has(d.id) || await this.ctx.storage.get(`idea:${d.id}`))
+      return;
+    this.ideasSeen.add(d.id);
+    const forum = await this.ideasForum();
+    if (!forum)
+      return;
+    const res = await api(this.env, 'GET', `/channels/${d.channel_id}`);
+    const thread = res.ok ? await res.json() : null;
+    if (thread?.parent_id !== forum.id)
+      return;
+    await this.ctx.storage.put(`idea:${d.id}`, Date.now());
+    const day = new Date().toISOString().slice(0, 10);
+    const used = (await this.ctx.storage.get('ideas-day')) ?? {};
+    const count = used.day === day ? used.count : 0;
+    if (count >= (Number(this.env.IDEAS_PER_DAY) || IDEAS_PER_DAY)) {
+      this.log('idea', `skipped ${d.id}: the day's ${count} ideas are used`);
+      return;
+    }
+    await this.ctx.storage.put('ideas-day', { day, count: count + 1 });
+    api(this.env, 'POST', `/channels/${d.channel_id}/typing`).catch(() => {});
+    const names = new Map((forum.available_tags ?? []).map(t => [t.id, t.name]));
+    const post = {
+      title: String(thread.name ?? ''),
+      text: String(d.content ?? ''),
+      tags: (thread.applied_tags ?? []).map(id => names.get(id)).filter(Boolean),
+    };
+    const idea = await readIdea(this.env, await this.features(), post, await this.book(), () => this.mayPay());
+    const sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, ideaMessage(idea, d.id));
+    const reacted = [];
+    for (const emoji of ['👍', '👎'])
+      reacted.push((await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(emoji)}/@me`)).status);
+    this.log('idea', `${d.id} ${idea.lang} ${idea.size} by ${idea.by}${idea.missed ? ` (${idea.missed})` : ''}: answer HTTP ${sent.status}, votes HTTP ${reacted.join('/')}`
+      + (sent.status === 403 ? ' (the bot needs Send Messages in Threads in #ideas)' : '')
+      + (reacted.includes(403) ? ' (the bot needs Add Reactions in #ideas)' : ''));
+  }
+
+  /**
+   * The community server's channels, asked Discord at most hourly; the last list while it can't be. A message from a
+   * channel the list doesn't have (one made or remade since) asks again, at most once a minute (posts in forums, which
+   * the list never has, would otherwise ask on every message).
+   */
+  async communityChannels(seen = null) {
+    const age = this.channelsAt ? Date.now() - this.channelsAt : Infinity;
+    const unknown = seen && Array.isArray(this.channelsList) && !this.channelsList.some(c => c.id === seen);
+    if (age < 3600_000 && !(unknown && age >= 60_000))
+      return this.channelsList ?? [];
+    const res = await api(this.env, 'GET', `/guilds/${this.env.COMMUNITY_GUILD}/channels`);
+    if (res.ok) {
+      this.channelsList = await res.json();
+      this.channelsAt = Date.now();
+    }
+    return Array.isArray(this.channelsList) ? this.channelsList : [];
+  }
+
+  /** The community server's #ideas forum (its id and tags). */
+  async ideasForum() {
+    return (await this.communityChannels()).find(c => c.type === 15 && /\bideas?\b/i.test(c.name ?? '')) ?? null;
+  }
+
+  /** What Bloxkeep does now, for the model: the README's features, read again every few hours. */
+  async features() {
+    if (this.featuresText && Date.now() - this.featuresAt < FEATURES_EVERY)
+      return this.featuresText;
+    try {
+      this.featuresText = await readFeatures(this.env);
+      this.featuresAt = Date.now();
+    } catch (e) {
+      this.log('idea', `README not read: ${e.message}`);
+    }
+    return this.featuresText ?? '';
+  }
+
+  /** The knowledge book (asks.js), read again every BOOK_EVERY; the last one read while it can't be. */
+  /**
+   * Whether the paid model (ideas.js complete) may answer once more today: true, and counted, while the day's
+   * PAID_PER_DAY (UTC) aren't used; the first time they are, a log line says so.
+   */
+  async mayPay() {
+    const day = new Date().toISOString().slice(0, 10), most = Number(this.env.PAID_PER_DAY) || PAID_PER_DAY;
+    const used = (await this.ctx.storage.get('paid-day')) ?? {};
+    const n = used.day === day ? used.n : 0;
+    if (n >= most) {
+      if (!used.full)
+        await this.ctx.storage.put('paid-day', { day, n, full: true });
+      if (!used.full)
+        this.log('ask', `the day's ${most} paid answers are used: only the free model answers until tomorrow (UTC)`);
+      return false;
+    }
+    await this.ctx.storage.put('paid-day', { day, n: n + 1 });
+    return true;
+  }
+
+  /** Roblox's most played games now (asks.js topGames), read at most every TOP_EVERY; empty when Roblox can't be read. */
+  async topGames() {
+    if (this.topAt && Date.now() - this.topAt < TOP_EVERY)
+      return this.topList ?? [];
+    try {
+      this.topList = await topGames(this.env);
+    } catch (e) {
+      this.log('ask', `top games not read: ${e.message}`);
+    }
+    this.topAt = Date.now();
+    return this.topList ?? [];
+  }
+
+  /**
+   * The book's notes closest to a message (asks.js nearestNotes), often none. The notes' vectors are made once for each
+   * book read and kept in the object. Nothing when Workers AI can't be asked: the whole book is still there.
+   */
+  async nearNotes(book, text) {
+    if (!book || text.length < 3)
+      return [];
+    try {
+      if (this.notesOf?.book !== book) {
+        const notes = sectionsOf(book);
+        this.notesOf = { book, notes, vectors: await embedTexts(this.env, notes.map(n => n.text)) };
+      }
+      const [vector] = await embedTexts(this.env, [text.slice(0, 1000)]);
+      return nearestNotes(this.notesOf.notes, this.notesOf.vectors, vector);
+    } catch (e) {
+      this.log('ask', `notes not searched: ${e.message}`);
+      return [];
+    }
+  }
+
+  /**
+   * A web search before the answer (asks.js searchWeb) for a message the book has no note for and that asks something
+   * (webQuery): {lines} found, {why} when it wasn't searched, or null when there's nothing to search. Within the day's
+   * WEB_PER_DAY in all (kept on disk) and WEB_PER_PERSON for one person; none for the rest of the day once Exa says the
+   * month's searches are used (HTTP 402).
+   */
+  async webSearch(text, history, name, who, day, notes) {
+    if (!this.env.EXA_API_KEY || notes.length)
+      return null;
+    const query = webQuery(text, history, name);
+    if (!query)
+      return null;
+    if (this.webOut === day)
+      return { why: "Exa's searches are used" };
+    const used = (await this.ctx.storage.get('web-day')) ?? {};
+    const count = used.day === day ? used.n : 0;
+    if (count >= (Number(this.env.WEB_PER_DAY) || WEB_PER_DAY))
+      return { why: `the day's ${count} searches are used` };
+    if (this.webBy?.day !== day)
+      this.webBy = { day, by: new Map() };
+    const theirs = this.webBy.by.get(who) ?? 0;
+    if (theirs >= WEB_PER_PERSON)
+      return { why: `their ${theirs} searches today are used` };
+    this.webBy.by.set(who, theirs + 1);
+    await this.ctx.storage.put('web-day', { day, n: count + 1 });
+    try {
+      return { query, lines: await searchWeb(this.env, query) };
+    } catch (e) {
+      if (/HTTP 402$/.test(e.message))
+        this.webOut = day;
+      return { why: e.message };
+    }
+  }
+
+  async book() {
+    if (this.bookAt && Date.now() - this.bookAt < BOOK_EVERY)
+      return this.bookText ?? '';
+    try {
+      this.bookText = await readBook(this.env);
+    } catch (e) {
+      this.log('ask', `book not read: ${e.message}`);
+    }
+    this.bookAt = Date.now();
+    return this.bookText ?? '';
+  }
+
+  /**
+   * A message in the community server where the bot talks (asks.js): every message in the chat channel that isn't
+   * for someone else, a mention in a #help post; a mention anywhere else gets a pointer. Not a new #ideas post (idea
+   * answers those). One per person every ASK_GAP. Past ASKS_PER_DAY answers a day, or ASKS_PER_PERSON for one person (not
+   * Bloxkeep's developers), only the free models answer: never the paid one, never silence because of a count.
+   */
+  async ask(d) {
+    const guild = this.env.COMMUNITY_GUILD, me = this.env.DISCORD_APP_ID, who = d.author?.id;
+    if (!aiOf(this.env) || !guild || d.guild_id !== guild || d.author?.bot || d.webhook_id || !who)
+      return;
+    // A message is looked at once, also across a restart: a deploy or eviction loses the object's memory, and the
+    // resumed connection then hands over again what came since the last saved sequence number (a message answered
+    // twice, a person muted and told so twice). The ids it went on to answer are kept in storage.
+    this.asksSeen ??= new Set((await this.ctx.storage.get('asks-seen')) ?? []);
+    if (this.asksSeen.has(d.id))
+      return;
+    this.asksSeen.add(d.id);
+    if (this.asksSeen.size > 500)
+      this.asksSeen = new Set([...this.asksSeen].slice(-100));
+    const mentioned = (d.mentions ?? []).some(u => u.id === me);
+    const places = placesOf(await this.communityChannels(d.channel_id));
+    let place = 'chat';
+    if (d.channel_id !== places.chat) {
+      if (!mentioned)
+        return;
+      const res = await api(this.env, 'GET', `/channels/${d.channel_id}`);
+      place = placeOf(places, d.channel_id, res.ok ? (await res.json()).parent_id ?? null : null, d.id === d.channel_id);
+      if (place === 'idea')
+        return;
+      if (place === 'other') {
+        const now = Date.now(), last = (this.pointedAt ??= new Map()).get(who) ?? 0;
+        if (now - last >= POINTER_GAP) {
+          this.pointedAt.set(who, now);
+          const sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, pointerMessage(places, d.id));
+          this.log('ask', `${d.id} outside the places: pointer HTTP ${sent.status}`);
+        }
+        return;
+      }
+    } else {
+      // In the chat channel, people talking to each other are left alone, and so is a message with no words.
+      const toOthers = (d.mentions ?? []).some(u => u.id !== me && !u.bot)
+        || (d.referenced_message && d.referenced_message.author?.id !== me && !d.referenced_message.author?.bot);
+      if (!mentioned && toOthers)
+        return;
+      if (!questionOf(d.content, me) && !(d.attachments ?? []).length && !(d.sticker_items ?? []).length)
+        return;
+    }
+
+    const now = Date.now(), last = (this.askedAt ??= new Map()).get(who) ?? 0;
+    // Spam, measured: a short time out and one light line, instead of an answer.
+    const said = [...((this.said ??= new Map()).get(who) ?? []).filter(m => now - m.at < 120_000),
+      { at: now, text: String(d.content ?? '').trim().toLowerCase() || (d.sticker_items ?? []).map(s => s.id).join() }];
+    this.said.set(who, said.slice(-10));
+    if (this.said.size > 300)
+      for (const [id, list] of this.said)
+        if (now - (list.at(-1)?.at ?? 0) > 120_000)
+          this.said.delete(id);
+    const spam = spamOf(said, now);
+    const spamUntil = spam ? await this.mute(d, `spam: ${spam}`) : 0;
+    if (spamUntil) {
+      await this.ctx.storage.put('asks-seen', [...this.asksSeen].slice(-100));
+      const line = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, spamLine(d.content, null, d.id, muteNotice(who, spamUntil, d.content)));
+      this.log('ask', `${d.id} ${place}: muted for spam (${spam}), line HTTP ${line.status}`);
+      return;
+    }
+    if (now - last < (Number(this.env.ASK_GAP_MS) || ASK_GAP)) {
+      this.log('ask', `skipped ${d.id}: the same person wrote ${Math.round((now - last) / 1000)} s ago`);
+      return;
+    }
+    const day = new Date(now).toISOString().slice(0, 10);
+    const used = (await this.ctx.storage.get('asks-day')) ?? {};
+    const count = used.day === day ? used.count : 0;
+    const person = (await this.ctx.storage.get(`who:${who}`)) ?? null;
+    const theirs = person?.day === day ? person.n : 0;
+    const freeOnly = count >= (Number(this.env.ASKS_PER_DAY) || ASKS_PER_DAY) ? `the day's ${count} answers are used`
+      : theirs >= (Number(this.env.ASKS_PER_PERSON) || ASKS_PER_PERSON) && !await this.isDeveloper(who) ? `their ${theirs} answers today are used` : '';
+    this.askedAt.set(who, now);
+    await this.ctx.storage.put('asks-seen', [...this.asksSeen].slice(-100));
+    for (const [id, at] of this.askedAt)
+      if (now - at > ASK_GAP)
+        this.askedAt.delete(id);
+    await this.ctx.storage.put('asks-day', { day, count: count + 1 });
+    if (used.day !== day)
+      this.forgetOldPeople(now).catch(() => {});
+    api(this.env, 'POST', `/channels/${d.channel_id}/typing`).catch(() => {});
+
+    const [history, emojis, book, features, snap, pictures, top, notes] = await Promise.all([
+      this.recentLines(d, place, now), this.communityEmojis(), this.book(), this.features(), this.snapshot().catch(() => null),
+      picturesOf(d.attachments), this.topGames(), this.book().then(b => this.nearNotes(b, questionOf(d.content, me))),
+    ]);
+    const web = await this.webSearch(questionOf(d.content, me), history, nameOf(d), who, day, notes);
+    const noMute = place === 'chat' && person ? await this.muteBlock(d) : '';
+    const live = [`Today: ${day} (UTC).`, ...presenceLines(snap, this.countHere(now)).slice(0, -1),
+      ...(top.length ? ['', "Most played on Roblox now (Roblox's Top Playing Now chart, players in game):", ...top] : [])].join('\n');
+    const commands = words('en').cmds.map(([c, t]) => `${c}: ${t}`).join('\n')
+      + '\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink';
+    let got;
+    try {
+      got = await answer(this.env, { book, features, live, places, commands, emoji: emojiList(emojis) }, {
+        history, message: lineOf(d, me), name: nameOf(d), person, place, pictures, notes, web, noMute, mayPay: freeOnly ? async () => false : () => this.mayPay(), now,
+      });
+    } catch (e) {
+      // No model could answer: say so (once an hour per person) instead of going quiet.
+      const told = (this.toldOut ??= new Map()).get(who) ?? 0;
+      if (now - told >= OUT_EVERY) {
+        for (const [id, at] of this.toldOut)
+          if (now - at >= OUT_EVERY)
+            this.toldOut.delete(id);
+        this.toldOut.set(who, now);
+        const out = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, outMessage(d.content, person?.note, d.id));
+        e.message += `; told them so, HTTP ${out.status}`;
+      }
+      throw e;
+    }
+    let sent = null, reacted = null, muted = '', until = 0;
+    // The model's mute: only someone it has talked with before, never for a first message. Words written for a time
+    // out that didn't happen ("take 5 more minutes") would be a lie: they're left out.
+    if (got.mute && place === 'chat') {
+      until = person && !noMute ? await this.mute(d, `the AI: ${got.reply || '(no words)'}`) : 0;
+      muted = until ? ', muted' : `, not muted (${!person ? 'new' : noMute || 'Discord refused'})${got.reply ? ', its words left out' : ''}`;
+      if (!until)
+        got.reply = '';
+    }
+    const notice = until ? muteNotice(who, until, d.content, got.reply) : '';
+    if (got.reply || notice)
+      sent = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, answerMessage(got.reply, d.id, notice));
+    // A GIF the model asked for, in the chat channel only, after the words (or as the answer when there are none).
+    let gif = '';
+    if (got.gif && place === 'chat' && this.env.GIPHY_API_KEY) {
+      const hour = Math.floor(now / 3600_000);
+      if ((this.gifHour?.hour === hour ? this.gifHour.n : 0) >= GIFS_PER_HOUR) {
+        gif = `, no gif "${got.gif}" (the hour's ${GIFS_PER_HOUR} are used)`;
+      } else {
+        this.gifHour = { hour, n: (this.gifHour?.hour === hour ? this.gifHour.n : 0) + 1 };
+        try {
+          const posted = await api(this.env, 'POST', `/channels/${d.channel_id}/messages`, gifMessage(await findGif(this.env, got.gif), got.reply ? null : d.id));
+          gif = `, gif "${got.gif}" HTTP ${posted.status}`;
+        } catch (e) {
+          gif = `, no gif "${got.gif}" (${e.message})`;
+        }
+      }
+    }
+    // A reaction only where one fits the message (the model's "mood"): never on a question, a problem, someone upset.
+    const fits = REACT_MOODS.includes(got.mood);
+    const reaction = got.react && fits ? reactionOf(got.react, emojis) : null;
+    const dropped = got.react && !fits ? `, react "${got.react}" left off (${got.mood || 'no mood'})` : '';
+    if (reaction)
+      reacted = await api(this.env, 'PUT', `/channels/${d.channel_id}/messages/${d.id}/reactions/${encodeURIComponent(reaction)}/@me`);
+    await this.ctx.storage.put(`who:${who}`, { seen: now, note: got.note || person?.note || '', day, n: theirs + 1 });
+    if (got.gap) {
+      const gaps = ((await this.ctx.storage.get('gaps')) ?? []).filter(g => now - g.at < GAPS_FOR);
+      gaps.push({ at: now, topic: got.gap });
+      await this.ctx.storage.put('gaps', gaps.slice(-GAPS_KEPT));
+    }
+    const tokens = got.tokens ? `, ${got.tokens.cached}/${got.tokens.read} tokens cached` : '';
+    const pics = pictures.seen.length || pictures.skipped ? `, ${pictures.seen.length} picture(s) seen${pictures.skipped ? `, ${pictures.skipped} not` : ''}` : '';
+    this.log('ask', `${d.id} ${place} by ${got.by}${got.missed ? ` (${got.missed})` : ''}${book ? '' : ' without the book'}${notes.length ? `, beside it ${notes.map(n => `"${n.title}"`).join(', ')}` : ''}${got.section ? `, section "${got.section}"` : ''}${web ? (web.lines ? `, web: ${web.lines.length} result(s)` : `, web not searched (${web.why})`) : ''}${freeOnly ? `, free models only (${freeOnly})` : ''}${pics}${tokens}`
+      + `${got.looked ? `, looked up "${got.looked}"${got.lookupError ? ` (${got.lookupError})` : ''}` : ''}: `
+      + `${sent ? `answer HTTP ${sent.status}` : 'no answer'}${muted}${gif}${dropped}${reacted ? `, react HTTP ${reacted.status}` : ''}`
+      + (sent?.status === 403 ? ' (the bot needs Send Messages there)' : '') + (reacted?.status === 403 ? ' (the bot needs Add Reactions there)' : ''));
+  }
+
+  /**
+   * Why the sender of `d` can't be timed out now, or '' when they can: Bloxkeep's developers, the server's owner and
+   * its moderators (the trap's exempt roles) never; someone timed out already not again until it ends (their messages
+   * sent just before it still come in); anyone else up to MUTES_PER_DAY times a day.
+   */
+  async muteBlock(d) {
+    const who = d.author?.id, day = new Date().toISOString().slice(0, 10), t = this.traps.get(d.guild_id);
+    if (!who || who === t?.owner || (d.member?.roles ?? []).some(r => t?.exempt?.includes(r)) || await this.isDeveloper(who))
+      return 'a developer or moderator';
+    const done = (await this.ctx.storage.get('muted')) ?? {};
+    if ((done.until?.[who] ?? 0) > Date.now())
+      return 'timed out right now';
+    const times = (done.day === day ? done.ids : []).filter(id => id === who).length;
+    return times >= MUTES_PER_DAY ? `timed out ${times} times today already` : '';
+  }
+
+  /**
+   * A 5-minute time out for the sender of `d` in the community server, when muteBlock allows it. Said in #mod-log.
+   * When it ends (a time) once Discord has done it, else false.
+   */
+  async mute(d, why) {
+    const who = d.author?.id, day = new Date().toISOString().slice(0, 10), t = this.traps.get(d.guild_id);
+    if (await this.muteBlock(d))
+      return false;
+    const done = (await this.ctx.storage.get('muted')) ?? {}, now = Date.now();
+    const ends = Object.fromEntries(Object.entries(done.until ?? {}).filter(([, at]) => at > now));
+    const until = now + (Number(this.env.MUTE_FOR_MS) || MUTE_FOR); // shorter only in tests
+    await this.ctx.storage.put('muted', { day, ids: [...(done.day === day ? done.ids : []), who], until: { ...ends, [who]: until } });
+    const res = await api(this.env, 'PATCH', `/guilds/${d.guild_id}/members/${who}`,
+      { communication_disabled_until: new Date(until).toISOString() },
+      { 'X-Audit-Log-Reason': encodeURIComponent(`Bloxkeep bot, 5 minutes: ${why}`.slice(0, 400)) });
+    this.log('mute', `${d.id} HTTP ${res.status}: ${why.slice(0, 120)}`);
+    if (t?.log) {
+      const name = String(d.author?.username ?? '').replace(/[\\*_`~|>]/g, m => `\\${m}`);
+      await api(this.env, 'POST', `/channels/${t.log}/messages`, {
+        embeds: [{
+          title: res.ok ? 'Muted 5 minutes by the bot' : "The bot couldn't mute",
+          color: res.ok ? 0xFEE75C : 0xED4245,
+          description: `<@${who}> (${name}) in <#${d.channel_id}>: ${why.slice(0, 300)}` + (res.ok ? ''
+            : ` Discord answered HTTP ${res.status}: the bot needs Timeout Members, and its role above the member's roles.`),
+          footer: { text: 'Bloxkeep · Chat' }, timestamp: new Date().toISOString(),
+        }],
+        allowed_mentions: { parse: [] },
+      }).catch(() => {});
+    }
+    return res.ok ? until : false;
+  }
+
+  /**
+   * The messages before `d` the model reads: the last HISTORY within HISTORY_FOR, oldest first; in a #help post its
+   * first message too (the question). Needs Read Message History; nothing when that's refused.
+   */
+  async recentLines(d, place, now) {
+    const me = this.env.DISCORD_APP_ID;
+    const res = await api(this.env, 'GET', `/channels/${d.channel_id}/messages?before=${d.id}&limit=${HISTORY}`);
+    let list = res.ok ? await res.json() : [];
+    list = (Array.isArray(list) ? list : []).filter(m => !m.timestamp || now - Date.parse(m.timestamp) < HISTORY_FOR).reverse();
+    if (place === 'help' && d.id !== d.channel_id && !list.some(m => m.id === d.channel_id)) {
+      const first = await api(this.env, 'GET', `/channels/${d.channel_id}/messages/${d.channel_id}`);
+      if (first.ok)
+        list.unshift(await first.json());
+    }
+    return list.map(m => lineOf(m, me));
+  }
+
+  /** People not talked with for FORGET_AFTER: forgotten (once a day). */
+  async forgetOldPeople(now) {
+    const gone = [...(await this.ctx.storage.list({ prefix: 'who:' }))].filter(([, p]) => now - (p?.seen ?? 0) > FORGET_AFTER).map(([k]) => k);
+    for (let i = 0; i < gone.length; i += 128)
+      await this.ctx.storage.delete(gone.slice(i, i + 128));
+    const gaps = (await this.ctx.storage.get('gaps')) ?? [];
+    const kept = gaps.filter(g => now - g.at < GAPS_FOR);
+    if (kept.length < gaps.length)
+      await this.ctx.storage.put('gaps', kept);
+  }
+
+  /** The community server's custom emoji, asked Discord at most hourly. */
+  async communityEmojis() {
+    if (this.emojisAt && Date.now() - this.emojisAt < 3600_000)
+      return this.emojis ?? [];
+    const res = await api(this.env, 'GET', `/guilds/${this.env.COMMUNITY_GUILD}/emojis`);
+    if (res.ok)
+      this.emojis = await res.json();
+    this.emojisAt = Date.now();
+    return Array.isArray(this.emojis) ? this.emojis : [];
+  }
+
+  /** The trap's post shows how many it has caught: the server's bans for the trap's reason, counted again after each. */
+  async countTrapped(guild, channel) {
+    const get = async path => {
+      const res = await api(this.env, 'GET', path);
+      return res.ok ? res.json() : null;
+    };
+    const n = await trapCount(get, guild), me = await get('/users/@me'), list = await get(`/channels/${channel}/messages?limit=20`);
+    const post = me && Array.isArray(list) ? list.find(m => m.author?.id === me.id) : null;
+    if (Number.isInteger(n) && post)
+      await api(this.env, 'PATCH', `/channels/${channel}/messages/${post.id}`, { embeds: [trapEmbed(n)] });
   }
 
   // ───────────────────────────── news ─────────────────────────────
@@ -1601,12 +2222,16 @@ export class Gateway extends DurableObject {
       } else {
         delete snap.releaseTries;
         changed = true;
-        snap.bloxkeep = { version: rel.version, url: rel.url };
+        snap.bloxkeep = { version: rel.version, url: rel.url, at: rel.at ?? now };
         if (prev && (!snap.announced.release || newer(tag, snap.announced.release)))
           posts.push({ kind: 'bloxkeep', make: l => releaseMessage(l, rel) });
         snap.announced.release = tag;
       }
     }
+    // The newest version's date (the downloads board's "Released"), once, when it was announced before dates were kept;
+    // 0 when GitHub didn't say.
+    if (releaseDue && snap.bloxkeep && snap.bloxkeep.at === undefined && tag === `v${snap.bloxkeep.version}`)
+      snap.bloxkeep.at = (await readRelease(this.env, tag).catch(() => null))?.at ?? 0;
     // Posted once more, the release whose first post went out wrong (1.0.20's was empty, 2026-11-07): only while it is
     // still the newest, announced before this look (not twice in a row), once its notes read, and never twice (snap.reposted).
     const REPOST = this.env.REPOST_RELEASE ?? REPOST_DEFAULT;
@@ -1671,7 +2296,7 @@ export class Gateway extends DurableObject {
     for (const s of [...sql.exec(`SELECT * FROM subs WHERE ${kind} = 1`)]) {
       const res = await api(this.env, 'POST', `/channels/${s.channel}/messages`, addressed(make(lang(s.locale)), s.role));
       if (res.status === 404) // the channel is gone: so is the subscription
-        sql.exec('DELETE FROM subs WHERE guild = ?', s.guild);
+        sql.exec('DELETE FROM subs WHERE guild = ? AND channel = ?', s.guild, s.channel);
       else if (res.ok) {
         const id = (await res.json()).id;
         if (waiting)
@@ -1712,20 +2337,27 @@ export class Gateway extends DurableObject {
     await this.ctx.storage.put('notesAsked', asked);
   }
 
+  /** A board's message by its kind: the status board (Roblox, Multi-Roblox, outages, Bloxkeep) or the downloads board. */
+  async boardBody(kind, l, snap) {
+    return kind === 'downloads'
+      ? downloadsMessage(l, snap, await this.downloads())
+      : { embeds: [boardEmbed(l, snap)], allowed_mentions: { parse: [] } };
+  }
+
   /** Each board edited when what it shows has changed; one whose message was deleted is forgotten. */
   async updateBoards(snap) {
     if (!this.env.DISCORD_TOKEN)
       return;
     const sql = this.ctx.storage.sql;
     for (const b of [...sql.exec('SELECT * FROM boards')]) {
-      const l = lang(b.locale), shown = await tokenHash(JSON.stringify(boardShown(l, snap)));
+      const board = await this.boardBody(b.kind, lang(b.locale), snap), shown = await boardShown(board);
       if (shown === b.shown)
         continue;
-      const res = await api(this.env, 'PATCH', `/channels/${b.channel}/messages/${b.message}`, { embeds: [boardEmbed(l, snap)] });
+      const res = await api(this.env, 'PATCH', `/channels/${b.channel}/messages/${b.message}`, board);
       if (res.ok)
-        sql.exec('UPDATE boards SET shown = ? WHERE guild = ?', shown, b.guild);
+        sql.exec('UPDATE boards SET shown = ? WHERE guild = ? AND kind = ?', shown, b.guild, b.kind);
       else if (res.status === 404)
-        sql.exec('DELETE FROM boards WHERE guild = ?', b.guild);
+        sql.exec('DELETE FROM boards WHERE guild = ? AND kind = ?', b.guild, b.kind);
     }
   }
 
@@ -1831,8 +2463,11 @@ export class Gateway extends DurableObject {
           // Every message in every server the bot is in: kept cheap, and the session saved only now and then (below).
           if (this.feeds.has(msg.d.channel_id))
             this.keepRaw(msg.d, msg.t === 'MESSAGE_CREATE' ? 'new' : 'edit');
-          if (msg.t === 'MESSAGE_CREATE')
+          if (msg.t === 'MESSAGE_CREATE') {
             this.trap(msg.d).catch(() => {});
+            this.idea(msg.d).catch(e => this.log('idea', `failed: ${e.message}`));
+            this.ask(msg.d).catch(e => this.log('ask', `failed: ${e.message}`));
+          }
           break;
         }
         if (msg.t === 'READY') {
@@ -2044,10 +2679,10 @@ async function mayGive(env, i, role) {
   return target.position < top;
 }
 
-/** What a board shows, without its timestamp: the board is edited only when this changes. */
-function boardShown(l, snap) {
-  const { timestamp, ...rest } = boardEmbed(l, snap);
-  return rest.fields;
+/** A fingerprint of what a board shows, without its timestamp: the board is edited only when this changes. */
+function boardShown(board) {
+  const embeds = board.embeds.map(({ timestamp, ...rest }) => rest);
+  return tokenHash(JSON.stringify({ embeds, components: board.components ?? [] }));
 }
 
 /**
@@ -2117,67 +2752,6 @@ async function communityNow(env, ctx) {
   if (community && seconds > 0)
     ctx.waitUntil(cache.put(key, res.clone()));
   return res;
-}
-
-/**
- * Game stats setups (setups.js): GET /setups?place=&pc=&sort=top|new (a game's, or all), GET /setups/games (the games,
- * how many track each now: cached a little), GET /setups/{id}?pc= (one whole), POST /setups (share: setups.readShare),
- * POST /setups/{id}/{take|like|unlike|dislike|undislike|report|works|remove} { pc }. 120 asks a minute from one address at most.
- */
-async function setupsRoute(request, url, env, ctx) {
-  if (env.SETUPS_LIMITER && !(await env.SETUPS_LIMITER.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' })).success)
-    return Response.json({ error: 'rate' }, { status: 429 });
-  const noStore = { headers: { 'Cache-Control': 'no-store' } };
-  const parts = url.pathname.split('/').filter(Boolean); // ['setups', id?, what?]
-  const pc = setups.pcOf({ pc: url.searchParams.get('pc') ?? '' });
-  try {
-    if (request.method === 'GET') {
-      if (parts[1] === 'games') {
-        const seconds = Number(env.SETUPS_CACHE_S ?? 30);
-        const key = new Request('https://bloxkeep-bot.invalid/setups/games'), hit = seconds > 0 && await caches.default.match(key);
-        if (hit)
-          return hit;
-        const res = Response.json(await ask(env, g => g.setupGames()), { headers: { 'Cache-Control': seconds > 0 ? `public, max-age=${seconds}` : 'no-store' } });
-        if (seconds > 0)
-          ctx.waitUntil(caches.default.put(key, res.clone()));
-        return res;
-      }
-      if (parts.length === 1) {
-        const place = Number(url.searchParams.get('place') ?? 0);
-        const q = { place: Number.isSafeInteger(place) && place > 0 ? place : null, pc, sort: url.searchParams.get('sort') === 'new' ? 'new' : 'top' };
-        return Response.json(await ask(env, g => g.setupList(q)), noStore);
-      }
-      const id = Number(parts[1]);
-      if (parts.length === 2 && Number.isSafeInteger(id))
-        return Response.json(await ask(env, g => g.setupOne(id, pc)), noStore);
-      return Response.json({ error: 'not found' }, { status: 404 });
-    }
-    if (request.method !== 'POST')
-      return Response.json({ error: 'not found' }, { status: 404 });
-    const raw = await request.text();
-    if (raw.length > 16_000)
-      return Response.json({ error: 'too large' }, { status: 413 });
-    let body;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return Response.json({ error: 'bad' }, { status: 400 });
-    }
-    if (parts.length === 1) {
-      const s = setups.readShare(body);
-      if (s.error)
-        return Response.json(s, { status: 400 });
-      const done = await ask(env, g => g.setupShare(s));
-      return Response.json(done, { status: done.error ? 429 : 200 });
-    }
-    const id = Number(parts[1]), who = setups.pcOf(body);
-    if (parts.length !== 3 || !Number.isSafeInteger(id) || !who)
-      return Response.json({ error: 'bad' }, { status: 400 });
-    const done = await ask(env, g => g.setupMark(id, who, parts[2]));
-    return Response.json(done, { status: done.error ? 400 : 200 });
-  } catch {
-    return Response.json({ error: 'busy' }, { status: 503 });
-  }
 }
 
 async function latestVersion(env, ctx) {
@@ -2255,15 +2829,17 @@ export default {
     const url = new URL(request.url);
     const gateway = bot(env);
     if (url.pathname === '/status')
-      return Response.json(await gateway.status(), { headers: { 'Cache-Control': 'no-store' } });
+      return Response.json({ ...await gateway.status(), itemPictures: await picturesStatus(env).catch(() => null), statPicks: await picksStatus(env).catch(() => null) }, { headers: { 'Cache-Control': 'no-store' } });
+    if (url.pathname === '/itempics/want' && request.method === 'POST') // an app's inventory things with no picture (itempics.js)
+      return wantPictures(request, env);
+    if (url.pathname === '/statpicks' && request.method === 'POST') // what a PC tracks in a game, for everyone's shared choice (statpicks.js)
+      return sayPicks(request, env);
     if (url.pathname === '/discord') // the app's Discord button
       return new Response(null, { status: 302, headers: { Location: await gateway.invite(), 'Cache-Control': 'no-store' } });
     if (url.pathname === '/badge/downloads') // the README's downloads badge
       return downloadsBadge(env, ctx);
     if (url.pathname === '/online/ping' && request.method === 'POST') // a Bloxkeep app, open now (online.js)
       return ping(request, env, gateway);
-    if (url.pathname === '/setups' || url.pathname.startsWith('/setups/')) // Game stats setups players share (setups.js)
-      return setupsRoute(request, url, env, ctx);
     if (url.pathname === '/online/community') // what Bloxkeep's users play, for an app not in the count: sums only
       return communityNow(env, ctx);
     if (url.pathname === '/online' || url.pathname === '/online.json') { // the dashboard, with the key /online gives
@@ -2338,5 +2914,6 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(bot(env).ensure(env.CF_VERSION?.id).catch(() => {})); // an object starting over rejects this call
+    ctx.waitUntil(workPictures(env).catch(() => {})); // inventory pictures: one web look-up a minute at most (itempics.js)
   },
 };

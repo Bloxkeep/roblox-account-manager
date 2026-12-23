@@ -74,7 +74,6 @@ pub fn start_limit() -> Duration {
 
 const DWMWA_CLOAK: u32 = 13;
 const HTCAPTION: usize = 2;
-const HTBOTTOM: usize = 15;
 
 /// One question, as it travels to the thread that asks it.
 #[derive(Clone, Debug)]
@@ -577,7 +576,7 @@ impl DialogWindow {
                 }
             }
             PageMsg::Drag => self.begin_drag(HTCAPTION),
-            PageMsg::Resize => self.begin_drag(HTBOTTOM),
+            PageMsg::Shape { .. } => {}
             PageMsg::Act(PageAct::Dialog(act)) => self.on_act(act),
             PageMsg::Act(_) => {}
         }

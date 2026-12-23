@@ -40,6 +40,10 @@ export const MAX_CODES = 5000, MAX_UNLINKED = 3000, MESSAGES_PER_MINUTE = 60;
 // What one message from an app may be at most (a status card with 25 accounts is about 5 KB).
 export const MAX_MESSAGE = 16_000;
 const MAX_NAME = 60, MAX_LIST = 200;
+// Game names a PC gives for /pc stats's autocomplete: kept with its socket (2 KB at most there).
+const MAX_GAMES = 10, MAX_GAME_NAME = 40;
+// Live game stats cards (/pc stats live): a few a person, each updated at most once a minute, for 12 hours.
+export const MAX_BOARDS = 3, BOARD_GAP = 50_000, BOARD_FOR = 12 * 3600_000;
 // Screenshots one person may ask for in a minute (all their PCs together): each shows minimized windows for a moment
 // and sends pictures from their PC, so fewer than other commands.
 export const SHOTS_PER_MINUTE = 4;
@@ -49,11 +53,13 @@ const pcOption = option('pc', 'Which PC (only needed when you linked more than o
 
 /** /pc and its subcommands: usable in servers, in a DM with the bot, and anywhere once the app is added to an account. */
 export const PC_COMMAND = {
-  name: 'pc', description: 'Bloxkeep on your PC, from Discord: status, presets, windows',
+  name: 'pc', description: 'Bloxkeep on your PC, from Discord: status, game stats, presets, windows',
   integration_types: [0, 1], contexts: [0, 1, 2],
   options: [
     { type: 1, name: 'link', description: 'Link Bloxkeep on a PC to your Discord (Settings › Discord gives the code)', options: [option('code', 'The code Bloxkeep shows', { required: true, min_length: LINK_CODE_LENGTH, max_length: LINK_CODE_LENGTH + 2 })] },
     { type: 1, name: 'status', description: 'Which accounts are in a game right now', options: [pcOption] },
+    { type: 1, name: 'stats', description: "Your accounts' numbers in a game Bloxkeep tracks (Game stats)", options: [option('game', 'The game (all tracked games when left out)', { autocomplete: true }),
+      { type: 5, name: 'live', description: 'True: a card in your DMs that updates every minute. False: stop those cards' }, pcOption] },
     { type: 1, name: 'preset', description: 'Run a preset', options: [option('name', 'The preset', { required: true, autocomplete: true }), pcOption] },
     { type: 1, name: 'close', description: "Close an account's Roblox window, or all of them", options: [option('account', 'The account, or "All accounts"', { required: true, autocomplete: true }), pcOption] },
     { type: 1, name: 'switch', description: 'Move an account to another server of its game, or all of them', options: [option('account', 'The account, or "All accounts"', { required: true, autocomplete: true }), pcOption] },
@@ -64,7 +70,7 @@ export const PC_COMMAND = {
 };
 
 /** The commands the app is sent (the subcommand's name), and the option each needs. */
-export const APP_COMMANDS = { status: null, preset: 'name', close: 'account', switch: 'account', screenshot: 'account', watch: 'action' };
+export const APP_COMMANDS = { status: null, stats: 'game', preset: 'name', close: 'account', switch: 'account', screenshot: 'account', watch: 'action' };
 
 /** The commands whose account may be "All accounts". */
 export const ALL_ACCOUNTS_COMMANDS = ['close', 'switch', 'screenshot'];
@@ -100,19 +106,36 @@ const text = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';
 const list = v => Array.isArray(v) ? v.slice(0, MAX_LIST).map(x => text(x, MAX_NAME)).filter(Boolean) : [];
 
 /** What the app says about itself when it connects (and when its names change): only names, cut short. */
-export const readHello = m => ({ name: text(m.name, MAX_NAME) || 'PC', accounts: list(m.accounts), presets: list(m.presets), lang: m.lang === 'vi' ? 'vi' : 'en', ask: m.ask === true, shots: m.shots === true, watch: m.watch === true });
+export const readHello = m => ({ name: text(m.name, MAX_NAME) || 'PC', accounts: list(m.accounts), presets: list(m.presets), lang: m.lang === 'vi' ? 'vi' : 'en', ask: m.ask === true, shots: m.shots === true, watch: m.watch === true,
+  stats: m.stats === true, games: Array.isArray(m.games) ? m.games.slice(0, MAX_GAMES).map(x => text(x, MAX_GAME_NAME)).filter(Boolean) : [] });
 
 /**
  * The app's answer to a command, as Discord takes it: text and embeds only (no mentions, no files, no components), seen
  * by the person who asked only.
  */
+// Discord's newer layout (components): a message in it says so with this flag, and has no content or embeds.
+export const CARD = 1 << 15;
+
+/** A PC's answer as Discord takes it, seen only by who asked: words, embeds, or a card in Discord's newer layout. */
 export function readAnswer(m) {
+  if (Array.isArray(m.components) && m.components.length)
+    return { components: m.components.slice(0, 10).filter(c => c && typeof c === 'object'), allowed_mentions: { parse: [] }, flags: 64 | CARD };
   const data = { content: text(m.content, 2000), allowed_mentions: { parse: [] }, flags: 64 };
   if (Array.isArray(m.embeds))
     data.embeds = m.embeds.slice(0, 10).filter(e => e && typeof e === 'object');
   if (!data.content && !data.embeds?.length)
     data.content = '…';
   return data;
+}
+
+/** The pictures a PC gives for a card's {{i:KEY}} (emojis.js): KEY → address, a few dozen at most. */
+export function readIcons(m) {
+  const out = new Map();
+  if (m.icons && typeof m.icons === 'object' && !Array.isArray(m.icons))
+    for (const [k, v] of Object.entries(m.icons).slice(0, 40))
+      if (/^[A-Za-z0-9_]{1,28}$/.test(k) && typeof v === 'string' && v.length < 500)
+        out.set(k, v);
+  return out;
 }
 
 /** Autocomplete's choices: the names that contain what was typed so far, first those that start with it (25 at most). */
@@ -144,5 +167,15 @@ export const PC_TEXT = {
   updateFirst: pc => `Bloxkeep on **${pc}** can't take screenshots yet: update it there first.`,
   shotsTooFast: `${SHOTS_PER_MINUTE} screenshots a minute at most. Wait a moment, then try again.`,
   updateFirstWatch: pc => `Bloxkeep on **${pc}** can't start Watch remotely from Discord yet: update it there first.`,
+  updateFirstStats: pc => `Bloxkeep on **${pc}** can't show game stats in Discord yet: update it there first.`,
+  boardStarting: pc => `Game stats from **${pc}**: the first numbers come in a moment.`,
+  boardStarted: (link, until) => `Live card sent to your DMs: ${link}\n-# It updates every minute until <t:${until}:t>. \`/pc stats live:False\` stops it.`,
+  boardLive: until => `-# Updates every minute until <t:${until}:t>`,
+  boardEnded: '-# No longer updated. `/pc stats live:True` starts a new card.',
+  boardStopped: '-# Stopped. `/pc stats live:True` starts a new card.',
+  boardsStopped: n => n === 1 ? 'Stopped your live card.' : `Stopped your ${n} live cards.`,
+  noBoards: 'No live card to stop.',
+  tooManyBoards: `You have ${MAX_BOARDS} live cards already. Stop them first: \`/pc stats live:False\`.`,
+  noDm: "The bot can't send you a DM. Allow direct messages from the Bloxkeep server's members (or from apps) in Discord's privacy settings, then try again.",
   allAccounts: 'All accounts',
 };

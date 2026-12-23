@@ -113,7 +113,7 @@ export async function readRelease(env, tag) {
     const d = await getJson(url(env, 'RELEASE_API_URL') + encodeURIComponent(tag));
     const body = String(d.body ?? '').replace(/\r/g, '');
     const [en, vi = ''] = body.split(/^\*\*Tiếng Việt\*\*\s*$/m);
-    fromApi = { tag, version, url: d.html_url || page, en: highlights(en), vi: highlights(vi) || highlights(en), read: true };
+    fromApi = { tag, version, url: d.html_url || page, at: Date.parse(d.published_at) || null, en: highlights(en), vi: highlights(vi) || highlights(en), read: true };
   } catch {
     // GitHub's API didn't answer: the notes file instead
   }
@@ -131,12 +131,12 @@ export async function readRelease(env, tag) {
           return items.length ? ['', `#### ${head}`, ...items.map(n => `- ${n}`)] : [];
         }),
       ].join('\n').trim());
-      return { tag, version, url: fromApi?.url ?? page, en: lines('en'), vi: lines('vi') || lines('en'), read: true };
+      return { tag, version, url: fromApi?.url ?? page, at: fromApi?.at ?? null, en: lines('en'), vi: lines('vi') || lines('en'), read: true };
     }
   } catch {
     // not readable either: read stays as the API left it
   }
-  return fromApi ?? { tag, version, url: page, en: '', vi: '', read: false };
+  return fromApi ?? { tag, version, url: page, at: null, en: '', vi: '', read: false };
 }
 
 /** Where Roblox's notes for a weekly release are read (744 → .../release-notes-744). */

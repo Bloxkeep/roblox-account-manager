@@ -18,6 +18,7 @@ pub struct MiniClient {
     pub id: Guid,
     pub label: String,
     pub game: String,
+    pub icon: Option<String>,
     pub pid: i32,
     pub ram_mb: i64,
     pub state: String,
@@ -68,7 +69,8 @@ impl App {
                 _ => self.session_game_name(pid, &launch),
             };
             let ram = self.mini.client_ram.borrow().get(&pid).copied().unwrap_or(0) / MB;
-            list.push(MiniClient { id, label: self.name_text(&account), game, pid, ram_mb: ram, state: state.into() });
+            let icon = (state == "game").then(|| self.session_game_dto(pid, &launch)).flatten().and_then(|g| g.icon_url);
+            list.push(MiniClient { id, label: self.name_text(&account), game, icon, pid, ram_mb: ram, state: state.into() });
         }
         let order = App::effective_launch_order(&vault.data());
         let rank: HashMap<Guid, usize> = order.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
@@ -94,9 +96,11 @@ impl App {
     pub fn mini_message(&self) -> bk_base::events::MiniView {
         use bk_base::events::{MiniView, MiniRow};
         let unlocked = self.unlocked();
+        let hidden = prefs::lock().hide_names;
         let clients = if unlocked { self.running_clients() } else { Vec::new() }
             .into_iter().map(|c| MiniRow {
-                id: c.id.to_string(), name: c.label, game: c.game, pid: c.pid, ram_mb: c.ram_mb, state: c.state
+                avatar_url: if hidden { None } else { self.find_account(c.id).and_then(|a| self.controller.avatar_urls.borrow().get(&a.user_id).cloned()) },
+                id: c.id.to_string(), name: c.label, game: c.game, pid: c.pid, ram_mb: c.ram_mb, state: c.state, icon_url: c.icon
             }).collect();
         let ask_close_all = !prefs::lock().skip_confirm.contains("closeAll");
         MiniView {

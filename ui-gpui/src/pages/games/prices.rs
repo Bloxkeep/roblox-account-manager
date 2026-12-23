@@ -70,10 +70,11 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
             cx.notify();
         }))
     };
-    let mut chips = div().flex().flex_wrap().items_center().gap(px(4.)).child(pick(None, root.tr("news.all"), kind.is_none(), count(None), cx));
+    let mut chips = div().relative().flex().flex_wrap().items_center().gap(px(4.)).child(flow_from("price-kinds")).child(pick(None, root.tr("news.all"), kind.is_none(), count(None), cx));
     for k in &kinds {
         chips = chips.child(pick(Some(k.clone()), k.clone(), kind.as_deref() == Some(k), count(Some(k)), cx));
     }
+    let chips = chips.child(flow_to());
 
     // The items as cards on the page's grid, dearest first: the picture on its own colour, the name and kind, the value
     // large, then the permanent price, the demand and how it moves. (A table put the value 1300 px from its name on a
@@ -103,10 +104,10 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
             let demand = it.get("demand").and_then(Value::as_f64);
             let perm = it.get("perm").and_then(Value::as_f64).filter(|v| *v > 0.);
             let name = div().id(("pk-item", i)).text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).truncate().child(s(it, "name").to_string());
-            let name = match Some(s(it, "url").to_string()).filter(|u| u.starts_with("http")) {
-                Some(url) => focusable(name).cursor_pointer().hover(|st| st.underline()).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: url.to_string() }))).into_any_element(),
+            let name = div().flex().child(match Some(s(it, "url").to_string()).filter(|u| u.starts_with("http")) {
+                Some(url) => focusable(name).cursor_pointer().hover(|st| st.underline()).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::WikiOpen { url: url.to_string() }))).min_w_0().into_any_element(),
                 None => name.into_any_element(),
-            };
+            });
             let mut figures: Vec<(String, Option<Hsla>)> = Vec::new();
             if let Some(p) = perm {
                 figures.push((format!("{} {}", root.tr("prices.perm"), big(root, p)), None));
@@ -170,12 +171,11 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
                                         .flex_none()
                                         .items_center()
                                         .gap(px(6.))
-                                        .rounded(px(7.))
+                                        .rounded(px(R_XS))
                                         .bg(ca(col, 0.12))
                                         .text_size(px(T_S))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c(col))
-                                        .child(div().size(px(6.)).rounded_full().bg(c(col)))
                                         .child(trend_word.clone()),
                                 )
                             }),
@@ -208,7 +208,7 @@ pub(super) fn prices(root: &Root, id: &str, width: f32, cx: &mut Context<Root>) 
                 }),
         )
         .child(if shown.is_empty() {
-            div().pt(px(8.)).text_size(px(T_M)).text_color(c(MUTED)).child(root.i18n.tv("prices.none", &[("q", &query)]))
+            nothing("search", root.i18n.tv("prices.none", &[("q", &query)]), None)
         } else {
             crate::kit::grid(GRID_GAP).pb(px(4.)).children(cards)
         })

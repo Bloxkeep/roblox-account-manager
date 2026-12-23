@@ -99,7 +99,7 @@ fn status_pill(text: String, tone: Tone) -> Div {
         Tone::Bad => (BAD, "alert"),
         Tone::Muted => (MUTED, "info"),
     };
-    div().flex_none().flex().items_center().gap(px(5.)).rounded_full()
+    div().flex_none().flex().items_center().gap(px(4.)).rounded_full()
         .bg(ca(color, 0.12)).px(px(10.)).py(px(4.)).text_color(c(color))
         .text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD)
         .child(icon(mark, 14., c(color))).child(text)
@@ -214,10 +214,10 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
     let inline = !concise && details != version_label;
     let mut head = div().px(px(ROW_X)).py(px(21.)).flex().flex_wrap().items_center().gap(px(16.))
         .child(div().flex_1().min_w(px(260.)).flex().items_center().gap(px(15.))
-            .child(div().flex_none().size(px(58.)).rounded(px(16.)).bg(ca(FACE, 0.11))
-                .flex().items_center().justify_center().child(icon("roblox", 47., c(FACE))))
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(7.))
-                .child(div().flex().flex_wrap().items_center().gap(px(9.))
+            .child(div().flex_none().size(px(58.)).rounded(px(R_L)).bg(ca(TEXT, 0.07))
+                .flex().items_center().justify_center().child(icon("roblox", 47., c(TEXT))))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(8.))
+                .child(div().flex().flex_wrap().items_center().gap(px(8.))
                     .child(tip(div().id("ru-build").text_size(px(T_FIG)).font_features(tnum()).font_weight(FontWeight::BOLD).child(current), build_tip))
                     .child(div().flex().items_center().gap(px(4.))
                         .child(status_pill(version_label, pill_tone))
@@ -338,7 +338,7 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
                     .items_center()
                     .gap(px(10.))
                     .child(crate::kit::progress("rbx-pick-bar", p as f32 / 100., 140.))
-                    .child(div().w(px(36.)).text_size(px(13.)).text_color(c(TEXT_2)).child(format!("{p}%")))
+                    .child(div().w(px(36.)).text_size(px(T_M)).text_color(c(TEXT_2)).child(format!("{p}%")))
                     .into_any_element(),
                 None => Button::new("rbx-pick", root.tr(label)).icon(if old { "history" } else { "download" })
                     .small()
@@ -441,14 +441,12 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
     let help = root.tr("exe.pickDesc");
     let status = selected.map(|e| root.tr(if e.updated { "exe.updated" } else { "exe.notYet" })).unwrap_or_default();
     let words = with_en(format!("{label} {picked} {help} {status}"), &[&label, &help, &status]);
-    let chooser = div().flex().flex_wrap().items_center().gap(px(5.))
-        .child(picker).child(explanation(root, "exe-about", label, help));
-    let mut chooser_row = div().px(px(ROW_X)).py(px(12.)).flex().flex_wrap().items_center().gap(px(10.))
-        .justify_between().child(chooser);
-    if let Some(e) = selected {
-        chooser_row = chooser_row.child(status_pill(status, if e.updated { Tone::Ok } else { Tone::Warn }));
-    }
-    exe.push(found(&words, chooser_row.into_any_element()));
+    let name = div().flex().items_center().gap(px(4.)).child(div().min_w_0().child(label.clone()))
+        .when(!finding(), |d| d.child(explanation(root, "exe-about", label, help.clone())));
+    let ctl = div().flex().flex_wrap().items_center().justify_end().gap(px(10.))
+        .when_some(selected, |d, e| d.child(status_pill(status, if e.updated { Tone::Ok } else { Tone::Warn })))
+        .child(picker);
+    exe.push(row_el(words, name, finding().then_some(help), ctl));
     if let Some(e) = selected {
         let mut facts = Vec::new();
         if !e.for_version.is_empty() {
@@ -463,7 +461,7 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
         if !facts.is_empty() {
             let detail = facts.join(" ");
             let more = note("info", detail.clone(), TEXT_2);
-            let stamp = e.at.map(|at| div().text_size(px(T_S)).text_color(c(TEXT_2)).child(when_at(at)).into_any_element());
+            let stamp = e.at.map(|at| super::now_text(when_at(at)));
             exe.push(fold(root, cx, "executor-info", root.tr("set.details"), finding().then_some(detail), stamp, vec![more]));
         }
         if own && st.roblox_hold_hours > 0 {
@@ -477,7 +475,7 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
             ));
         }
     }
-    let updates = if update_rows.is_empty() { Vec::new() } else { vec![section("sliders", root.tr("upd.title"), update_rows)] };
+    let updates = if update_rows.is_empty() { Vec::new() } else { vec![section("refresh", root.tr("upd.title"), update_rows)] };
     out.extend(columns(wide, updates, vec![section("code", root.tr("exe.title"), exe)]));
 
     // ── builds seen here, newest first
@@ -510,7 +508,6 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .child(div().size(px(8.)).flex_none().rounded_full().bg(if i == 0 { c(TEXT) } else { c(DIM) }))
                 .child(
                     div()
                         .flex_1()
@@ -518,7 +515,7 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
                         .flex()
                         .flex_col()
                         .gap(px(3.))
-                        .child(div().flex().items_center().gap(px(10.)).child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).child(version.clone())).when_some(check, |d, (tone, words)| d.child(badge(words, tone))))
+                        .child(div().flex().items_center().gap(px(10.)).child(div().text_size(px(T_M)).font_features(tnum()).font_weight(FontWeight::SEMIBOLD).text_color(c(if i == 0 { TEXT } else { TEXT_2 })).child(version.clone())).when_some(check, |d, (tone, words)| d.child(badge(words, tone))))
                         .child(tip(div().id(("ru-sub", i)).text_size(px(T_S)).text_color(c(MUTED)).child(sub), Some(root.i18n.tv("ru.build", &[("b", &short_build(&h.build))])))),
                 )
                 .child(
@@ -536,8 +533,9 @@ pub(super) fn roblox(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div
     if list.is_empty() {
         list.push(note("info", root.tr("ru.none"), MUTED));
     }
+    let last_seen = hist.first().map(|h| super::now_text(when_text(root, &h.at.to_iso())));
     // (A list that only grows: folded under its name.)
-    out.push(group(None, vec![fold(root, cx, "rbx-history", root.tr("ru.history"), None, None, list)]));
+    out.push(group(None, vec![fold(root, cx, "rbx-history", root.tr("ru.history"), None, last_seen, list)]));
     out
 }
 
@@ -667,34 +665,36 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     // Custom is shown on request, or by itself once the settings match no mode.
     let shown = if root.settings.rc_custom || level.is_none() { "own" } else { level.unwrap_or("own") };
 
-    // The four modes side by side, an icon over each name; the one picked underlined in yellow.
-    let mut bar = div().flex().p(px(8.)).gap(px(4.)).border_b_1().border_color(c(LINE));
+    // The four modes as cards, an icon over each name; the one picked in the accent colour. Two by two where four
+    // don't fit in a row.
+    let mut cards: Vec<AnyElement> = Vec::new();
     let mut words = String::new();
     for (i, (id, ic)) in [("off", "roblox"), ("medium", "gamepad"), ("light", "moon"), ("own", "sliders")].into_iter().enumerate() {
         let on = id == shown;
         let name = root.tr(&format!("rc.level.{id}"));
         words.push_str(&format!("{name} {} ", root.tr(&format!("rc.level.{id}.says")).replace(" · ", ", ")));
-        bar = bar.child(
-            focusable(div().id(("rc-level", i)))
+        cards.push(
+            hot(("rc-level", i))
                 .flex_1()
-                .min_w(px(0.))
-                .relative()
-                .pt(px(16.))
-                .pb(px(13.))
+                .min_w(px(108.))
+                .p(px(12.))
                 .flex()
                 .flex_col()
-                .items_center()
-                .gap(px(8.))
-                // (The picked one lit faintly from its underline, as Armoury Crate's mode row; no box round it.)
-                .rounded(px(R_M)).when(on, |d| d.bg(ca(FACE, 0.12)))
-                .when(!on, |d| d.cursor_pointer().hover(|d| d.bg(ca(WHITE, 0.03))))
-                .child(icon(ic, 21., if on { c(FACE) } else { c(MUTED) }))
-                .when(on, |d| d.child(div().absolute().bottom_0().left(px(12.)).right(px(12.)).h(px(2.)).rounded_full().bg(c(FACE))))
+                .items_start()
+                .gap(px(10.))
+                .rounded(px(R_M))
+                .border_1()
+                .map(|d| if on {
+                    d.tones(ca(FACE, 0.12), ca(FACE, 0.12)).edge(ca(FACE, 0.55), ca(FACE, 0.55)).cursor_default()
+                } else {
+                    d.tones(ca(TEXT, 0.03), ca(TEXT, 0.07)).edge(ca(TEXT, 0.08), ca(TEXT, 0.18)).cursor_pointer()
+                })
+                .child(icon(ic, 20., if on { c(FACE) } else { c(MUTED) }))
                 .child(
                     div()
                         .max_w_full()
-                        .text_center()
                         .text_size(px(T_M))
+                        .line_height(px(18.))
                         .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                         .text_color(if on { c(TEXT) } else { c(TEXT_2) })
                         .child(name),
@@ -717,12 +717,19 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                     if let Some(v) = level_settings(id) {
                         set(r, v, cx);
                     }
-                })),
+                }))
+                .into_any_element(),
         );
+    }
+    let mut cards = cards.into_iter();
+    let mut bar = div().px(px(ROW_X)).pt(px(16.)).flex().flex_wrap().gap(px(8.));
+    for _ in 0..2 {
+        bar = bar.child(div().flex_1().min_w(px(224.)).flex().gap(px(8.)).children(cards.by_ref().take(2)));
     }
 
     // Under the row: what the mode sets, a word each, and who gets it.
-    let mut about = div().px(px(ROW_X)).pt(px(14.)).pb(px(16.)).flex().flex_col().gap(px(12.));
+    let mut about = div().flex_1().min_w(px(200.)).flex().flex_col().gap(px(10.));
+    let mut side = div().flex_none().flex().flex_wrap().items_center().gap(px(8.));
     if shown == "off" {
         about = about.child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.tr("rc.level.off.says")));
     } else if shown != "own" {
@@ -753,13 +760,9 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     } else {
         // The way back to the mode picked last, while the settings aren't that mode.
         let back = last_level().filter(|l| Some(*l) != level || root.settings.rc_custom);
-        about = about.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().flex_1().min_w_0().text_size(px(T_M)).text_color(c(TEXT_2)).child(format!("{} {}", root.tr("rc.level.own.says"), root.tr("rc.reopen"))))
-                .when_some(back, |d, l| {
+        let says = root.tr("rc.level.own.says");
+        about = about.child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(format!("{}. {}", says.trim_end_matches('.'), root.tr("rc.reopen"))));
+        side = side.when_some(back, |d, l| {
                     d.child(Button::new("rc-back", root.i18n.tv("rc.back", &[("m", &root.tr(&format!("rc.level.{l}")))])).icon("refresh").small().quiet().on_click(cx.listener(move |r, _, _, cx| {
                         r.settings.rc_custom = false;
                         if level_now(st_of(r)) != Some(l) {
@@ -769,16 +772,15 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                         }
                         cx.notify();
                     })))
-                }),
-        );
+                });
     }
-    let mut notes = div().flex().flex_wrap().gap(px(12.)).text_size(px(T_S)).text_color(c(MUTED));
-    notes = notes.child(link_text("rc-easy", root.tr("es.open"), cx, |r, window, cx| crate::pages::easy_setup::open(r, window, cx)));
     if own_fps > 0 {
-        notes = notes.child(root.i18n.tn("rc.ownFps", own_fps, &[]));
+        about = about.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(root.i18n.tn("rc.ownFps", own_fps, &[])));
     }
-    about = about.child(notes);
-    let head = div().flex().flex_col().child(bar).child(about).into_any_element();
+    // What the mode sets on the left, the ways to another set of settings at the right edge, as in every row.
+    side = side.child(Button::new("rc-easy", root.tr("es.open")).icon("bulb").small().on_click(cx.listener(|r, _, window, cx| crate::pages::easy_setup::open(r, window, cx))));
+    let foot = div().px(px(ROW_X)).pt(px(14.)).pb(px(16.)).flex().flex_wrap().items_center().gap(px(12.)).child(about).child(side);
+    let head = div().flex().flex_col().child(bar).child(foot).into_any_element();
     let mut rows: Vec<AnyElement> = vec![found(&words, head)];
 
     if shown == "own" {
@@ -803,7 +805,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
         // ONE box: the number is typed in it, and its chevron opens the usual ones. What is typed is kept on Enter or
         // on leaving the box (shell.rs).
         let open = root.settings.menu == Some("s-rc-fps");
-        let mut fps_box = field(&root.fps_box, None).w(px(150.)).h(px(34.));
+        let mut fps_box = field(&root.fps_box, None).w(px(150.)).h(px(H_M));
         if fps > 0 && fps != FPS_MAX {
             fps_box = fps_box.child(div().flex_none().text_color(c(MUTED)).child("FPS"));
         }
@@ -814,7 +816,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(R_S - 2.))
                 .cursor_pointer()
                 .child(icon(if open { "chevronUp" } else { "chevronDown" }, 14., c(MUTED)))
                 .on_click(cx.listener(|r, _, _, cx| {

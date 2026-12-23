@@ -13,6 +13,8 @@ const ICON = { same: 'same', changed: 'changed', renamed: 'changed', gone: 'gone
 /** The flag that makes a message one of Discord's newer layouts (components only: no content, no embeds). */
 export const CARD = 1 << 15;
 const SETUP = `${REPO}/releases/latest/download/Bloxkeep-Setup.exe`;
+const OFFLINE = `${REPO}/releases/latest/download/Bloxkeep-Setup-Offline.exe`;
+const PORTABLE = `${REPO}/releases/latest/download/Bloxkeep-Portable.zip`;
 export const COLOR = { green: 0x57F287, yellow: 0xFEE75C, red: 0xED4245, blurple: 0x5865F2, grey: 0x4E5058 };
 /** The community server's voice channel whose name says how many have Bloxkeep open now (setup.js makes it, worker.js renames it). */
 export const countChannelName = n => `🟢 Using Bloxkeep: ${n}`;
@@ -69,6 +71,10 @@ const W = {
     bloxkeepAbout: 'A free Windows app for your Roblox accounts: sign in once, open several Roblox windows at once, presets, auto-rejoin and play-time statistics. Everything stays on your PC.',
     next: 'Coming', nothing: 'Nothing yet', robloxNow: 'Roblox now', changedAt: 'Last change', bloxkeep: 'Bloxkeep',
     board: 'Roblox and Bloxkeep now',
+    getBloxkeep: 'Get Bloxkeep', installer: 'Installer', offline: 'Offline installer', portable: 'Portable ZIP',
+    official: site => `Official links are only here and on [the website](${site}). Bloxkeep is never sent in DMs or under YouTube videos.`,
+    needs: 'Windows 10 or 11, 64-bit. Updates itself.',
+    out: 'Out', downloadsN: n => `${n} downloads`, byBot: 'kept up to date by the bot',
     help: "What Bloxkeep's bot can do", addBot: 'Add to your server',
     cmds: [
       ['/multi', 'Does Multi-Roblox work on the current Roblox, and on the one coming next'],
@@ -78,7 +84,7 @@ const W = {
       ['/online', 'How many people are using Bloxkeep right now'],
       ['/pc', 'Bloxkeep on your own PC, from anywhere: which accounts are in a game, run a preset, close windows, see them (Settings › Discord › Control from Discord)'],
       ['/notify set', 'Post Roblox updates (also before release), outages and new Bloxkeep versions in a channel, pinging a role if you like'],
-      ['/board set', 'A message in a channel that keeps itself up to date: Roblox, Multi-Roblox, outages, Bloxkeep'],
+      ['/board set', 'A message in a channel that keeps itself up to date: Roblox, Multi-Roblox, outages, Bloxkeep; or, with kind Downloads, how to get Bloxkeep'],
       ['/verify set', 'A captcha newcomers solve right in Discord to get a role'],
     ],
     verifyTitle: 'Verify to join', verifyAbout: 'Press **Verify**, then type the code from the picture. It takes a few seconds and keeps bots out.',
@@ -100,6 +106,10 @@ const W = {
     bloxkeepAbout: 'App miễn phí trên Windows để quản lý tài khoản Roblox: đăng nhập một lần, mở nhiều cửa sổ Roblox cùng lúc, Preset, tự vào lại game và thống kê thời gian chơi. Mọi thứ nằm trên máy bạn.',
     next: 'Sắp ra', nothing: 'Chưa có', robloxNow: 'Roblox hiện tại', changedAt: 'Thay đổi lần cuối', bloxkeep: 'Bloxkeep',
     board: 'Roblox và Bloxkeep lúc này',
+    getBloxkeep: 'Tải Bloxkeep', installer: 'Bộ cài', offline: 'Bộ cài offline', portable: 'Bản ZIP',
+    official: site => `Link chính thức chỉ có ở đây và trên [trang web](${site}). Bloxkeep không bao giờ được gửi qua tin nhắn hay dưới video YouTube.`,
+    needs: 'Windows 10 hoặc 11, 64-bit. Tự cập nhật.',
+    out: 'Ra', downloadsN: n => `${n} lượt tải`, byBot: 'bot tự cập nhật tin này',
     help: 'Bot Bloxkeep làm được gì', addBot: 'Thêm vào server của bạn',
     cmds: [
       ['/multi', 'Multi-Roblox có chạy trên bản Roblox hiện tại và bản sắp ra không'],
@@ -109,7 +119,7 @@ const W = {
       ['/online', 'Bao nhiêu người đang dùng Bloxkeep lúc này'],
       ['/pc', 'Bloxkeep trên máy của bạn, ở đâu cũng dùng được: tài khoản nào đang trong game, chạy preset, đóng cửa sổ, chụp màn hình (Cài đặt › Discord › Điều khiển từ Discord)'],
       ['/notify set', 'Đăng tin Roblox cập nhật (báo cả trước khi ra), Roblox lỗi và Bloxkeep ra bản mới vào một kênh, ping một role nếu muốn'],
-      ['/board set', 'Một tin nhắn trong kênh tự cập nhật: Roblox, Multi-Roblox, sự cố, Bloxkeep'],
+      ['/board set', 'Một tin nhắn trong kênh tự cập nhật: Roblox, Multi-Roblox, sự cố, Bloxkeep; hoặc, chọn loại Downloads, cách tải Bloxkeep'],
       ['/verify set', 'Captcha người mới giải ngay trong Discord để nhận một vai trò'],
     ],
     verifyTitle: 'Xác minh để vào server', verifyAbout: 'Bấm **Xác minh**, rồi gõ mã trong ảnh. Chỉ mất vài giây, và giúp chặn bot.',
@@ -274,6 +284,36 @@ export function boardEmbed(l, snap) {
   ], 'Status board', status ? { thumbnail: statusThumbnail(status.code), url: STATUS_PAGE } : {});
 }
 
+/**
+ * The downloads board (/board set kind:downloads): where to get Bloxkeep and nowhere else, the newest version and its three
+ * files, in a few short lines; edited in place with each new version. downloads: the install files' downloads (null until read).
+ */
+export function downloadsMessage(l, snap, downloads) {
+  const w = W[l], b = snap?.bloxkeep;
+  const facts = [b?.at ? `${w.out} ${stamp(b.at)}` : null, b ? `[${w.whatsNew}](${b.url})` : null,
+    Number.isInteger(downloads) ? w.downloadsN(atLeast(downloads)) : null].filter(Boolean);
+  const lines = [
+    w.official(SITE), '',
+    `**Bloxkeep${b ? ` · ${b.version}` : ''}**`,
+    `**Windows** → [${w.installer}](${SETUP}) · [${w.offline}](${OFFLINE}) · [${w.portable}](${PORTABLE})`,
+    w.needs,
+    ...(facts.length ? [`-# ${facts.join(' · ')}`] : []),
+  ];
+  // No time on it and no buttons: the links are in the lines (components [] also clears an older board's buttons).
+  return {
+    embeds: [embed(w.getBloxkeep, COLOR.yellow, lines.join('\n'), [], w.byBot, { url: SITE, timestamp: undefined })],
+    components: [],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+/** A count as the website shows it: rounded down, with a plus (1,834 → "1,800+"), so the board isn't edited for each one. */
+function atLeast(n) {
+  const step = n >= 1000 ? 100 : n >= 100 ? 10 : 1;
+  const shown = Math.floor(n / step) * step;
+  return `${shown.toLocaleString('en-US')}${shown < n ? '+' : ''}`;
+}
+
 // The lines the bot's custom status moves through: Roblox and Multi-Roblox now, the build coming, Roblox's status, the
 // newest Bloxkeep, the commands. Only what is known; at least the commands.
 export function presenceLines(snap, online = 0) {
@@ -341,7 +381,7 @@ const R = {
     notifyOff: 'Done: I no longer post news here.',
     notifyNone: 'Nothing is set. Use **/notify set** to choose a channel.',
     kinds: { roblox: 'Roblox updates', outages: 'Roblox outages', bloxkeep: 'new Bloxkeep versions' },
-    hello: 'Bloxkeep will post Roblox updates, outages and new Bloxkeep versions here.',
+    hello: kinds => `Bloxkeep will post ${kinds} here.`,
     boardOn: c => `Done: the board is in <#${c}>, and keeps itself up to date.`,
     boardOff: 'Done: the board is no longer updated (you can delete its message).',
     noKinds: 'Choose at least one kind of news.',
@@ -365,7 +405,7 @@ const R = {
     notifyOff: 'Xong: bot không đăng tin ở đây nữa.',
     notifyNone: 'Chưa chọn kênh nào. Dùng **/notify set** để chọn.',
     kinds: { roblox: 'Roblox cập nhật', outages: 'Roblox lỗi', bloxkeep: 'Bloxkeep ra bản mới' },
-    hello: 'Bloxkeep sẽ đăng tin Roblox cập nhật, Roblox lỗi và Bloxkeep ra bản mới ở đây.',
+    hello: kinds => `Bloxkeep sẽ đăng tin ${kinds} ở đây.`,
     boardOn: c => `Xong: bảng đã nằm ở <#${c}> và sẽ tự cập nhật.`,
     boardOff: 'Xong: bảng không còn được cập nhật (bạn có thể xoá tin nhắn đó).',
     noKinds: 'Hãy chọn ít nhất một loại tin.',

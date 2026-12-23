@@ -150,7 +150,7 @@ pub(super) fn corner(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoEle
     crate::pages::friends::signed(root)?;
     let k = &root.games.corner;
     let robux = hot("rbx-robux")
-        .h(px(34.))
+        .h(px(H_M))
         .px(px(11.))
         .flex()
         .items_center()
@@ -169,7 +169,7 @@ pub(super) fn corner(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoEle
     let bell = div()
         .relative()
         .flex_none()
-        .child(IconButton::new("rbx-bell", "bell").size(34.).tip(root.tr("rb.bellTip")).on_click(cx.listener(move |r, _, _, cx| {
+        .child(IconButton::new("rbx-bell", "bell").size(H_M).tip(root.tr("rb.bellTip")).on_click(cx.listener(move |r, _, _, cx| {
             to_inbox(r, 2);
             cx.notify();
         })))
@@ -187,7 +187,7 @@ pub(super) fn corner(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoEle
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(9.5))
+                    .text_size(px(T_XS))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(INK))
                     .child(if n > 99 { "99+".to_string() } else { n.to_string() }),
@@ -236,7 +236,7 @@ pub(super) fn held_bar(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoE
                     .flex_col()
                     .gap(px(2.))
                     .child(div().text_size(px(T_L)).font_weight(FontWeight::SEMIBOLD).child(head))
-                    .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(sub)),
+                    .child(div().text_size(px(T_M)).line_height(px(18.)).text_color(c(MUTED)).line_clamp(4).child(sub)),
             )
             .when(h.back, |d| {
                 d.child(Button::new("rb-agree", root.tr("rb.agree")).icon("check").primary().small().disabled(busy).on_click(cx.listener(|r, _, _, cx| agree(r, cx))))
@@ -444,12 +444,12 @@ pub fn open_agreements(r: &mut Root, window: &mut Window, cx: &mut Context<Root>
     window.open_dialog(cx, move |dialog, _, cx| {
         let account = who.as_ref().map(|(name, url)| {
             let face = match images::pic_sq(url, 24., cx) {
-                Some(src) => div().size(px(24.)).flex_none().rounded(px(7.)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
+                Some(src) => div().size(px(24.)).flex_none().rounded(px(R_S)).overflow_hidden().bg(c(RAISED_2)).child(img(src).size_full()),
                 None => face(name, None, 24.),
             };
             div().flex().items_center().gap(px(8.)).child(face).child(div().min_w_0().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT_2)).child(name.clone()))
         });
-        let links = div().flex().flex_col().gap(px(10.)).children(docs.iter().enumerate().map(|(i, (name, url))| {
+        let links = div().flex().flex_col().items_start().gap(px(10.)).children(docs.iter().enumerate().map(|(i, (name, url))| {
             let url = url.clone();
             div()
                 .id(("rn-doc-pop", i))
