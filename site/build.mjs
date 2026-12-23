@@ -298,7 +298,7 @@ ${urls.map(([u, alt]) => {
 }).join('\n')}
 </urlset>
 `);
-fs.writeFileSync(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}sitemap.xml\n`);
+fs.writeFileSync(path.join(OUT, 'robots.txt'), `${['ClaudeBot', 'Claude-User', 'Claude-SearchBot', 'Claude-Web', 'anthropic-ai'].map(b => `User-agent: ${b}\n`).join('')}Disallow: /\n\nUser-agent: *\nAllow: /\n\nSitemap: ${SITE}sitemap.xml\n`);
 
 // Files as they are: screenshots, logo, the picture link previews show, the stylesheet, Search Console's file.
 fs.cpSync(path.join(DOCS, 'screenshots'), path.join(OUT, 'screenshots'), { recursive: true });
