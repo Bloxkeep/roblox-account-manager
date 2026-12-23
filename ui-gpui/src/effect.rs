@@ -13,7 +13,7 @@
 //! empty edges (`Cel`); a frame becomes a picture when it is about to show and is let go LINGER after it last did, so
 //! only the few frames in use stand on the graphics card, and none while the effect rests.
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     sync::{
         Arc,
@@ -29,6 +29,9 @@ use serde_json::Value;
 pub(crate) mod between;
 mod flow;
 mod room;
+mod turns;
+#[cfg(all(test, feature = "shot"))]
+mod cuts_test;
 pub use room::{Swimmer, behind, room, swim, swimmers};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -219,6 +222,39 @@ pub(crate) struct Sprite {
     passes: std::sync::OnceLock<Vec<between::Pass>>,
 }
 
+/// How an effect moves with a song.
+#[derive(Clone, Copy, Default)]
+pub struct Dance {
+    /// How far the room behind it is moved now: what stands in it goes along (never up, off the banner's foot).
+    pub shift: (f32, f32),
+    /// How much taller all of it stands now, from its foot up (0.05: a twentieth).
+    pub up: f32,
+}
+
+thread_local! {
+    /// While an effect that dances is painted: the height its foot is at, and how much taller it is drawn from there up.
+    static STRETCH: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+}
+
+/// A height on the screen, and a length up it, as the dance has them.
+fn stretched(y: f32, h: f32) -> (f32, f32) {
+    STRETCH.with(|s| s.get()).map_or((y, h), |(foot, k)| (foot - (foot - y) * k, h * k))
+}
+
+/// The pieces of a drawing and its net of ways, as the dance has them.
+fn dancing(pieces: &mut [MixPiece], net: &mut Option<gpui::MixNet>) {
+    if STRETCH.with(|s| s.get()).is_none() {
+        return;
+    }
+    for at in pieces.iter_mut().flat_map(|p| [&mut p.from_at, &mut p.to_at]) {
+        (at[1], at[3]) = stretched(at[1], at[3]);
+    }
+    if let Some(n) = net {
+        (n.at[1], n.at[3]) = stretched(n.at[1], n.at[3]);
+        n.unit[1] = stretched(0., n.unit[1]).1;
+    }
+}
+
 /// Where a sprite's frame lies on the screen: its top left corner and how large one of its pixels shows.
 #[derive(Clone, Copy)]
 struct Lie {
@@ -279,12 +315,17 @@ struct Layer {
     /// It shows only for a part of every round: (from, to, how long a round is), its strip and its keys starting over as it
     /// comes. A creature that rests and then acts is two of these, each taking over from the other.
     seen: Option<[f32; 3]>,
-    /// Part of the place (its ground and what stands on it): left out where the scene plays over a room.
-    place: bool,
+    /// It hangs in the scene's sky (`SKY`): left out where the scene plays over a room. The ground stays, with what
+    /// stands on it: without it every creature would be gone from the room, or in the air.
+    sky: bool,
+    /// A creature that goes by ducking behind what stands before it (`DIVES`), where its strip ends with it still up.
+    dives: bool,
     /// How far on in its strip it is beside the effect's clock (seconds): a copy of something loose keeps its own time.
     ahead: f32,
     /// How long after its keys' own times it plays, strip and keys (seconds): one of several set off together.
     late: f32,
+    /// When it shows, and what takes over from it (turns.rs).
+    turns: Vec<turns::Turn>,
 }
 
 /// The loose things an effect shows several of (rocks, leaves, sparks, birds), by effect: each copy starts at its own
@@ -321,12 +362,22 @@ const LOOSE: &[(&str, &[&str])] = &[
     ("waterfall", &["fern", "vine"]),
 ];
 
+/// What hangs in a scene's sky (and its light on the water), by effect: a room has no sky.
+const SKY: &[(&str, &[&str])] = &[("midautumn", &["moon", "cloud", "glint"])];
+
+/// Who ducks behind what stands before them as their strip ends, by effect.
+const DIVES: &[(&str, &[&str])] = &[("autumn", &["puff"])];
+
 /// What bursts out in several places at once, by effect: one after another, a few frames apart.
 const BURSTS: &[(&str, &[&str])] = &[("ember", &["flare"]), ("ninetails", &["burst", "slab"])];
 
-/// Gives each copy of the effect's loose things its own time.
+/// Gives each copy of the effect's loose things its own time, and marks what hangs in its sky.
 fn loosen(id: &str, layers: &mut [Layer], sprites: &HashMap<String, Sprite>) {
     let of = |list: &'static [(&str, &[&str])]| list.iter().find(|e| e.0 == id).map_or(&[][..], |e| e.1);
+    for l in layers.iter_mut() {
+        l.sky = of(SKY).contains(&l.sprite.as_str());
+        l.dives = of(DIVES).contains(&l.sprite.as_str());
+    }
     for name in of(LOOSE) {
         let Some(sp) = sprites.get(*name) else { continue };
         for (i, l) in layers.iter_mut().filter(|l| l.sprite == *name && l.keys.is_some()).enumerate() {
@@ -506,9 +557,11 @@ fn layer(v: &Value) -> Option<Layer> {
         opacity: v.get("opacity").and_then(|s| s.as_f64()).unwrap_or(1.).clamp(0., 1.) as f32,
         pace: v.get("pace").and_then(|s| s.as_f64()).map(|x| x as f32),
         seen: v.get("seen").and_then(|s| s.as_array()).filter(|s| s.len() == 3).map(|s| [0, 1, 2].map(|i| s[i].as_f64().unwrap_or(0.) as f32)).filter(|s| s[2] > 0.),
-        place: v.get("place").and_then(|s| s.as_bool()).unwrap_or(false),
+        sky: false,
+        dives: false,
         ahead: 0.,
         late: 0.,
+        turns: Vec::new(),
         // (A fill with no keys stands centred, whole.)
         keys: keys.filter(|k| !k.is_empty()).or_else(|| (v.get("fill").and_then(|s| s.as_bool()) == Some(true)).then(|| vec![[0., 0.5, 0.5, 1., 0.]])),
     })
@@ -584,6 +637,10 @@ impl Sprite {
     /// `cut`, with the ways between its frames when they are to be shown going on into each other (not pixels).
     fn mixed(strip: &image::RgbaImage, frames: u32, scale: u32, nat_h: f32, fps: f32) -> Sprite {
         let mut sprite = Self::cut(strip, frames, scale, nat_h, fps);
+        #[cfg(all(test, feature = "shot"))]
+        if cuts_test::looking() {
+            return sprite;
+        }
         if scale == 1 {
             sprite.between = between::of(&sprite);
         }
@@ -718,10 +775,10 @@ impl Sprite {
             let c = &self.frames[i];
             [c.x as f32, c.y as f32, c.w as f32, c.h as f32]
         });
-        let list: Vec<(Option<between::Box4>, Option<between::Box4>)> = match self.between.get(i) {
-            _ if last => vec![(whole(i), None)],
+        let list: Vec<between::Thing> = match self.between.get(i) {
+            _ if last => vec![(whole(i), None, (0., 0.))],
             Some(Between::Things(list)) => list.clone(),
-            _ => vec![(whole(i), whole(to))],
+            _ => vec![(whole(i), whole(to), (0., 0.))],
         };
         // (A clear pixel round each, so its edge stays soft.)
         let placed = |b: between::Box4, i: usize, (dx, dy): (f32, f32)| {
@@ -732,11 +789,10 @@ impl Sprite {
             ([lie.x + (x + dx) * lie.k, lie.y + (y + dy) * lie.k, w * lie.k, h * lie.k], [x - left as f32, y - top as f32, w, h])
         };
         let mut pieces = Vec::with_capacity(list.len());
-        for (a, b) in list {
+        for (a, b, way) in list {
             let mut piece = MixPiece::default();
             let (mut da, mut db) = ((0., 0.), (0., 0.));
-            if let (Some(p), Some(q), Some(Between::Things(_))) = (a, b, self.between.get(i)) {
-                let way = (q[0] + q[2] / 2. - p[0] - p[2] / 2., q[1] + q[3] / 2. - p[1] - p[3] / 2.);
+            if a.is_some() && b.is_some() {
                 da = (way.0 * along, way.1 * along);
                 db = (way.0 * (along - 1.), way.1 * (along - 1.));
             }
@@ -754,7 +810,7 @@ impl Sprite {
         if pieces.is_empty() || alpha <= 0. {
             return;
         }
-        let net = match self.between.get(i) {
+        let mut net = match self.between.get(i) {
             Some(Between::Whole(Some((b, flow)))) if !last => {
                 let left = if flip { self.fw as f32 - b[0] - b[2] } else { b[0] };
                 let unit = [if flip { -lie.k } else { lie.k }, lie.k];
@@ -763,6 +819,7 @@ impl Sprite {
             }
             _ => None,
         };
+        dancing(&mut pieces, &mut net);
         // (An empty frame has no picture: the other one is drawn as going there.)
         let from = whole(i).and_then(|_| self.picture(i, flip, window));
         let next = if last { None } else { whole(to).and_then(|_| self.picture(to, flip, window)) };
@@ -934,6 +991,8 @@ fn read_effect(id: &str, files: &[(String, &[u8])]) -> Option<Effect> {
     let play = num("play").unwrap_or_else(|| end(&looped)).max(0.2);
     let scene = json.get("scene").and_then(|s| s.as_bool()).unwrap_or(false);
     let cover = num("cover").filter(|c| *c > 0.);
+    turns::find(&mut intro, &sprites, scene, Some(intro_end));
+    turns::find(&mut looped, &sprites, scene, (rest > 0.).then_some(play));
     Some(Effect { sprites, intro, looped, intro_end, play, rest, scene, cover })
 }
 
@@ -968,7 +1027,7 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, on_room: bool, bounds: Bounds<Pixe
         }
     };
     for (li, l) in set.iter().enumerate() {
-        if l.place && on_room {
+        if l.sky && on_room {
             continue;
         }
         let Some(sp) = e.sprites.get(&l.sprite) else { continue };
@@ -982,24 +1041,30 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, on_room: bool, bounds: Bounds<Pixe
                     continue;
                 }
             }
-            // (A walker moves on its drawn frames: between two of them its planted foot would slide.)
-            let at_key = if l.pace.is_some() { (at * sp.fps).floor() / sp.fps } else { at };
-            let k = if l.key_loop { at_key % last } else { at_key.min(last) };
-            let lerp = |i: usize| along(keys, k, i);
-            let alpha = l.opacity * if l.fade && !l.key_loop { (at / 0.25).min((last - at + 0.25) / 0.25).clamp(0., 1.) } else { 1. };
-            // (A fill covers the box: its height is the box's, or more when the box is wider than the sprite.)
-            let cover = (1f32).max(w / h * sp.fh as f32 / sp.fw as f32);
-            let share = if l.fill { cover } else { l.size.map_or(sp.nat_h, |s| s[0]) } * lerp(3);
+            let turn = l.turns.iter().find(|t| at >= t.from && at < t.to);
+            // (Put away between its turns.)
+            if turn.is_none() && !l.turns.is_empty() {
+                continue;
+            }
+            let alpha = turn.map_or(1., |t| t.shows(at)) * l.opacity * if l.fade && !l.key_loop { (at / 0.25).min((last - at + 0.25) / 0.25).clamp(0., 1.) } else { 1. };
             let drawn = (at + l.ahead) * sp.fps;
             let frame = drawn as usize % sp.frames.len();
-            let x = match l.pace {
-                Some(from) => from * w + (lerp(1) - from) * BANNER_WIDE * h,
-                None if e.scene && !l.fill => 0.5 * w + (lerp(1) - 0.5) * BANNER_WIDE * h,
-                None => lerp(1) * w,
-            };
-            // (A walker's planted foot would slide between two frames.)
-            let along = if l.pace.is_some() { None } else { Some(drawn.max(0.).fract()) };
-            put(window, sp, frame, along, l.flip, (ox + x, oy + lerp(2) * h), share * h, alpha, clip);
+            let (x, y, dh) = turns::place(l, keys, sp, e.scene, turn.map_or(at, |t| at.min(t.still)), w, h);
+            let mid = (ox + x, oy + y + turn.map_or(0., |t| t.down(at)) * dh);
+            if let Some((turn, next)) = turn.and_then(|t| Some((t, t.next.as_ref()?))).filter(|(t, n)| t.to - at < n.before) {
+                let to = &set[next.layer];
+                if let (Some(sq), Some(keys)) = (e.sprites.get(&to.sprite), &to.keys) {
+                    let (x, y, to_h) = turns::place(to, keys, sq, e.scene, next.at, w, h);
+                    let way = 1. - (turn.to - at) / next.before;
+                    let (a, b) = ((sp, turn.last, l.flip), (sq, next.frame, to.flip));
+                    hand_on(window, a, (mid, dh), b, ((ox + x, oy + y), to_h), &next.how, way, alpha, clip);
+                    continue;
+                }
+            }
+            // (A walker's planted foot would slide between two frames. The last frame of a turn is not on its way back to
+            // the first of its strip.)
+            let along = if l.pace.is_some() || turn.is_some_and(|t| t.to - at < 1. / sp.fps && frame == t.last) { None } else { Some(drawn.max(0.).fract()) };
+            put(window, sp, frame, along, l.flip, mid, dh, alpha, clip);
             continue;
         }
         for i in 0..l.count {
@@ -1067,9 +1132,46 @@ fn paint(e: &Effect, t: f32, layer_seed: u64, on_room: bool, bounds: Bounds<Pixe
     }
 }
 
+/// The moment `along` of the way from frame `a` of one strip into `b` of another, each centred at its own place and as
+/// tall as it is there.
+#[allow(clippy::too_many_arguments)]
+fn hand_on(window: &mut Window, a: between::Seen, (ca, ha): ((f32, f32), f32), b: between::Seen, (cb, hb): ((f32, f32), f32), how: &between::Pass, along: f32, alpha: f32, clip: Bounds<Pixels>) {
+    #[cfg(all(test, feature = "shot"))]
+    if cuts_test::note_both(a, (ca, ha), b, (cb, hb), how, along, alpha) {
+        return;
+    }
+    if ha < 1. || hb < 1. || alpha <= 0. {
+        return;
+    }
+    let placed = |(s, i, flip): between::Seen, c: (f32, f32), dh: f32| {
+        let k = dh / s.fh as f32;
+        let (x, y) = (c.0 - s.fw as f32 * k / 2., c.1 - dh / 2.);
+        let (l, t, w, h) = s.area(i, flip);
+        ([x + l as f32 * k, y + t as f32 * k, w as f32 * k, h as f32 * k], [0., 0., w as f32, h as f32], (x, y, k))
+    };
+    let ((from_at, from_cut, (x, y, k)), (to_at, to_cut, _)) = (placed(a, ca, ha), placed(b, cb, hb));
+    let seen = |at: [f32; 4]| Bounds::new(point(px(at[0]), px(at[1])), size(px(at[2]), px(at[3]))).intersects(&clip);
+    if !seen(from_at) && !seen(to_at) {
+        return;
+    }
+    let (mixed, longer) = how.at(along);
+    let mut net = how.ways.as_ref().map(|(b, flow)| gpui::MixNet { at: [x + b[0] * k, y + b[1] * k, b[2] * k, b[3] * k], unit: [k * longer, k * longer], cols: flow.cols as u32, rows: flow.rows as u32, ways: flow.ways.clone() });
+    let mut pieces = vec![MixPiece { from_at, to_at, from_cut, to_cut }];
+    dancing(&mut pieces, &mut net);
+    let own = |(s, i, flip): between::Seen, window: &Window| (s.frames[i].w > 0).then(|| s.picture(i, flip, window)).flatten();
+    let (from, to) = (own(a, window), own(b, window));
+    window.with_element_opacity(Some(alpha), |win| {
+        let _ = win.paint_mixed(clip, from.as_ref(), to.as_ref(), pieces, mixed, net, None);
+    });
+}
+
 /// One sprite frame, `along` of the way to the next, centred at `c`, `dh` tall, kept inside the box.
 #[allow(clippy::too_many_arguments)]
 fn put(window: &mut Window, sp: &Sprite, frame: usize, along: Option<f32>, flip: bool, c: (f32, f32), dh: f32, alpha: f32, clip: Bounds<Pixels>) {
+    #[cfg(all(test, feature = "shot"))]
+    if cuts_test::note(sp, frame, along, flip, c, dh, alpha) {
+        return;
+    }
     if dh < 1. || alpha <= 0. {
         return;
     }
@@ -1086,7 +1188,8 @@ fn put(window: &mut Window, sp: &Sprite, frame: usize, along: Option<f32>, flip:
     }
     let k = dh / sp.fh as f32;
     let (l, t, w, h) = sp.area(frame, flip);
-    let b = Bounds::new(point(px(c.0 - sp.fw as f32 * k / 2. + l as f32 * k), px(c.1 - dh / 2. + t as f32 * k)), size(px(w as f32 * k), px(h as f32 * k)));
+    let (y, tall) = stretched(c.1 - dh / 2. + t as f32 * k, h as f32 * k);
+    let b = Bounds::new(point(px(c.0 - sp.fw as f32 * k / 2. + l as f32 * k), px(y)), size(px(w as f32 * k), px(tall)));
     let whole = inside(b, k, window);
     // (Out of the box: none either.)
     if !whole.intersects(&clip) {
@@ -1190,12 +1293,21 @@ fn laid_out(bounds: Bounds<Pixels>, wide: Option<(f32, f32)>) -> Bounds<Pixels> 
 /// banner would.
 pub const BANNER_WIDE: f32 = 4.5;
 
-#[cfg(feature = "shot")]
-fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<(f32, f32)>, round: f32, on_room: bool, window: &mut Window) {
-    let place = laid_out(bounds, wide);
+/// Paints the effect as it is at `t` in `bounds` (`round`: its upper corners), moving with a song when there is one.
+#[allow(clippy::too_many_arguments)]
+fn paint_at(e: &Effect, t: f32, seed: u64, bounds: Bounds<Pixels>, wide: Option<(f32, f32)>, round: f32, on_room: bool, dance: Option<Dance>, window: &mut Window) {
+    let mut place = laid_out(bounds, wide);
     let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
+    // (Only the banner-shaped band shows, as the banner would.)
     let shown = place.intersect(&bounds);
+    if let Some(d) = dance {
+        if on_room {
+            place.origin += point(px(d.shift.0), px(d.shift.1.max(0.)));
+        }
+        STRETCH.with(|s| s.set(Some((f32::from(place.bottom()), 1. + d.up.max(0.)))));
+    }
     window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, on_room, place, shown, win));
+    STRETCH.with(|s| s.set(None));
 }
 
 /// The effect's still, as the picker shows it: nothing is got or read for it.
@@ -1248,13 +1360,14 @@ pub fn lost(lost: &[ImageId], cx: &mut App) {
 /// The effect `id` drawn over the box it is given (the whole of it, from its top left). `moving`: it plays; else it
 /// stands still part-way through its intro. Nothing is drawn until it is read.
 pub fn view(key: &str, id: &'static str, moving: bool) -> AnyElement {
-    view_in(key, id, moving, 0., None, false)
+    view_in(key, id, moving, 0., None, false, None)
 }
 
 /// As `view`, its top corners rounded `round`. `wide`: (how many times as wide as high, how much of the box's height)
 /// the effect is laid out as a banner of that shape and that height, across the middle of the box, the middle of it
-/// showing: a box of another shape shows the effect as the banner would. `on_room`: a room lies under it.
-pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Option<(f32, f32)>, on_room: bool) -> AnyElement {
+/// showing: a box of another shape shows the effect as the banner would. `on_room`: a room lies under it. `dance`: how it
+/// moves with a song now.
+pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Option<(f32, f32)>, on_room: bool, dance: Option<Dance>) -> AnyElement {
     if !moving {
         if let Some(still) = thumb(id) {
             return still;
@@ -1271,8 +1384,8 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
             // (A shot stands an effect at a set moment: the middle of its intro, or of a play of its loop.)
             #[cfg(feature = "shot")]
             let clock = match std::env::var("BLOXKEEP_SHOT_FX").as_deref() {
-                Ok("intro") => return { paint_at(e, e.intro_end * 0.6, seed, bounds, wide, round, on_room, window); false },
-                Ok("loop") => return { paint_at(e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, on_room, window); false },
+                Ok("intro") => return { paint_at(e, e.intro_end * 0.6, seed, bounds, wide, round, on_room, dance, window); false },
+                Ok("loop") => return { paint_at(e, e.intro_end + e.rest + e.play * 0.5, seed, bounds, wide, round, on_room, dance, window); false },
                 _ => clock,
             };
             let t = match clock {
@@ -1285,11 +1398,7 @@ pub fn view_in(key: &str, id: &'static str, moving: bool, round: f32, wide: Opti
                     STILL_AT.min(e.intro_end.max(0.01))
                 }
             };
-            let place = laid_out(bounds, wide);
-            let radii = Corners { top_left: px(round), top_right: px(round), bottom_right: px(0.), bottom_left: px(0.) };
-            // (Only the banner-shaped band shows, as the banner would.)
-            let shown = place.intersect(&bounds);
-            window.with_rounded_content_mask(Some(ContentMask { bounds: shown }), radii, |win| paint(e, t, seed, on_room, place, shown, win));
+            paint_at(e, t, seed, bounds, wide, round, on_room, dance, window);
             // (Resting between plays: nothing to draw until the next one, so no frame is asked for until then.)
             if clock.is_some() && t >= e.intro_end {
                 if let Err(left) = e.after_intro(t) {

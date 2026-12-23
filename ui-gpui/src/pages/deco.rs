@@ -368,7 +368,7 @@ fn hash(n: u32) -> f32 {
 /// false) only what moves in front of a place is shown, and nothing of a theme that is all place.
 pub fn theme(key: impl Into<SharedString>, theme: &'static str, scene: bool) -> AnyElement {
     if crate::effect::is_effect(theme) {
-        return crate::effect::view_in(&key.into(), theme, true, 0., Some((crate::effect::BANNER_WIDE, 1.)), !scene);
+        return crate::effect::view_in(&key.into(), theme, true, 0., Some((crate::effect::BANNER_WIDE, 1.)), !scene, None);
     }
     crate::motion::here(move |bounds, _, window, _| {
         if !pixel::is(theme) || (!scene && !over_room(theme)) {
@@ -691,9 +691,10 @@ pub fn clock(id: &'static str) -> AnyElement {
 // the picture, the song's bands read anew every 50 ms a few bars further on (so they run round) and sinking a little
 // each frame; light from the banner's sides at the beats; and in a loud part (a chorus, a drop: osu!'s kiai) all of it
 // stronger, the sides taking turns at each beat and the picture flashing white. And from the Monstercat videos (the
-// open Rainmeter one, marcopixel/Monstercat-Visualizer): a row of 63 bars standing on the banner's foot, each the
-// mean of its band and the two beside it. All shapes, nothing kept but the last 7 curves, 200 bar heights and the
-// sparks; `power` from 0.45 (light) to 1 (strong).
+// open Rainmeter one, marcopixel/Monstercat-Visualizer): a row of bars standing on the banner's foot, each the mean of
+// its band and the two beside it, a cap falling after each; it and the lights lie behind the banner's effect, whose
+// scene stretches up at each beat as a cartoon's dancers do. All shapes, nothing kept but the last 7 curves, the bars'
+// and the caps' heights and the sparks; `power` from 0.45 (light) to 1 (strong).
 
 use std::collections::VecDeque;
 
@@ -741,6 +742,9 @@ struct Pulse {
     osu_read: f32,
     osu_at: usize,
     osu_last: f32,
+    /// The caps over the banner's bars: how high each is, how fast it falls.
+    caps: Vec<(f32, f32)>,
+    caps_last: f32,
 }
 
 /// osu!'s ring: 200 bars a round, drawn 3 times round (osu! draws 5), a round 72 degrees on from the last.
@@ -756,6 +760,16 @@ fn beat_light(b: &crate::beat::Beat) -> f32 {
         let u = ((b.since - 0.016) / b.gap.max(0.25)).min(1.);
         1. - u * u
     }
+}
+
+/// How much taller the banner's scene stands now: up quickly at a beat and slowly down until the next, as far as a
+/// fifteenth with the bass full in a loud part. It ends each beat where it began, so nothing jumps from one to the next.
+pub fn hop(b: &crate::beat::Beat, power: f32) -> f32 {
+    const RISE: f32 = 0.2;
+    let u = (b.since / b.gap.clamp(0.25, 1.)).clamp(0., 1.);
+    let ease = |v: f32| (1. - (PI * v).cos()) / 2.;
+    let on = if u < RISE { ease(u / RISE) } else { 1. - ease((u - RISE) / (1. - RISE)) };
+    on * (0.02 + 0.03 * b.bass.min(1.) + 0.016 * b.drop) * power
 }
 
 /// A band's height between the bands (`u` 0 to 1, low to high), made to start from nothing: the bands fill their
@@ -937,9 +951,76 @@ pub fn pulse_ring(b: crate::beat::Beat, hex: u32, power: f32, r: f32) -> AnyElem
     .into_any_element()
 }
 
-/// The song over the banner: sparks flying out from the picture (at `from`, in the banner) toward the eye, and a flash of
-/// the cover's colour at each beat.
-pub fn pulse_banner(b: crate::beat::Beat, hex: u32, power: f32, from: (f32, f32), pic_r: f32) -> AnyElement {
+/// The song at the back of the banner, behind its effect: lights from the sides at the beats, and a row of bars on its
+/// foot, from past the profile's picture (its middle `from` across, `pic_r` its radius) to the right.
+pub fn pulse_back(b: crate::beat::Beat, hex: u32, power: f32, from: f32, pic_r: f32) -> AnyElement {
+    canvas(|_, _, _| {}, move |bounds: Bounds<Pixels>, _, window, _| {
+        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let k = (h / 290.).clamp(0.55, 1.2);
+        let t = now();
+        window.with_content_mask(Some(ContentMask { bounds }), |win| {
+            let mut p = Pen { w: win, o: bounds.origin };
+            // osu!'s side lights: a fifth of the width, the edge at 0.6; as strong as the bass (from a tenth);
+            // both sides at the first beat of each four, or in a loud part one side each beat, in turn.
+            let loud = b.drop > 0.5;
+            let div = if loud { (1. - 0.25 * 0.95) / 0.8 } else { (1. - 0.25) / 0.55 };
+            let side = (0.1 + (b.bass - 0.25) / div).clamp(0.1, 1.) * beat_light(&b) * power;
+            let (left, right) = if loud { (b.beats % 2 == 0, b.beats % 2 == 1) } else { (b.beats % 4 == 0, b.beats % 4 == 0) };
+            let fw = w * 0.2;
+            if left {
+                p.grad(0., 0., fw, h, 90., (hex, 0.6 * side), (hex, 0.));
+            }
+            if right {
+                p.grad(w - fw, 0., fw, h, 90., (hex, 0.), (hex, 0.6 * side));
+            }
+            // The bars: round at the top, each the mean of its band and the two beside it. One that is silent isn't
+            // there. Over each a cap, thrown up by it and falling back ever faster.
+            const BARS: usize = 44;
+            let (x0, x1) = (from + pic_r + 28. * k, w - 28. * k);
+            if x1 - x0 < 120. {
+                return;
+            }
+            let step = (x1 - x0) / (BARS as f32 - 0.3);
+            let bw = step * 0.7;
+            let raw: [f32; BARS] = std::array::from_fn(|i| band_at(&b, i as f32 / (BARS - 1) as f32));
+            let tall = h * 0.42 * power;
+            let (tone, cap_tone) = (mix(hex, 0xffffff, 0.35), mix(hex, 0xffffff, 0.75));
+            PULSE.with(|s| {
+                let mut s = s.borrow_mut();
+                let dt = (t - s.caps_last).clamp(0., 0.05);
+                s.caps_last = t;
+                s.caps.resize(BARS, (0., 0.));
+                for (i, cap) in s.caps.iter_mut().enumerate() {
+                    let v = (raw[i.saturating_sub(1)] + raw[i] + raw[(i + 1).min(BARS - 1)]) / 3.;
+                    cap.1 += 2.6 * dt;
+                    cap.0 -= cap.1 * dt;
+                    if cap.0 <= v {
+                        *cap = (v, 0.);
+                    }
+                    let x = x0 + i as f32 * step;
+                    let top = v * tall;
+                    if top >= 2. {
+                        // (Its foot is below the banner's: only the top is round.)
+                        let r = bw / 2.;
+                        let bar = p.bx(x, h - top, bw, top + r);
+                        p.w.paint_quad(fill(bar, col(tone, 0.92)).corner_radii(px(r)));
+                    }
+                    let at = cap.0 * tall;
+                    if at >= 4. {
+                        let ch = (bw * 0.28).max(2.5);
+                        p.pill(x + bw / 2., h - at - ch * 1.6, bw, ch, cap_tone, 0.95);
+                    }
+                }
+            });
+        });
+    })
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// The song over the banner: sparks flying out from the picture (at `from`, in the banner) toward the eye.
+pub fn pulse_banner(b: crate::beat::Beat, hex: u32, power: f32, from: (f32, f32)) -> AnyElement {
     canvas(|_, _, _| {}, move |bounds: Bounds<Pixels>, _, window, _| {
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let k = (h / 290.).clamp(0.55, 1.2);
@@ -957,40 +1038,8 @@ pub fn pulse_banner(b: crate::beat::Beat, hex: u32, power: f32, from: (f32, f32)
                 }
                 s.sparks.truncate(n);
                 p.glow(from.0, from.1, w * 0.35, hex, 0.3 * b.punch * power);
-                // osu!'s side lights: a fifth of the width, the edge at 0.6; as strong as the bass (from a tenth);
-                // both sides at the first beat of each four, or in a loud part one side each beat, in turn.
-                let loud = b.drop > 0.5;
-                let div = if loud { (1. - 0.25 * 0.95) / 0.8 } else { (1. - 0.25) / 0.55 };
-                let side = (0.1 + (b.bass - 0.25) / div).clamp(0.1, 1.) * beat_light(&b) * power;
-                let (left, right) = if loud { (b.beats % 2 == 0, b.beats % 2 == 1) } else { (b.beats % 4 == 0, b.beats % 4 == 0) };
-                let fw = w * 0.2;
-                if left {
-                    p.grad(0., 0., fw, h, 90., (hex, 0.6 * side), (hex, 0.));
-                }
-                if right {
-                    p.grad(w - fw, 0., fw, h, 90., (hex, 0.), (hex, 0.6 * side));
-                }
-                // Monstercat's row: 63 bars, 18 wide to a gap of 7, from past the picture to the banner's right, on
-                // its foot; each the mean of its band and the two beside it, 1 % at least; a soft shadow under.
-                let (x0, x1) = (from.0 + pic_r + 28. * k, w - 28. * k);
-                if x1 - x0 > 120. {
-                    const CAT: usize = 63;
-                    let unit = (x1 - x0) / (CAT as f32 * 25. - 7.);
-                    let raw: Vec<f32> = (0..CAT).map(|i| band_at(&b, i as f32 / (CAT - 1) as f32)).collect();
-                    let tall = h * 0.3 * power;
-                    let mut row = Vec::with_capacity(CAT);
-                    for i in 0..CAT {
-                        let (a, z) = (i.saturating_sub(1), (i + 1).min(CAT - 1));
-                        let v = 0.01 + (raw[a] + raw[i] + raw[z]) / 3.;
-                        let (x, bh) = (x0 + i as f32 * 25. * unit, (v * tall).max(2.));
-                        let bw = 18. * unit;
-                        row.push([(x, h - bh), (x + bw, h - bh), (x + bw, h), (x, h)]);
-                    }
-                    let shade: Vec<[(f32, f32); 4]> = row.iter().map(|q| q.map(|(x, y)| (x + 2., y + 2.))).collect();
-                    p.quads(&shade, 0x000000, 0.25);
-                    p.quads(&row, mix(hex, 0xffffff, 0.35), 0.9);
-                }
                 let light = mix(hex, 0xffffff, 0.6);
+                let mut streaks = [Vec::new(), Vec::new()];
                 for sp in &mut s.sparks {
                     // Out from the middle and toward the eye (x and depth move together), at the bass's speed, with a
                     // small wobble of its own; from the eye's plane it starts again.
@@ -1000,18 +1049,49 @@ pub fn pulse_banner(b: crate::beat::Beat, hex: u32, power: f32, from: (f32, f32)
                     if sp.l > 196. {
                         *sp = Pt { l: 0., ..fresh() };
                     }
-                    let near = 200. - sp.l;
-                    let reach = sp.y * k * (sp.l / 200.) * (150. / near.max(4.));
+                    // A streak along its way: thin at its tail, widest near its head; longer the nearer and the faster.
                     let a = sp.x + (TAU * sp.ph).sin() * sp.s * (0.1 + 0.9 * b.punch) * 0.3;
-                    let (x, y) = (from.0 + a.cos() * reach * 1.6, from.1 + a.sin() * reach);
-                    let size = (0.5 + 3.5 * (sp.l / 200.).powi(3)) * k;
-                    let al = (sp.l / 40.).min(1.) * 0.9;
-                    p.dot(x, y, size, if sp.n == 0 { 0xffffff } else { light }, al);
+                    let at = |l: f32| {
+                        let reach = sp.y * k * (l / 200.) * (150. / (200. - l).max(4.));
+                        (from.0 + a.cos() * reach * 1.6, from.1 + a.sin() * reach)
+                    };
+                    let (head, mut tail) = (at(sp.l), at((sp.l - 5. - 9. * b.punch).max(0.)));
+                    let (mut dx, mut dy) = (head.0 - tail.0, head.1 - tail.1);
+                    let mut len = dx.hypot(dy);
+                    // (No longer than a dash: close to the eye they would cut across whoever stands in the banner.)
+                    let most = (7. + 15. * b.punch) * k;
+                    if len > most {
+                        (dx, dy) = (dx * most / len, dy * most / len);
+                        (tail, len) = ((head.0 - dx, head.1 - dy), most);
+                    }
+                    if len < 0.5 || !(-40. ..=w + 40.).contains(&head.0) || !(-40. ..=h + 40.).contains(&head.1) {
+                        continue;
+                    }
+                    let wide = (0.4 + 2.2 * (sp.l / 200.).powi(2)) * k;
+                    let (nx, ny) = (-dy / len * wide, dx / len * wide);
+                    let mid = (tail.0 + dx * 0.75, tail.1 + dy * 0.75);
+                    streaks[usize::from(sp.n)].push([tail, (mid.0 + nx, mid.1 + ny), head, (mid.0 - nx, mid.1 - ny)]);
                 }
+                p.quads(&streaks[0], 0xffffff, 0.9);
+                p.quads(&streaks[1], light, 0.9);
             });
         });
     })
     .absolute()
     .inset_0()
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hop;
+
+    #[test]
+    fn the_scene_ends_a_beat_where_it_began() {
+        let at = |since: f32| hop(&crate::beat::Beat { since, gap: 0.5, bass: 1., drop: 1., ..Default::default() }, 1.);
+        assert!(at(0.) < 0.0001 && at(0.5) < 0.0001 && at(3.) < 0.0001);
+        assert!((at(0.1) - 0.066).abs() < 0.001);
+        // (No step of a fast screen moves it by more than a hair.)
+        assert!((0..120).all(|i| (at(i as f32 / 240.) - at((i + 1) as f32 / 240.)).abs() < 0.006));
+    }
 }

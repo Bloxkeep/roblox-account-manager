@@ -18,9 +18,13 @@ pub type Box4 = [f32; 4];
 pub enum Between {
     /// The whole of one into the whole of the other, each bit along its way when that is known: a net of ways over a box.
     Whole(Option<(Box4, Flow)>),
-    /// Thing by thing: where each is in the one frame and in the other (it comes or goes where it has only one place).
-    Things(Vec<(Option<Box4>, Option<Box4>)>),
+    /// Thing by thing.
+    Things(Vec<Thing>),
 }
+
+/// Where a thing is in the one frame and in the other (it comes or goes where it has only one place), and the way it goes
+/// between them.
+pub type Thing = (Option<Box4>, Option<Box4>, (f32, f32));
 
 /// Of frame `i`: whether the pixel at `x`, `y` of the whole frame is drawn, 0 to 255.
 fn alpha(s: &Sprite, i: usize, x: u32, y: u32) -> u8 {
@@ -232,6 +236,51 @@ fn follow(a: &[Box4], b: &[Box4], went: &[Option<(f32, f32)>]) -> Vec<Option<usi
     to
 }
 
+/// Things at least this large (pixels across) are laid over each other by what is drawn of them.
+const DRAWN: f32 = 40.;
+
+/// The way thing `p` of frame `i` goes to be thing `q` of frame `j`: from middle to middle; or, of one that comes up from
+/// behind something or stretches, the way that lays an edge on the same edge, when they match better so. Laid middle on
+/// middle, a head coming up would be seen twice, one above the other.
+fn way_over(s: &Sprite, (i, p): (usize, Box4), (j, q): (usize, Box4)) -> (f32, f32) {
+    const SPOTS: usize = 28;
+    let ((ax, ay), (bx, by)) = (middle(p), middle(q));
+    let mid = (bx - ax, by - ay);
+    if size(p).min(size(q)) < DRAWN || ((p[2] - q[2]).abs() < 4. && (p[3] - q[3]).abs() < 4.) {
+        return mid;
+    }
+    let pixel = |i: usize, b: Box4, x: f32, y: f32| -> [f32; 4] {
+        let c = &s.frames[i];
+        if x < b[0] || y < b[1] || x >= b[0] + b[2] || y >= b[1] + b[3] {
+            return [0.; 4];
+        }
+        let (x, y) = (x as u32 - c.x, y as u32 - c.y);
+        if x >= c.w || y >= c.h {
+            return [0.; 4];
+        }
+        let k = (y * c.w + x) as usize;
+        let p = if s.palette.is_empty() { [c.px[k * 4], c.px[k * 4 + 1], c.px[k * 4 + 2], c.px[k * 4 + 3]] } else { s.palette[c.px[k] as usize] };
+        let al = p[3] as f32 / 255.;
+        [p[0] as f32 * al, p[1] as f32 * al, p[2] as f32 * al, p[3] as f32]
+    };
+    // (How unlike they are, a pixel drawn, the first carried along `way`.)
+    let unlike = |way: (f32, f32)| {
+        let (x0, y0) = ((p[0] + way.0).min(q[0]), (p[1] + way.1).min(q[1]));
+        let (w, h) = ((p[0] + p[2] + way.0).max(q[0] + q[2]) - x0, (p[1] + p[3] + way.1).max(q[1] + q[3]) - y0);
+        let (mut off, mut drawn) = (0., 0.);
+        for n in 0..SPOTS * SPOTS {
+            let (x, y) = (x0 + w * ((n % SPOTS) as f32 + 0.5) / SPOTS as f32, y0 + h * ((n / SPOTS) as f32 + 0.5) / SPOTS as f32);
+            let (a, b) = (pixel(i, p, x - way.0, y - way.1), pixel(j, q, x, y));
+            off += (0..4).map(|c| (a[c] - b[c]).abs()).sum::<f32>();
+            drawn += a[3].max(b[3]);
+        }
+        off / drawn.max(1.)
+    };
+    let (dx, dy) = ([mid.0, q[0] - p[0], q[0] + q[2] - p[0] - p[2]], [mid.1, q[1] - p[1], q[1] + q[3] - p[1] - p[3]]);
+    let best = dx.iter().flat_map(|x| dy.map(|y| (unlike((*x, y)), (*x, y)))).min_by(|a, b| a.0.total_cmp(&b.0));
+    best.filter(|b| b.0 < unlike(mid) * 0.85).map_or(mid, |b| b.1)
+}
+
 /// What goes on after each frame of `s`, the last going on into the first.
 pub fn of(s: &Sprite) -> Vec<Between> {
     let n = s.frames.len();
@@ -257,8 +306,8 @@ pub fn of(s: &Sprite) -> Vec<Between> {
                 return Between::Whole(None);
             };
             let to = follow(a, b, &went);
-            let mut list: Vec<_> = a.iter().zip(&to).map(|(p, q)| (Some(*p), q.map(|q| b[q]))).collect();
-            list.extend(b.iter().enumerate().filter(|(j, _)| !to.contains(&Some(*j))).map(|(_, q)| (None, Some(*q))));
+            let mut list: Vec<_> = a.iter().zip(&to).map(|(p, q)| (Some(*p), q.map(|q| b[q]), q.map_or((0., 0.), |q| way_over(s, (i, *p), (j, b[q]))))).collect();
+            list.extend(b.iter().enumerate().filter(|(j, _)| !to.contains(&Some(*j))).map(|(_, q)| (None, Some(*q), (0., 0.))));
             // (By the next frame's own order, for the step after this one.)
             went = vec![None; b.len()];
             for (p, q) in a.iter().zip(&to) {
@@ -328,8 +377,15 @@ fn left((s, i, flip): Seen) -> u32 {
 
 /// How light each pixel of the box `on` (left, top, width, height) is, and that something is drawn there at all.
 fn plane(seen: Seen, on: [u32; 4]) -> Plane {
+    plane_off(seen, on.map(|v| v as i32), [0, 0])
+}
+
+/// As `plane`, the frame lying `off` further on.
+fn plane_off(seen: Seen, on: [i32; 4], off: [i32; 2]) -> Plane {
     let ((s, i, flip), [x0, y0, w, h]) = (seen, on);
-    let (c, x) = (&s.frames[i], left(seen) - x0);
+    let (w, h) = (w as u32, h as u32);
+    let c = &s.frames[i];
+    let (x, y) = ((left(seen) as i32 + off[0] - x0) as u32, (c.y as i32 + off[1] - y0) as u32);
     let own = c.open();
     let mut px = vec![0u8; (w * h) as usize];
     for cy in 0..c.h {
@@ -338,7 +394,7 @@ fn plane(seen: Seen, on: [u32; 4]) -> Plane {
             let p = if s.palette.is_empty() { [own[k * 4], own[k * 4 + 1], own[k * 4 + 2], own[k * 4 + 3]] } else { s.palette[own[k] as usize] };
             let light = (p[0] as u32 * 11 + p[1] as u32 * 59 + p[2] as u32 * 30) / 100;
             let to = x + if flip { c.w - 1 - cx } else { cx };
-            px[((c.y - y0 + cy) * w + to) as usize] = ((light * 3 + 255 * 2) * p[3] as u32 / (255 * 5)) as u8;
+            px[((y + cy) * w + to) as usize] = ((light * 3 + 255 * 2) * p[3] as u32 / (255 * 5)) as u8;
         }
     }
     Plane { w: w as usize, h: h as usize, pad: 0, px }
@@ -377,14 +433,25 @@ impl Pass {
 
 /// The way from `a` into `b`, both frames as large and as they are seen.
 pub(crate) fn pass(a: Seen, b: Seen) -> Pass {
+    pass_off(a, b, [0, 0])
+}
+
+/// The way from `a` into `b`, a frame of another strip whose corner lies `off` from `a`'s, in the pixels both are drawn
+/// in. Two that have no way are mixed as they are.
+pub(super) fn onto(a: Seen, b: Seen, off: [i32; 2]) -> Pass {
+    let how = pass_off(a, b, off);
+    if how.ways.is_none() { Pass { ways: None, mixed: true } } else { how }
+}
+
+fn pass_off(a: Seen, b: Seen, off: [i32; 2]) -> Pass {
     let (p, q) = (&a.0.frames[a.1], &b.0.frames[b.1]);
     if p.w == 0 || q.w == 0 {
         return Pass { ways: None, mixed: false };
     }
-    let (ax, bx) = (left(a), left(b));
-    let (x0, y0) = (ax.min(bx), p.y.min(q.y));
-    let on = [x0, y0, (ax + p.w).max(bx + q.w) - x0, (p.y + p.h).max(q.y + q.h) - y0];
-    let (from, to) = (plane(a, on), plane(b, on));
+    let (ax, ay, bx, by) = (left(a) as i32, p.y as i32, left(b) as i32 + off[0], q.y as i32 + off[1]);
+    let (x0, y0) = (ax.min(bx), ay.min(by));
+    let on = [x0, y0, (ax + p.w as i32).max(bx + q.w as i32) - x0, (ay + p.h as i32).max(by + q.h as i32) - y0];
+    let (from, to) = (plane_off(a, on, [0, 0]), plane_off(b, on, off));
     let mut flow = flow::close(&from, &to);
     let (mut all, mut most) = left_between(&from, &to, flow.as_ref());
     if let Some(f) = flow.as_mut().filter(|_| all > ALIKE) {
@@ -444,9 +511,24 @@ mod tests {
         // Two that go right by 24 together, closer to each other's old places than to their own.
         let s = strip(&[&[(0, 40), (32, 40)], &[(24, 40), (56, 40)], &[(48, 40), (80, 40)]], 8);
         let Between::Things(list) = &of(&s)[1] else { panic!("mixed whole") };
-        let mut ways: Vec<f32> = list.iter().filter_map(|(a, b)| Some(b.as_ref()?[0] - a.as_ref()?[0])).collect();
+        let mut ways: Vec<f32> = list.iter().filter_map(|(a, b, _)| Some(b.as_ref()?[0] - a.as_ref()?[0])).collect();
         ways.sort_by(f32::total_cmp);
         assert_eq!(ways, [24., 24.]);
+    }
+
+    #[test]
+    fn what_comes_up_is_laid_head_on_head() {
+        // A bright head on a dark body, coming up from behind something: 50 of it seen, then all 90 and 40 to the left.
+        let mut png = image::RgbaImage::new(400, 100);
+        for (i, left, top) in [(0, 100, 50), (1, 40, 10)] {
+            for (x, y) in (0..50).flat_map(|x| (0..100 - top).map(move |y| (x, y))) {
+                let c = if y < 30 { [255, 200, 90, 255] } else { [40, 20, 60, 255] };
+                png.put_pixel(i * 200 + left + x, top + y, image::Rgba(c));
+            }
+        }
+        let s = Sprite::mixed(&png, 2, 1, 0., 8.);
+        let Between::Things(list) = &of(&s)[0] else { panic!("mixed whole") };
+        assert_eq!((list.len(), list[0].2), (1, (-60., -40.)));
     }
 
     #[test]
@@ -461,7 +543,7 @@ mod tests {
     fn what_comes_and_goes_has_one_place() {
         let s = strip(&[&[(10, 10)], &[(180, 80)]], 8);
         let Between::Things(list) = &of(&s)[0] else { panic!("mixed whole") };
-        assert_eq!(list.iter().filter(|(a, b)| a.is_some() && b.is_some()).count(), 0);
+        assert_eq!(list.iter().filter(|(a, b, _)| a.is_some() && b.is_some()).count(), 0);
         assert_eq!(list.len(), 2);
     }
 }

@@ -2213,7 +2213,7 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
         Some((z, sx, sy)) => div().absolute().left(px(-z + sx)).right(px(-z - sx)).top(px(-z * 0.6 + sy)).bottom(px(-z * 0.6 - sy)).child(el).into_any_element(),
         None => el,
     };
-    // (Over a room the theme plays only what moves in front of it.)
+    // (Over a room the theme plays without its sky.)
     let room_pic = room_picture(room, &p.backdrop, inner, banner_h, cx);
     let on_room = room_pic.is_some();
     let local_banner = (own && room == "none").then(|| profile_media::path(MediaKind::Banner, user)).flatten();
@@ -2426,11 +2426,13 @@ pub(super) fn filled(root: &Root, p: &Profile, user: i64, width: f32, own: bool,
             .when_some(banner_gif, |d, path| d.child(shaken(img(std::path::PathBuf::from(path)).size_full().object_fit(ObjectFit::Cover).into_any_element())))
             .when(!tiles.is_empty(), |d| d.child(div().absolute().inset_0().flex().justify_end().gap(px(2.)).children(tiles)))
             .children(room_pic.map(shaken))
+            // (The song's bars and lights: behind whoever stands in the banner.)
+            .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_back(b, hex, power, 22. + avatar_size / 2. + sx, (avatar_size + grow) / 2.)))
             .when(deco_theme != "none" && !crate::effect::is_effect(deco_theme), |d| d.child(deco::theme("pf-deco-banner", deco_theme, !on_room)))
             // (An effect plays in the banner, over its pictures, under the picture of the face; the mouse goes through it.)
-            .when(crate::effect::is_effect(deco_theme), |d| d.child(crate::effect::view_in("pf-effect-banner", deco_theme, true, R_HERO, None, on_room)))
+            .when(crate::effect::is_effect(deco_theme), |d| d.child(crate::effect::view_in("pf-effect-banner", deco_theme, true, R_HERO, None, on_room, beat_now.map(|(b, _, power)| crate::effect::Dance { shift: (sx, sy), up: deco::hop(&b, power) }))))
             .children(get_note)
-            .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_banner(b, hex, power, (22. + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy), (avatar_size + grow) / 2.)))
+            .when_some(beat_now, |d, (b, hex, power)| d.child(deco::pulse_banner(b, hex, power, (22. + avatar_size / 2. + sx, banner_h - avatar_size * 0.1 + sy))))
             .when(beat_now.is_some(), |d| d.child(deco::clock("pf-deco-clock")))
             .when(own, |d| d.child(div().absolute().right(px(12.)).top(px(12.)).flex().gap(px(6.))
                 .when(can_move && !moving, |d| d.child(IconButton::new("pf-move-banner", "grip").glass().tip(root.tr("pf.media.move"))
