@@ -196,7 +196,7 @@ const L = {
     smartscreen: "The files aren't code-signed yet, so Windows SmartScreen may warn the first time: click More info, then Run anyway.",
     faqTitle: 'Questions',
     faq: [
-      ['Is Bloxkeep free?', 'Yes. It is free, and its source code is public under the Bloxkeep License, with no account or subscription.'],
+      ['Is Bloxkeep free?', 'Yes. It is free, and its source code is public under the MIT-NC license, with no account or subscription.'],
       ['Does it need Microsoft Edge or a particular browser?', 'No. It uses WebView2, a part of Windows, whatever browser you use; Setup installs it if it is missing.'],
       ['Does Multi-Roblox really work?', 'Yes: the screenshot above is real, six accounts at once on one PC. Roblox can change how it blocks several windows in any update, so Bloxkeep checks every new Roblox build and tells you when one may stop it.'],
       ['Is running several Roblox windows allowed?', "Roblox doesn't officially support running several clients, so use Multi-Roblox at your own risk. It is off until you turn it on."],
@@ -331,7 +331,7 @@ const L = {
     smartscreen: 'File chưa có chữ ký số nên lần đầu chạy Windows SmartScreen có thể cảnh báo: bấm More info (Thông tin thêm) rồi Run anyway (Vẫn chạy).',
     faqTitle: 'Hỏi đáp',
     faq: [
-      ['Bloxkeep có mất phí không?', 'Không. Bloxkeep miễn phí, mã nguồn công khai theo giấy phép Bloxkeep, không cần tài khoản hay đăng ký gói nào.'],
+      ['Bloxkeep có mất phí không?', 'Không. Bloxkeep miễn phí, mã nguồn công khai theo giấy phép MIT-NC, không cần tài khoản hay đăng ký gói nào.'],
       ['Có cần Microsoft Edge hay trình duyệt nào không?', 'Không. Bloxkeep dùng WebView2, một thành phần của Windows, bạn dùng trình duyệt nào cũng được; bộ cài tự cài WebView2 nếu máy chưa có.'],
       ['Multi-Roblox có chạy được thật không?', 'Có: ảnh ở trên là ảnh chụp thật, sáu tài khoản cùng lúc trên một máy. Roblox có thể đổi cách chặn nhiều cửa sổ ở bất kỳ bản cập nhật nào, nên Bloxkeep kiểm tra từng bản Roblox mới và báo cho bạn khi có bản có thể chặn.'],
       ['Chạy nhiều cửa sổ Roblox có được phép không?', 'Roblox không chính thức hỗ trợ chạy nhiều cửa sổ cùng lúc, nên bạn tự cân nhắc khi dùng Multi-Roblox. Tính năng này tắt sẵn cho tới khi bạn bật.'],

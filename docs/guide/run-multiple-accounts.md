@@ -34,7 +34,7 @@ Roblox normally allows one window on a PC: opening a second one closes the first
 
 ### **Q:** Is Bloxkeep free?
 
-**A:** Yes. It is free, and its source code is public under the Bloxkeep License.
+**A:** Yes. It is free, and its source code is public under the MIT-NC license.
 
 ### **Q:** Does it inject anything into Roblox?
 
