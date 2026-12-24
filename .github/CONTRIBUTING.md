@@ -41,4 +41,4 @@ More detail is in the README's [Build from source](../README.md#build-from-sourc
 - Bloxkeep doesn't change Roblox's files, inject code into Roblox or read its memory. Changes that do won't be accepted.
 
 Releases are made by the maintainer. By contributing, you agree that your work is released under the
-[Bloxkeep License](../LICENSE), like the rest of the project.
+[MIT-NC license](../LICENSE), like the rest of the project.

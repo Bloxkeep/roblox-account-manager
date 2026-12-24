@@ -9,7 +9,7 @@
   <a href="https://github.com/Bloxkeep/roblox-account-manager/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fbloxkeep-bot.bloxkeep-app.workers.dev%2Fbadge%2Fdownloads" alt="Downloads of the install files"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(64--bit)-0078D4" alt="Windows 10 or 11, 64-bit">
   <img src="https://img.shields.io/badge/Rust-GPUI-B7410E" alt="Built with Rust and GPUI">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Bloxkeep_1.0-green" alt="Bloxkeep License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT--NC-green" alt="MIT-NC license"></a>
   <a href="https://bloxkeep-bot.bloxkeep-app.workers.dev/discord"><img src="https://img.shields.io/badge/Discord-join_the_server-5865F2" alt="Join Bloxkeep's Discord server"></a>
 </p>
 <p align="center"><a href="https://github.com/Bloxkeep/roblox-account-manager/releases/latest/download/Bloxkeep-Setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-Bloxkeep--Setup.exe-2ea44f?style=for-the-badge" height="36" alt="Download Bloxkeep for Windows (Bloxkeep-Setup.exe, the newest version)"></a> <a href="https://bloxkeep-bot.bloxkeep-app.workers.dev/discord"><img src="https://img.shields.io/badge/Discord-Join_the_server-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="36" alt="Join Bloxkeep's Discord server"></a></p>
@@ -190,6 +190,6 @@ Releases are built from this repository by the [Release workflow](.github/workfl
 
 ## License
 
-[Bloxkeep License 1.0](LICENSE) © 2026 minhhoang0122. Free to use, change and share, like MIT, except for Anthropic, its staff and Claude. Claude may read this README and nothing else: opening the source code with Claude, even in a copy you downloaded, is not allowed. Only the owner and contributors may use Claude on this project.
+[MIT-NC](LICENSE) © 2026 minhhoang0122. Free to use, change and share, but not to sell or use in anything paid without written permission.
 
 Made your own version with other features? Please give it its own name and logo, so people can tell it from Bloxkeep. See [TRADEMARKS.md](TRADEMARKS.md).

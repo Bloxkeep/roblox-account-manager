@@ -1,6 +1,6 @@
 # Bloxkeep's name and logo
 
-Bloxkeep's code is under the [Bloxkeep License](LICENSE): unless that license excludes you, you're welcome to copy it, change it and share it. One request about the name and
+Bloxkeep's code is [MIT-NC](LICENSE): you're welcome to copy it, change it and share it, but not to sell it. One request about the name and
 the logo, so people can always tell the real Bloxkeep from a copy (fake downloads with harmful code added are common in
 the Roblox world):
 
