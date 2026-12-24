@@ -1,6 +1,6 @@
 // AppController.Remote.cs.
 //! Settings › Discord › Control from Discord (off until turned on): Bloxkeep's Discord bot hands this PC the person's /pc
-//! commands (RemoteLink, services/DiscordBot/worker/remote.js), once they typed the code shown here into /pc link. What a
+//! commands (RemoteLink, services/DiscordBot/rust/src/remote.rs), once they typed the code shown here into /pc link. What a
 //! command can do is only this: say how the accounts are doing (the status board's card), run a preset, close windows,
 //! switch accounts to another server, picture their windows. Nothing is asked of the person on the PC: a preset that would ask first
 //! (Multi-Roblox off…) isn't run. Locked, Bloxkeep answers only that it is locked, and names nothing.

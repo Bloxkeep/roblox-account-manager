@@ -19,7 +19,7 @@ fn token() -> &'static Regex {
     T.get_or_init(|| Regex::new(r"\{\{i:([A-Za-z0-9_]{1,28})\}\}").unwrap())
 }
 
-/** Bloxkeep's own icons (stat-icons.js STAT_ICONS, written out as JSON by node). */
+/** Bloxkeep's own icons (data/stat_icons.json). */
 pub fn stat_icons() -> &'static serde_json::Map<String, Value> {
     static I: OnceLock<serde_json::Map<String, Value>> = OnceLock::new();
     I.get_or_init(|| serde_json::from_str(include_str!("../data/stat_icons.json")).unwrap())

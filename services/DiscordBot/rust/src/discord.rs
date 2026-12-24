@@ -95,7 +95,7 @@ pub fn reply_url(env: &Env, token: &str) -> String {
     format!("{}/webhooks/{}/{}/messages/@original", js::var_or(env, "DISCORD_API", API), js::var(env, "DISCORD_APP_ID").unwrap_or_else(|| "undefined".into()), token)
 }
 
-/** The bot's slash commands (discord.js COMMANDS, written out as JSON by node: the same list, byte for byte). */
+/** The bot's slash commands (data/commands.json). */
 pub fn commands() -> Value {
     serde_json::from_str(include_str!("../data/commands.json")).unwrap()
 }

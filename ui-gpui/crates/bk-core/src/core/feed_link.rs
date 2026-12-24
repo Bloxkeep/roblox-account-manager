@@ -63,7 +63,7 @@ pub struct FeedAuthor {
     pub url: Option<String>,
 }
 
-/// One piece of news: a message another game's bot posted, read by Bloxkeep's bot (feeds.js cardsOf). At: when it came
+/// One piece of news: a message another game's bot posted, read by Bloxkeep's bot (feeds.rs cards_of). At: when it came
 /// or last changed (ms); Until: when what it tells of ends, if it says (ms). Text may hold Discord's times (<t:…>),
 /// which the page shows in the person's own clock. Blocks: what it shows, in Discord's order (text with Discord's markdown,
 /// fields, sections, galleries, files, lines, buttons, a footer, a poll, a sticker), passed to the page as they came so a
@@ -125,7 +125,7 @@ struct Shared {
     connected: AtomicBool,
 }
 
-/// Game news (Settings-free: the Game news tab) from Bloxkeep's Discord bot (services/DiscordBot/worker/feeds.js): a
+/// Game news (Settings-free: the Game news tab) from Bloxkeep's Discord bot (services/DiscordBot/rust/src/feeds.rs): a
 /// WebSocket that only listens. On connecting it is told the games and their latest news, then each new piece as it comes,
 /// one deleted there, and the games again when Bloxkeep's developers add or take away a game or a source. Nothing goes up
 /// but a "ping" every 30 s, which the bot answers without waking. Connected again after a drop (2 s, then longer, up to

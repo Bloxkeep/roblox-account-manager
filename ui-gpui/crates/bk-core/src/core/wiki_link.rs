@@ -41,7 +41,7 @@ pub struct WikiSource {
     pub url: String,
 }
 
-/// A wiki page as an item (services/DiscordBot/worker/wiki.js): its name, category, the lines of its box of facts in
+/// A wiki page as an item (services/DiscordBot/rust/src/wiki.rs): its name, category, the lines of its box of facts in
 /// plain words ([name, value]), its first lines, its picture (on Fandom's picture host) and its page.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -70,7 +70,7 @@ pub struct WikiGame {
     pub prices: Vec<FeedPriceItem>,
 }
 
-/// An item in a game's price list (services/DiscordBot/worker/prices.js): its name, kind, picture (through Bloxkeep's
+/// An item in a game's price list (services/DiscordBot/rust/src/prices.rs): its name, kind, picture (through Bloxkeep's
 /// bot), value and permanent value, demand of 10 and trend, prices in Beli and Robux, and its page on the website.
 // PORT: read with the bot's camelCase names (System.Text.Json matched them ignoring case), written PascalCase.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
