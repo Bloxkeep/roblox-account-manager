@@ -1,4 +1,4 @@
-// The interface's words: assets/i18n.json, made from wwwroot/i18n.js (tools/i18n.mjs), the same words the web page has.
+// The interface's words, English and Vietnamese: assets/words.json.
 // English is the default and the fallback; {name} placeholders are filled from the vars. Some words carry the page's
 // little markup (<b>, <span class="sep">): `t` drops it, `rich` (rich.rs) draws it.
 use std::collections::HashMap;
@@ -26,14 +26,6 @@ impl I18n {
     /// A key's English words, whatever the language shown.
     pub fn en(&self, key: &str) -> String {
         self.en.get(key).map(|e| plain(e)).unwrap_or_default()
-    }
-
-    /// Words made for 1.1 (assets/words.json), on top of the page's: they go into i18n.js when the old page goes.
-    pub fn add(&mut self, json: &str) {
-        if let Ok(more) = serde_json::from_str::<I18n>(json) {
-            self.en.extend(more.en);
-            self.vi.extend(more.vi);
-        }
     }
 
     pub fn set_language(&mut self, lang: &str) {

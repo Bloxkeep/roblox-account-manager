@@ -1,6 +1,6 @@
 # The checks on every pull request and every push to main, before a tag is pushed to release: until now they ran only inside
 # scripts\build.bat on the release machine (Release workflow), after the tag existed.
-#  - The React parts of the small web pages (ui/): packages from package-lock.json, the type check, the build.
+#  - The top bar of the browser windows (ui/): packages from package-lock.json, the type check, the build.
 #  - The app (ui-gpui, Rust) built as the release builds it, then its checks (Bloxkeep.exe --core-suites), each suite in a
 #    process of its own with throwaway data, as build.bat runs them. The suites that need the network are left out, so
 #    nothing here depends on the internet reaching Roblox, and no Roblox, Bloxkeep data or account is involved. A suite
@@ -47,7 +47,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ui-gpui
-      - name: React parts (ui/)
+      - name: The browser windows' top bar (ui/)
         working-directory: ui
         run: |
           npm ci

@@ -119,9 +119,8 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 
-/// A file the C# app carried in its assembly as "wwwroot/<path>": the small pages that are still web pages (the app's
-/// own message boxes, the tray's list, a macro's panel, the mini window, the name over a Roblox window, the website
-/// window's top).
+/// A file of the one page that is still a web page: the browser windows' top bar (browser.html, its script and
+/// stylesheet).
 // PORT: nothing is embedded here; the files sit in a "wwwroot" folder beside the program (BLOXKEEP_WWWROOT names another,
 // for a run from the source tree). Only a plain file inside that folder is ever read: no "..", no drive, no backslash.
 fn manifest_resource(name: &str) -> Option<Vec<u8>> {
@@ -159,12 +158,9 @@ pub fn serve_asset(uri: &str) -> Response {
     } else {
         manifest_resource(&format!("wwwroot/{path}"))
     };
-    let Some(mut body) = stream else {
+    let Some(body) = stream else {
         return Response { status: 404, reason: "Not Found", headers: String::new(), body: Vec::new() };
     };
-    if path == "index.html" {
-        body = with_theme(&body);
-    }
     let ext = path.rfind('.').filter(|&i| !path[i..].contains('/')).map(|i| &path[i..]).unwrap_or("");
     let kind = match ext {
         ".html" => "text/html; charset=utf-8",
@@ -183,13 +179,3 @@ pub fn serve_asset(uri: &str) -> Response {
     Response { status: 200, reason: "OK", headers: format!("Content-Type: {kind}\r\nCache-Control: no-store"), body }
 }
 
-/// The page starts in the right theme, before its first state arrives, so it never flashes dark.
-fn with_theme(page: &[u8]) -> Vec<u8> {
-    let theme = themes::current();
-    // A light custom theme takes Light's words and lines (app.css): from the first frame, not once its colours come.
-    let tone = if theme.id == themes::CUSTOM && !theme.dark { " data-tone=\"light\"" } else { "" };
-    // StreamReader: UTF-8 (a byte order mark dropped); written back as UTF-8.
-    let text = String::from_utf8_lossy(page);
-    let html = text.trim_start_matches('\u{feff}').replace("<html ", &format!("<html data-theme=\"{}\"{tone} ", theme.id));
-    html.into_bytes()
-}

@@ -25,8 +25,8 @@ echo [1/5] Tools...
 dotnet tool restore >nul || goto :fail
 
 rem Since 1.1 the app is the Rust one (ui-gpui: the window drawn with GPUI, the core moved from C#), built with cargo.
-rem Its small web pages (tray, a macro's panel, mini, overlay, message box, the browser's top) are still the React ones
-rem in RobloxManager\wwwroot, built by ui\build.mjs, and sit in a wwwroot folder beside it. The version and the update
+rem Its one web page, the top bar of its browser windows (RobloxManager\wwwroot\browser.html, built by ui\build.mjs),
+rem sits in a wwwroot folder beside it. The version and the update
 rem repo go into the exe at build time (BLOXKEEP_VERSION, BLOXKEEP_UPDATE_REPO), and so do the notes shown after
 rem updating (RobloxManager\whatsnew.json).
 echo [2/5] App files...
@@ -47,7 +47,11 @@ copy /y ui-gpui\target\release\bloxkeep-ui.exe artifacts\app\Bloxkeep.exe >nul |
 rem robocopy's exit codes below 8 mean it copied.
 robocopy ui-gpui\assets artifacts\app\assets /e /xf photo-keep.jpg tray.ico /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
-robocopy RobloxManager\wwwroot artifacts\app\wwwroot /e /njh /njs /ndl /nfl /np >nul
+rem Only what the app loads at run time: the sign-in browser's top bar (browser.html with its bundle and stylesheet),
+rem the What's new pictures (whatsnew) and, below, the remote viewer.
+robocopy RobloxManager\wwwroot artifacts\app\wwwroot browser.html ui-browser.js ui-browser.css /njh /njs /ndl /nfl /np >nul
+if errorlevel 8 goto :fail
+robocopy RobloxManager\wwwroot\whatsnew artifacts\app\wwwroot\whatsnew /e /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
 pushd remote-monitor
 call npm ci --omit=dev --ignore-scripts --no-audit --no-fund

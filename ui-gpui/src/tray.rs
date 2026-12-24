@@ -886,8 +886,7 @@ pub fn window_check(out: std::path::PathBuf, assets: std::path::PathBuf) {
             .map(std::borrow::Cow::Owned)
             .collect::<Vec<_>>();
         cx.text_system().add_fonts(fonts).ok();
-        let mut words = I18n::load(&std::fs::read_to_string(assets.join("i18n.json")).unwrap_or_default());
-        words.add(&std::fs::read_to_string(assets.join("words.json")).unwrap_or_default());
+        let words = I18n::load(&std::fs::read_to_string(assets.join("words.json")).unwrap_or_default());
         CHECK.with(|c| *c.borrow_mut() = Some(Vec::new()));
         let state = json!({
             "open": true, "multi": "ready", "multiOnly": false, "robloxCount": 2, "ramMb": 2140, "miniOpen": false,

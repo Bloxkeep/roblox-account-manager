@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="RobloxManager/wwwroot/logo.svg" width="88" alt="Bloxkeep logo">
+  <img src="ui-gpui/assets/logo.svg" width="88" alt="Bloxkeep logo">
 </p>
 <h1 align="center">Bloxkeep</h1>
 <p align="center">All your Roblox accounts, and everything you do with them, in one Windows app.</p>
@@ -179,8 +179,8 @@ It builds the app (`ui-gpui`), runs its checks (`Bloxkeep.exe --core-suites`), t
 | Folder | What's in it |
 |---|---|
 | `ui-gpui/` | The app: the window (`src/pages`), the core (`src/core`), its pictures and words (`assets`) |
-| `RobloxManager/` | `whatsnew.json`, the icons and the small web pages (`wwwroot`) |
-| `ui/` | The React parts of those small pages |
+| `RobloxManager/` | `whatsnew.json` and its pictures, the icons, and the page of the browser windows' top bar (`wwwroot`) |
+| `ui/` | The React source of that top bar |
 | `services/` | The Discord bot, the feedback service, the Roblox and domain watches |
 | `site/`, `docs/` | The website and the user guide |
 

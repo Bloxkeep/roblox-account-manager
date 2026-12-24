@@ -19,7 +19,7 @@ $heads = @{
     en = @{ new = 'New'; improved = 'Improved'; fixed = 'Fixed'; removed = 'Removed' }
     vi = @{ new = 'M' + [char]0x1EDB + 'i'; improved = 'C' + [char]0x1EA3 + 'i thi' + [char]0x1EC7 + 'n'; fixed = [char]0x0110 + [char]0x00E3 + ' s' + [char]0x1EED + 'a'; removed = [char]0x0110 + [char]0x00E3 + ' b' + [char]0x1ECF }
 }
-# "Title: what it does" gets its title in bold, as the app's What's new shows it (app.js, splitNote). Headline features
+# "Title: what it does" gets its title in bold, as the app's What's new shows it (ui-gpui/src/pages/extras.rs). Headline features
 # (highlights: [title, text, button]) come first, the same way, then the notes in no group, then New, Improved and
 # Fixed under their own headings, as in the app.
 function Note([string]$n) { '- ' + ($n -replace '^([^.:]{1,60}): ', '**$1**: ') }

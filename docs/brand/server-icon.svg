@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <!-- The Discord server's icon (docs/brand/server-icon.png, 512×512): the logo's blocks on its colour, edge to edge,
-       for Discord to round itself. Made from RobloxManager/wwwroot/logo.svg. -->
+       for Discord to round itself. Made from ui-gpui/assets/logo.svg. -->
   <rect width="64" height="64" fill="#15181e"/>
   <g transform="translate(1 2) rotate(-8 32 32)">
     <rect x="25" y="10" width="28" height="28" rx="6" fill="#3b4250"/>

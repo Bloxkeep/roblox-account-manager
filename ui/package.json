@@ -2,7 +2,7 @@
   "name": "bloxkeep-ui",
   "private": true,
   "type": "module",
-  "description": "Bloxkeep's interface in React, built into RobloxManager/wwwroot/ui.js (see build.mjs).",
+  "description": "The top bar of Bloxkeep's browser windows in React, built into RobloxManager/wwwroot/ui-browser.js (see build.mjs).",
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",

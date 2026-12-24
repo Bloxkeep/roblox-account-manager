@@ -9,7 +9,7 @@
 ## How it was checked
 
 - [ ] `bloxkeep-ui.exe --core-suites` passes, with a check that fails without this change
-- [ ] New text is in both English and Vietnamese (`RobloxManager/wwwroot/i18n.js` or `ui-gpui/assets/words.json`)
+- [ ] New text is in both English and Vietnamese (`ui-gpui/assets/words.json`)
 - [ ] Tried in the app (say how)
 
 <!-- No cookies, passwords, 2-step codes or account names in the code, the tests or screenshots. -->

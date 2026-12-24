@@ -36,8 +36,7 @@ More detail is in the README's [Build from source](../README.md#build-from-sourc
 - One change per pull request, described by what a person using Bloxkeep will see.
 - Add a check in `ui-gpui/src/core/tests` that fails without your change, and keep every check passing.
 - Match the code around your change: its naming, its comments (they say why, in plain words) and its structure.
-- Text people read comes in English and Vietnamese together, in `RobloxManager/wwwroot/i18n.js` (the build makes
-  `ui-gpui/assets/i18n.json` from it) or `ui-gpui/assets/words.json` for the app's own words.
+- Text people read comes in English and Vietnamese together, in `ui-gpui/assets/words.json`.
 - Bloxkeep doesn't change Roblox's files, inject code into Roblox or read its memory. Changes that do won't be accepted.
 
 Releases are made by the maintainer. By contributing, you agree that your work is released under the

@@ -24,11 +24,9 @@ AccountData.json
 # Cloudflare wrangler's local state
 .wrangler/
 
-# Test runs (the interface checks write what the page showed, screenshots and this PC's layout copies to Tests/ui/out)
+# Test runs
 TestResults/
 *.trx
-Tests/ui/out/
-Tests/perf/out/
 
 # Discord message samples the discord test suite writes for ui/dev/discord-preview.html
 ui/dev/discord-samples*.json
@@ -39,9 +37,8 @@ __pycache__/
 *.pyc
 .venv/
 
-# Node: the React parts' packages (ui/package-lock.json says which), and what ui/build.mjs builds from ui/src
+# Node: the browser bar's packages (ui/package-lock.json says which), and what ui/build.mjs builds from ui/src
 node_modules/
-RobloxManager/wwwroot/ui.js
 RobloxManager/wwwroot/ui-*.js
 RobloxManager/wwwroot/ui-*.css
 

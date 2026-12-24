@@ -93,7 +93,7 @@ pub const R_HERO: f32 = 22.;
 // ───────────────────────── the theme in use ─────────────────────────
 //
 // The colours above are Dark's, Bloxkeep 1.1's own look. Every other theme is the web page's (app.css, resolved into
-// theme_table.rs by tools/themes.mjs): `c(GROUND)` and the rest look up the theme in use, keyed by the constant's value
+// theme_table.rs): `c(GROUND)` and the rest look up the theme in use, keyed by the constant's value
 // (no two constants share one). A picture theme (a scene behind the window) has see-through panels over it; the
 // picture itself is scene.rs's.
 
@@ -127,7 +127,7 @@ fn slot(hex: u32) -> Option<usize> {
     })
 }
 
-/// The web tokens theme_table.rs keeps, by place (tools/themes.mjs KEYS).
+/// The web tokens theme_table.rs keeps, by place (the order its rows keep).
 mod web {
     pub const BG: usize = 0;
     pub const BG_2: usize = 1;

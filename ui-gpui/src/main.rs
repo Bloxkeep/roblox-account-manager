@@ -293,8 +293,7 @@ fn run_ui(link: Option<(link::Link, futures::channel::mpsc::UnboundedReceiver<li
             .map(Cow::Owned)
             .collect::<Vec<_>>();
         cx.text_system().add_fonts(fonts).ok();
-        let mut words = i18n::I18n::load(&std::fs::read_to_string(assets.join("i18n.json")).unwrap_or_default());
-        words.add(&std::fs::read_to_string(assets.join("words.json")).unwrap_or_default());
+        let words = i18n::I18n::load(&std::fs::read_to_string(assets.join("words.json")).unwrap_or_default());
 
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin: point(px(120.), px(60.)), size: size(px(w), px(h)) })),

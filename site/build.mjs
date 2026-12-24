@@ -302,7 +302,7 @@ fs.writeFileSync(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitem
 
 // Files as they are: screenshots, logo, the picture link previews show, the stylesheet, Search Console's file.
 fs.cpSync(path.join(DOCS, 'screenshots'), path.join(OUT, 'screenshots'), { recursive: true });
-fs.copyFileSync(path.join(ROOT, 'RobloxManager', 'wwwroot', 'logo.svg'), path.join(OUT, 'logo.svg'));
+fs.copyFileSync(path.join(ROOT, 'ui-gpui', 'assets', 'logo.svg'), path.join(OUT, 'logo.svg'));
 fs.copyFileSync(path.join(DOCS, 'brand', 'social-preview.png'), path.join(OUT, 'og.png'));
 fs.copyFileSync(path.join(DOCS, 'brand', 'bloxkeep.png'), path.join(OUT, 'icon-128.png'));
 fs.copyFileSync(path.join(HERE, 'style.css'), path.join(OUT, 'style.css'));

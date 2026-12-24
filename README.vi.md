@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="RobloxManager/wwwroot/logo.svg" width="88" alt="Logo Bloxkeep">
+  <img src="ui-gpui/assets/logo.svg" width="88" alt="Logo Bloxkeep">
 </p>
 <h1 align="center">Bloxkeep</h1>
 <p align="center">Mọi tài khoản Roblox của bạn, và mọi việc bạn làm với chúng, trong một app Windows.</p>
@@ -176,8 +176,8 @@ Lệnh này build app (`ui-gpui`), chạy các bài kiểm tra của nó (`Bloxk
 | Thư mục | Chứa gì |
 |---|---|
 | `ui-gpui/` | App: giao diện (`src/pages`), phần lõi (`src/core`), hình và chữ (`assets`) |
-| `RobloxManager/` | `whatsnew.json`, icon và các trang web nhỏ (`wwwroot`) |
-| `ui/` | Phần React của các trang nhỏ đó |
+| `RobloxManager/` | `whatsnew.json` cùng ảnh, icon, và trang của thanh trên cùng trong cửa sổ trình duyệt (`wwwroot`) |
+| `ui/` | Mã React của thanh trên cùng đó |
 | `services/` | Bot Discord, dịch vụ góp ý, trình theo dõi Roblox và tên miền |
 | `site/`, `docs/` | Trang web và hướng dẫn sử dụng |
 
