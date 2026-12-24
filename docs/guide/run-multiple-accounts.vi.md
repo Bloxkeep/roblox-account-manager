@@ -34,7 +34,7 @@ Bình thường Roblox chỉ cho mở một cửa sổ trên mỗi máy: mở c�
 
 ### **H:** Bloxkeep có miễn phí không?
 
-**Đ:** Có. Bloxkeep miễn phí, mã nguồn công khai theo giấy phép Bloxkeep.
+**Đ:** Có. Bloxkeep miễn phí, mã nguồn công khai theo giấy phép MIT-NC.
 
 ### **H:** Bloxkeep có chèn gì vào Roblox không?
 

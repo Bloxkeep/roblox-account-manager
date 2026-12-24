@@ -1,6 +1,6 @@
 # Terms of use
 
-Bloxkeep is a free Windows app with public source code ([Bloxkeep License](LICENSE)) for managing your own Roblox accounts, and
+Bloxkeep is a free Windows app with public source code ([MIT-NC license](LICENSE)) for managing your own Roblox accounts, and
 Bloxkeep's Discord bot comes with it. Using either means you agree to these terms.
 
 - **Not affiliated.** Bloxkeep isn't made, endorsed or supported by Roblox Corporation, Roblox VNG or Discord. Roblox
