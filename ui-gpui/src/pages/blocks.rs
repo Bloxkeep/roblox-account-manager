@@ -1,4 +1,4 @@
-// A piece of game news drawn the way Discord drew it (ui/src/DiscordBlocks.tsx; the bot's feeds.js cardsOf makes the
+// A piece of game news drawn the way Discord drew it (ui/src/DiscordBlocks.tsx; the bot's feeds.rs cards_of makes the
 // blocks): Discord's markdown, fields, a section with a picture or a button beside it, a gallery, a file, a line between,
 // a row of buttons, a footer, a poll, a sticker. A kind Discord adds later shows its words. Nothing here is HTML from
 // outside: every piece becomes GPUI's own elements, pictures come only from https (Discord's servers), and a link opens

@@ -1,4 +1,4 @@
-// /setup (services/DiscordBot/worker/setup.js) against a fake Discord server, run by wrangler dev: refused to anyone but
+// /setup (services/DiscordBot/rust/src/setup.rs) against a fake Discord server, run by wrangler dev: refused to anyone but
 // Bloxkeep's developers; then the roles, channels, Community, AutoMod, icon and posts made (no onboarding), Discord's
 // own categories tidied away, nothing made twice when run again, its roles renamed or not; and #dont-type-here banning whoever posts in it (not
 // moderators, not bots, once per person). No Discord account or token needed. In this folder: npm install, then
@@ -12,8 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// The live bot is the Rust one (../rust, built into ../rust/build by worker-build); BOT_WORKER picks another folder.
-const WORKER = process.env.BOT_WORKER || path.join(HERE, '..', 'rust');
+const WORKER = path.join(HERE, '..', 'rust'); // built into rust/build first: worker-build --release in there
 const WRANGLER = path.join(HERE, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const PERSIST = path.join(process.env.TEMP || HERE, 'bks'); // short: see gateway.mjs
 const GW = 8790, REST = 8791, DEV = 8788, G = '900', OWNER = '111', BOT = '222';

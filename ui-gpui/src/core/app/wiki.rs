@@ -1,5 +1,5 @@
 // AppController.Wiki.cs: the Wiki tab: each game's items (weapons, gear, bosses… from the game's fan wiki) and price
-// lists, which Bloxkeep's Discord bot reads once a day (wiki_link.rs, services/DiscordBot/worker/wiki.js and prices.js).
+// lists, which Bloxkeep's Discord bot reads once a day (wiki_link.rs, services/DiscordBot/rust/src/wiki.rs and prices.rs).
 // The page asks for the games when the tab opens and for a game's items when it is picked; links open only to what the
 // tab showed. Only an installed Bloxkeep asks (as game news does), or one pointed at a server of its own
 // (BLOXKEEP_FEEDS_URL).

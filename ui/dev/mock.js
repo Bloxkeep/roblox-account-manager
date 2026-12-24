@@ -229,7 +229,7 @@
   let dailySignInCheck = true;
   let betaUpdates = params.has('beta'); // ?beta=1: Settings › Get beta versions on
   let countOnline = !params.has('offline'); // ?offline: Settings › Add me to the online count off
-  // What Bloxkeep's users play, as the bot tells back with each beat (online.js communityOf); ?board: this PC on the alts
+  // What Bloxkeep's users play, as the bot tells back with each beat (online.rs community_of); ?board: this PC on the alts
   // board (?board&noalts: on it by name, no account running; ?fewalts: a board of a few alts each); ?noradar: no radar line. With the count off, the same sums
   // without this PC (communityNow).
   let boardName = params.has('board') ? 'Máy farm của Minh' : null;

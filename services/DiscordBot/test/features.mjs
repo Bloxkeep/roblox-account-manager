@@ -1,4 +1,4 @@
-// The bot's commands and news (services/DiscordBot/worker) against a fake Discord (its REST API and Gateway) and fake sources (the
+// The bot's commands and news (services/DiscordBot/rust) against a fake Discord (its REST API and Gateway) and fake sources (the
 // Roblox watch, Roblox's status page, Bloxkeep's releases, Roblox's release notes), run by wrangler dev: each command's
 // reply, a signature that doesn't verify refused, each kind of news posted once, in English, only where it was asked for
 // (a Roblox update as a card, Roblox's notes edited in once they're out), and /verify's captcha (a PNG only that person
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKER = path.join(HERE, '..', 'worker');
+const WORKER = path.join(HERE, '..', 'rust'); // built into rust/build first: worker-build --release in there
 const WRANGLER = path.join(HERE, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 // Short: wrangler's object files under a long folder pass Windows' 260-character limit and fail as "internal error".
 const PERSIST = path.join(process.env.TEMP || HERE, 'bkf');
@@ -28,18 +28,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failures = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  [${String(detail).slice(0, 300)}]`}`); if (!ok) failures++; };
 
-// A command during a deploy (worker/calls.js): made once more on a new stub when the object was starting over, not for
-// any other error.
-{
-  const { onceMore } = await import('../worker/calls.js');
-  let made = 0;
-  const reset = Object.assign(new Error('Durable Object reset because its code was updated.'), { retryable: true });
-  const got = await onceMore(() => ++made, n => { if (n === 1) throw reset; return `answered by stub ${n}`; });
-  check('a command while the bot starts over after a deploy: answered by the new object', got === 'answered by stub 2', got);
-  made = 0;
-  const other = await onceMore(() => ++made, () => { throw new Error('Discord said no'); }).catch(e => e.message);
-  check('…another error: not made again', other === 'Discord said no' && made === 1, `${other} ${made}`);
-}
 const waitFor = async (cond, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(50); } return cond(); };
 
 // ── the fake Gateway: hello, ready, heartbeats answered; the custom statuses sent kept, open connections counted ──
@@ -137,7 +125,7 @@ let latest = 'v1.0.7';
 let apiDown = false, fileDown = false;
 // The Roblox watch's downloads.json not readable (not written yet, or GitHub's raw files having trouble).
 let downloadsDown = false;
-// A values website's item list (prices.js), 24 items a page: 30 items, their values times the round; refusing while down.
+// A values website's item list (prices.rs), 24 items a page: 30 items, their values times the round; refusing while down.
 let priceRound = 1, pricesDown = false;
 const priceItems = () => Array.from({ length: 30 }, (_, n) => ({
   itemId: `it${n}`, name: n === 0 ? 'Doghouse (Frame Break)' : `Fruit ${n}`, category: n < 20 ? 'Fruits' : 'Limiteds', rarity: 'Rare',
@@ -158,7 +146,7 @@ const notesPage = list => `<html><body><script id="__NEXT_DATA__" type="applicat
 let notesBody; // what GitHub's API answers for a tag (NOTES, or another release's)
 const NOTES = '- **Robux at once**: shown as you unlock.\n\n#### New\n- details\n\n**Tiếng Việt**\n\n- **Robux hiện ngay**: lúc mở khoá.\n\n#### Mới\n- chi tiết';
 notesBody = NOTES;
-// A game's wiki (wiki.js, MediaWiki's API): Category:Weapons has three pages, two a request (the second through
+// A game's wiki (wiki.rs, MediaWiki's API): Category:Weapons has three pages, two a request (the second through
 // continue), the third a redirect; other categories are empty. Refusing while down.
 let wikiDown = false;
 const gamesAsked = [], robloxSearched = [];
@@ -175,10 +163,10 @@ const wikiAnswer = q => {
   return { batchcomplete: true, query: { pages: [wikiPage(3, 'Old Axe', '#REDIRECT [[Adretian Axe]]')] } };
 };
 
-// Workers AI's stand-in (ideas.js aiOf): what it was asked, and what it answers next.
+// Workers AI's stand-in (ideas.rs ai_of): what it was asked, and what it answers next.
 const aiAsked = [], geminiAsked = [], gemini2Asked = [], openrouterAsked = [], giphyAsked = [], embedAsked = [], exaAsked = [];
 let exaDown = false;
-// Workers AI's embedding model's stand-in (asks.js embedTexts): a text as its words counted, so texts sharing words
+// Workers AI's embedding model's stand-in (asks.rs embed_texts): a text as its words counted, so texts sharing words
 // are alike and others aren't.
 const fakeVector = text => {
   const v = new Array(64).fill(0);
@@ -245,9 +233,9 @@ const src = http.createServer((req, res) => {
       json({ model: 'google/gemma-4-31b-it:free', choices: [{ message: { content: JSON.stringify(aiAnswer) } }] });
     });
   }
-  // The knowledge book's stand-in (asks.js readBook; the real one is in the worker's KV store).
+  // The knowledge book's stand-in (asks.rs read_book; the real one is in the worker's KV store).
   if (req.url === '/knowledge') { res.writeHead(200); return res.end('# Book\n### Roblox closes my other windows\n- Close every Roblox, including the one in the tray.'); }
-  // Roblox's public APIs (asks.js topGames, lookUpGame).
+  // Roblox's public APIs (asks.rs top_games, look_up_game).
   if (req.url.startsWith('/roblox/explore-api/v1/get-sort-content?') && req.url.includes('sortId=top-playing-now'))
     return json({ sortId: 'top-playing-now', games: [{ name: 'Steal An Egg', playerCount: 773825, universeId: 1 }, { name: '[🍪] Adopt Me!', playerCount: 438574, universeId: 2 }] });
   if (req.url.startsWith('/roblox/search-api/omni-search?')) {
@@ -392,7 +380,7 @@ try {
   check('…with Roblox and Multi-Roblox now, Roblox\'s status, the newest Bloxkeep and the commands',
     ['Roblox 0.744 · Multi-Roblox: No change', 'Roblox status: Working', 'Bloxkeep 1.0.7 · /download', '/help · /notify · /board'].every(l => lines.includes(l)), JSON.stringify(lines));
 
-  // Commands anyone can use; English whatever the server's language (texts.js lang).
+  // Commands anyone can use; English whatever the server's language (texts.rs lang).
   let r = await interact(command('help', { locale: 'vi' }));
   check('/help is in English, even for a Vietnamese server', r.json?.type === 4 && r.json.data.embeds[0].title === "What Bloxkeep's bot can do", JSON.stringify(r.json));
   const helpButtons = r.json?.data.components[0].components ?? [];
@@ -630,7 +618,7 @@ try {
   check('…shown in /online', textsOf({ body: (await interact(asDeveloper)).json?.data }).join('\n')
     .includes('\nRemoved by: had it a day **1** · longer **1** · 1.0.23-alpha.4 (**1**)\n'));
 
-  // What the apps play (online.js communityOf): three PCs in Blox Fruits (universe 994732206), one also in a game only it
+  // What the apps play (online.rs community_of): three PCs in Blox Fruits (universe 994732206), one also in a game only it
   // plays; two on the alts board. A game shows with 3 PCs or more, a radar line with 3 PCs dropped the same way.
   const P1 = '1'.repeat(32), P2 = '2'.repeat(32), P3 = '3'.repeat(32);
   await beat({ id: P1, app: '1.0.19', games: [994732206, 555], alts: 30, board: '  Máy   của Minh ', theme: 'ocean' });
@@ -819,7 +807,7 @@ try {
   await minute();
   check('…a newer one that changes nothing: not; and the older one read again (a stale copy): not posted twice', posts('c3').length === before.c3 + 1, posts('c3').length - before.c3);
 
-  // Game feeds (feeds.js): /feed for Bloxkeep's developers only; a hidden channel per source under Feeds; what arrives
+  // Game feeds (feeds.rs): /feed for Bloxkeep's developers only; a hidden channel per source under Feeds; what arrives
   // there kept as it came (the last 20, edits too), nothing from other channels; Message Content asked for, and the bot
   // going on without it while Discord refuses it.
   check('the bot asks for Message Content', (identified.at(-1) & (1 << 15)) !== 0, identified.at(-1));
@@ -851,8 +839,9 @@ try {
   r = await interact(command('feed', { sub: 'raw', options: [opt('channel', feed)] }));
   const rawText = r.json?.data.content ?? '';
   check('/feed raw: the message and its edit, newest first, from a Follow', /edited · Follow · Riser Akuma Blade[\s\S]*new · Follow · Riser Akuma Blade/.test(rawText), rawText);
-  const { dashboardKey } = await import('../worker/online.js');
-  const rawUrl = `http://127.0.0.1:${DEV}/feeds/raw.json?key=${await dashboardKey('test-token')}&channel=${feed}`;
+  // online.rs dashboard_key: made from the bot's token.
+  const dashboardKey = token => crypto.createHmac('sha256', token).update('bloxkeep-online').digest().subarray(0, 18).toString('base64url');
+  const rawUrl = `http://127.0.0.1:${DEV}/feeds/raw.json?key=${dashboardKey('test-token')}&channel=${feed}`;
   check('…with a link to all of it', rawText.includes(rawUrl), rawText);
   let kept = await (await fetch(rawUrl)).json();
   check('…which has the embed as it came, and nothing from other channels', kept.length === 2 && kept[1].embeds[0].fields[0].value === 'Tempest'
@@ -942,7 +931,7 @@ try {
   check("…a new app's feeds come without prices", heard2[0]?.t === 'feeds' && !('prices' in heard2[0]), JSON.stringify(heard2[0] ?? null).slice(0, 200));
   app2.close();
   await sleep(500);
-  // Wikis (wiki.js): read whole by the minute's cron (the first already did), a page's infobox as its lines in plain
+  // Wikis (wiki.rs): read whole by the minute's cron (the first already did), a page's infobox as its lines in plain
   // words, its first lines, its picture; a redirect left out. The wiki down keeps the last items.
   await minute(1500);
   const wi = await (await fetch(`http://127.0.0.1:${DEV}/wiki`)).json().catch(() => null);
@@ -950,7 +939,7 @@ try {
   const axe = dw?.items?.find(i => i.name === 'Adretian Axe');
   check("Wiki: the games read, each game's items with their lines in plain words",
     wi?.games?.slice(0, 3).map(g => g.id).join() === 'blox-fruits,deepwoken,pilgrammed' && wi.games[1].kind === 'wiki' && wi.games[1].count === 2 && wi.games[1].place === 4111023553
-    // Then the popular games (wiki.js POPULAR_GAMES), each once; every game comes with its wiki, so the app never looks for one.
+    // Then the popular games (wiki.rs POPULAR_GAMES), each once; every game comes with its wiki, so the app never looks for one.
     && wi.games.length === 35 && new Set(wi.games.map(g => g.id)).size === 35 && wi.games.slice(3).every(g => g.kind === 'game' && g.place > 0)
     && wi.games.every(g => /^https:\/\/[a-z0-9-]+\.fandom\.com$/.test(g.wiki ?? '')) && wi.games.find(g => g.id === 'shindo-life')?.wiki === 'https://shindo-life-rell.fandom.com'
     && wi.games[1].wiki === 'https://deepwoken.fandom.com'
@@ -1005,7 +994,7 @@ try {
   r = await interact(command('feed', { sub: 'remove', options: [opt('channel', feed)] }));
   check('/feed remove: no longer a feed, what it got forgotten', /no longer a feed/.test(r.json?.data.content ?? '') && (await (await fetch(rawUrl)).json()).length === 0, r.json?.data.content);
 
-  // #ideas (ideas.js): a new post read once by Workers AI, answered in its thread in its language, 👍 and 👎 put on it;
+  // #ideas (ideas.rs): a new post read once by Workers AI, answered in its thread in its language, 👍 and 👎 put on it;
   // the post heard again, a reply in the thread, a post in another forum or past the day's limit: nothing.
   const ideaPost = (id, content) => dispatch('MESSAGE_CREATE', { id, channel_id: id, guild_id: 'g1', author: { id: 'u5', username: 'someone' }, content, embeds: [] });
   const answers = id => calls.filter(c => c.method === 'POST' && c.url === `/channels/${id}/messages`);
@@ -1049,7 +1038,7 @@ try {
   check("…what Bloxkeep has already said first; past the day's limit (3 here) no more read", ie?.fields?.[0]?.name === 'Already in Bloxkeep' && aiAsked.length === 2 && geminiAsked.length === 3 && !answers('ip4').length
     && s0.recent.some(e => e.kind === 'idea' && /ideas are used/.test(e.detail)) && s0.recent.some(e => e.kind === 'idea' && /^ip2 vi no by @cf\/deepseek-ai\/deepseek-v4\.1-flash-1017 \(Gemini HTTP 429; OpenRouter HTTP 429\): answer HTTP 200/.test(e.detail)), `${JSON.stringify(ie)} ${aiAsked.length} ${geminiAsked.length} ${JSON.stringify(s0.recent?.filter(e => e.kind === 'idea'))}`);
 
-  // Talking (asks.js): every message in #ask-bloxkeep answered without a ping, from the knowledge book, what the bot
+  // Talking (asks.rs): every message in #ask-bloxkeep answered without a ping, from the knowledge book, what the bot
   // knows right now and the last messages there, pinging no one; the same person again within the gap, people talking
   // to each other: nothing. A ping anywhere else: one pointer to where it answers, once an hour per person; a ping in a
   // #help post: answered, its first message read along. A person is remembered by a line; a thank-you can be just a

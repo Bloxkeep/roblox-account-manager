@@ -1,5 +1,5 @@
-// Bloxkeep's Discord bot, in Rust: the same bot as the JavaScript one it replaces (services/DiscordBot/worker), module
-// for module.
+// Bloxkeep's Discord bot, in Rust: written after the JavaScript bot it replaced, module for module. Its checks: cargo test
+// here, and the suites in services/DiscordBot/test (a fake Discord, wrangler dev).
 #![allow(dead_code)]
 mod asks;
 mod calls;

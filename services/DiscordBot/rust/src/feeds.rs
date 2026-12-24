@@ -1044,3 +1044,165 @@ pub fn raw_line(r: &Value) -> R<String> {
     let words = re!(format!("[{}]+", js::S)).replace_all(&js::string(&what), " ").into_owned();
     Ok(format!("{} · {how} · {}", if js::get(r, "kind").as_str() == Some("edit") { "edited" } else { "new" }, js::slice(&words, 0, Some(80))))
 }
+
+/// Game news cards: every kind of thing Discord lets another game's bot post becomes blocks the app draws, in Discord's
+/// order.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PIC: &str = "https://media.discordapp.net/attachments/1/2/boss.png";
+
+    fn cards(message: Value) -> Vec<Value> {
+        cards_of(&message, js::date_parse("2026-11-05T12:00:00Z")).unwrap()
+    }
+    fn kinds(card: &Value) -> String {
+        card["blocks"].as_array().unwrap().iter().map(t_of).collect::<Vec<_>>().join(",")
+    }
+    fn starts(v: &Value, with: &str) -> bool {
+        v.as_str().is_some_and(|s| s.starts_with(with))
+    }
+    /// The same number, whole or not in the JSON.
+    fn is(v: &Value, n: f64) -> bool {
+        v.as_f64() == Some(n)
+    }
+
+    #[test]
+    fn markdown_is_kept_and_pings_are_out() {
+        assert_eq!(
+            md_s("<@&123456789012> **Boss** spawned @everyone in <#123456789012>, use </join:123456789012>\n> quoted\n```\ncode\n```"),
+            "**Boss** spawned  in , use /join\n> quoted\n```\ncode\n```"
+        );
+    }
+
+    #[test]
+    fn an_embed_with_everything_it_can_have() {
+        let all = cards(json!({
+            "content": "<@&123456789012> new boss!", "author": { "id": "123456789012", "name": "BossBot", "avatar": null }, "flags": 0,
+            "embeds": [{
+                "title": "Dough King", "url": "https://example.com/boss", "description": "**Spawned** in *Sea 3*\n- Island: Castle\n- HP: `5,000,000`",
+                "color": 0xff8800, "author": { "name": "Boss Alerts", "icon_url": "https://cdn.discordapp.com/icons/1/a.png", "url": "https://example.com" },
+                "thumbnail": { "url": "https://x.test/t.png", "proxy_url": "https://images-ext-1.discordapp.net/external/t.png" },
+                "fields": [
+                    { "name": "Server", "value": "EU", "inline": true }, { "name": "Players", "value": "12/12", "inline": true },
+                    { "name": "Ends", "value": "<t:4102444800:R>", "inline": false },
+                ],
+                "image": { "url": PIC, "proxy_url": PIC, "width": 800, "height": 400 },
+                "footer": { "text": "Boss Alerts v2", "icon_url": "https://cdn.discordapp.com/icons/1/b.png" }, "timestamp": "2026-11-05T11:59:00Z",
+            }],
+            "components": [{ "type": 1, "components": [
+                { "type": 2, "style": 5, "label": "Join", "url": "https://www.roblox.com/games/2753915549", "emoji": { "name": "🎮" } },
+                { "type": 2, "style": 1, "label": "Remind me", "custom_id": "x" },
+            ] }],
+        }));
+        let e = &all[0];
+        assert_eq!(all.len(), 1);
+        assert!(e["title"] == "Dough King" && e["author"]["name"] == "Boss Alerts" && is(&e["color"], 0xff8800 as f64), "{e}");
+        assert!(e["picture"] == "https://images-ext-1.discordapp.net/external/t.png" && e["link"] == "https://example.com/boss", "{e}");
+        assert_eq!(kinds(e), "md,md,fields,gallery,footer,buttons");
+        let b = &e["blocks"];
+        assert_eq!(b[0]["md"], "new boss!", "the ping line, without the ping");
+        assert!(starts(&b[1]["md"], "**Spawned** in *Sea 3*\n- Island"), "{}", b[1]);
+        let inline: Vec<bool> = b[2]["items"].as_array().unwrap().iter().map(|f| f["inline"] == true).collect();
+        assert_eq!(inline, [true, true, false]);
+        assert!(
+            b[4]["md"] == "Boss Alerts v2" && is(&b[4]["at"], js::date_parse("2026-11-05T11:59:00Z")) && b[4]["icon"] == "https://cdn.discordapp.com/icons/1/b.png",
+            "{}", b[4]
+        );
+        // A link opens; another bot's button only shows.
+        assert!(b[5]["items"][0]["url"] == "https://www.roblox.com/games/2753915549" && b[5]["items"][0]["emoji"] == "🎮" && b[5]["items"][1]["url"].is_null(), "{}", b[5]);
+        assert!(is(&e["until"], 4102444800000.0), "until, from a field's time: {}", e["until"]);
+    }
+
+    #[test]
+    fn pictures_only_through_discord() {
+        let away = &cards(json!({ "content": "x", "embeds": [{ "title": "A", "image": { "url": "https://evil.test/a.png" }, "thumbnail": { "url": "https://evil.test/b.png" } }] }))[0];
+        assert!(away["picture"].is_null() && !kinds(away).contains("gallery"), "{away}");
+    }
+
+    #[test]
+    fn embeds_with_one_link_make_one_gallery() {
+        let picture = |i: i32| json!({ "url": format!("https://media.discordapp.net/a/{i}.png") });
+        let grid = cards(json!({ "embeds": [
+            { "url": "https://example.com/p", "title": "Fruits", "image": picture(1) },
+            { "url": "https://example.com/p", "image": picture(2) }, { "url": "https://example.com/p", "image": picture(3) },
+        ] }));
+        let gallery = grid[0]["blocks"].as_array().unwrap().iter().find(|b| t_of(b) == "gallery").unwrap();
+        assert!(grid.len() == 1 && gallery["items"].as_array().unwrap().len() == 3, "{grid:?}");
+    }
+
+    /// Discord's newer layout: a box with a section beside a picture, a gallery, a file, a line, a select menu.
+    #[test]
+    fn a_box_of_discords_newer_layout() {
+        let all = cards(json!({
+            "flags": 1 << 15, "author": { "id": "123456789012", "name": "SpawnBot", "avatar": "a_0123456789abcdef0123456789abcdef" },
+            "attachments": [{ "name": "map.txt", "url": "https://cdn.discordapp.com/attachments/1/2/map.txt", "size": 2048, "type": "text/plain" }],
+            "components": [{ "type": 17, "accent_color": 0x3388ff, "spoiler": true, "components": [
+                { "type": 10, "content": "## Mirage Island\nSpawned <t:1762340000:R>" },
+                { "type": 9, "components": [{ "type": 10, "content": "**Server** EU-West" }], "accessory": { "type": 11, "media": { "url": PIC, "proxy_url": PIC } } },
+                { "type": 9, "components": [{ "type": 10, "content": "Join fast" }], "accessory": { "type": 2, "style": 5, "label": "Open", "url": "https://example.com/j" } },
+                { "type": 14, "divider": true, "spacing": 2 },
+                { "type": 12, "items": [
+                    { "media": { "url": PIC, "proxy_url": PIC }, "description": "the island", "spoiler": true },
+                    { "media": { "url": "https://cdn.discordapp.com/attachments/1/2/clip.mp4", "content_type": "video/mp4" } },
+                ] },
+                { "type": 13, "file": { "url": "attachment://map.txt" } },
+                { "type": 1, "components": [{ "type": 3, "placeholder": "Pick a server", "custom_id": "s" }] },
+            ] }],
+        }));
+        let c = &all[0];
+        assert!(all.len() == 1 && is(&c["color"], 0x3388ff as f64) && c["spoiler"] == true, "{c}");
+        assert_eq!(kinds(c), "md,section,section,sep,gallery,file,buttons");
+        let b = &c["blocks"];
+        assert!(c["title"] == "Mirage Island" && b[0]["md"] == "Spawned <t:1762340000:R>", "its first line, a Discord heading, is the title: {c}");
+        assert!(b[1]["thumb"] == PIC && b[1]["md"] == "**Server** EU-West", "{}", b[1]);
+        assert!(b[2]["button"]["url"] == "https://example.com/j" && b[2]["button"]["label"] == "Open", "{}", b[2]);
+        assert!(js::truthy(&b[3]["line"]) && js::truthy(&b[3]["big"]), "{}", b[3]);
+        assert!(b[4]["items"][0]["alt"] == "the island" && b[4]["items"][0]["spoiler"] == true && b[4]["items"][1]["video"] == true, "{}", b[4]);
+        assert!(b[5]["name"] == "map.txt" && is(&b[5]["size"], 2048.0), "{}", b[5]);
+        assert!(b[6]["items"][0]["menu"] == true && b[6]["items"][0]["label"] == "Pick a server", "{}", b[6]);
+        assert_eq!(c["author"]["icon"], "https://cdn.discordapp.com/avatars/123456789012/a_0123456789abcdef0123456789abcdef.webp?size=64");
+    }
+
+    #[test]
+    fn a_plain_message_with_pictures_a_file_a_sticker_and_a_poll() {
+        let all = cards(json!({
+            "content": "Full moon tonight 🌕\nGet ready", "author": { "name": "MoonBot" },
+            "attachments": [
+                { "name": "moon.png", "url": "https://cdn.discordapp.com/attachments/1/2/moon.png", "proxy": "https://media.discordapp.net/attachments/1/2/moon.png", "type": "image/png", "w": 512, "h": 512 },
+                { "name": "SPOILER_x.png", "url": "https://cdn.discordapp.com/attachments/1/2/SPOILER_x.png", "type": "image/png" },
+                { "name": "log.zip", "url": "https://cdn.discordapp.com/attachments/1/2/log.zip", "type": "application/zip", "size": 10_000_000 },
+            ],
+            "stickers": [{ "id": "749054660769218631", "name": "Wave", "format": 1 }, { "id": "749054660769218632", "name": "Lottie", "format": 3 }],
+            "poll": {
+                "question": { "text": "Which fruit?" },
+                "answers": [{ "answer_id": 1, "poll_media": { "text": "Kitsune", "emoji": { "name": "🦊" } } }, { "answer_id": 2, "poll_media": { "text": "Dragon" } }],
+                "expiry": "2026-11-06T12:00:00Z", "results": { "is_finalized": false, "answer_counts": [{ "id": 1, "count": 7 }] },
+            },
+        }));
+        let (p, b) = (&all[0], &all[0]["blocks"]);
+        assert!(p["title"] == "Full moon tonight 🌕" && b[0]["md"] == "Get ready", "first line as title, the rest as text: {p}");
+        assert_eq!(kinds(p), "md,gallery,file,sticker,poll", "one sticker: a Lottie one is left out");
+        assert!(b[1]["items"][0]["url"] == "https://media.discordapp.net/attachments/1/2/moon.png" && b[1]["items"][1]["spoiler"] == true, "{}", b[1]);
+        assert_eq!(b[3]["url"], "https://media.discordapp.net/stickers/749054660769218631.webp?size=160");
+        let a = &b[4]["answers"];
+        assert!(b[4]["q"] == "Which fruit?" && is(&a[0]["votes"], 7.0) && a[0]["emoji"] == "🦊" && is(&a[1]["votes"], 0.0), "{}", b[4]);
+    }
+
+    #[test]
+    fn a_stock_box_is_split_at_its_headings() {
+        let stock = cards(json!({ "flags": 1 << 15, "components": [{ "type": 17, "components": [{
+            "type": 10,
+            "content": "**Normal Stock:**\n<:flame:123456789012> **Flame • <:money:223456789012>`250,000`**\n**Mirage Stock:**\n🍌 **Banana • `1,000`**\nChanges <t:4102444800:R>",
+        }] }] }));
+        assert_eq!(stock.len(), 2, "{stock:?}");
+        assert!(stock[0]["title"] == "Normal Stock" && kinds(&stock[0]) == "fields" && stock[0]["blocks"][0]["items"][0]["inline"] == true, "{}", stock[0]);
+        assert!(stock[1]["title"] == "Mirage Stock" && kinds(&stock[1]) == "fields,md" && is(&stock[1]["until"], 4102444800000.0), "{}", stock[1]);
+    }
+
+    #[test]
+    fn a_kind_not_known_yet_keeps_its_words() {
+        let later = cards(json!({ "flags": 1 << 15, "components": [{ "type": 99, "content": "A new kind of thing" }] }));
+        assert_eq!(later[0]["title"], "A new kind of thing");
+    }
+}

@@ -1,4 +1,4 @@
-// Bloxkeep from Discord (/pc, services/DiscordBot/worker/remote.js) against a fake Discord and a fake Bloxkeep app, run by
+// Bloxkeep from Discord (/pc, services/DiscordBot/rust/src/remote.rs) against a fake Discord and a fake Bloxkeep app, run by
 // wrangler dev: an app connects with its PC's secret and asks for a code; /pc link with it links that PC to the person who
 // typed it (once, for ten minutes); their commands reach their PC only and its answers come back seen only by them (edited
 // in when slow, followed up when done); autocomplete offers the PC's presets and accounts; a PC that isn't connected, a
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKER = path.join(HERE, '..', 'worker');
+const WORKER = path.join(HERE, '..', 'rust'); // built into rust/build first: worker-build --release in there
 const WRANGLER = path.join(HERE, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const PERSIST = path.join(process.env.TEMP || HERE, 'bkr');
 const GW = 8794, REST = 8795, DEV = 8789;

@@ -1,4 +1,4 @@
-// The shared choice of numbers per game (services/DiscordBot/worker/statpicks.js), run by wrangler dev with its own
+// The shared choice of numbers per game (services/DiscordBot/rust/src/statpicks.rs), run by wrangler dev with its own
 // stores: one PC's say is not enough, three agreeing are; a PC saying again replaces its say; a number more PCs took
 // away than track stays out; a path holding a user id, a bad word or a wrong PC id is refused. In this folder: npm
 // install, then node statpicks.mjs (about half a minute).
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKER = path.join(HERE, '..', 'worker');
+const WORKER = path.join(HERE, '..', 'rust'); // built into rust/build first: worker-build --release in there
 const WRANGLER = path.join(HERE, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 const PERSIST = path.join(process.env.TEMP || HERE, 'bksp');
 const DEV = 8798;

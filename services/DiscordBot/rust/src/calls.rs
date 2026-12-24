@@ -43,3 +43,49 @@ pub fn starting_over(e: &CallError) -> bool {
     let m = e.message.to_lowercase();
     m.contains("reset") || m.contains("abort") || m.contains("newer version of the bot")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn thrown(retryable: bool, message: &str) -> CallError {
+        CallError { retryable, message: message.into() }
+    }
+
+    /// once_more on numbered stubs, the first `failures` calls failing with `error`: what came of it, and the stubs made.
+    fn run(error: CallError, failures: u32) -> (Result<String, CallError>, u32) {
+        let made = Cell::new(0);
+        let got = futures::executor::block_on(once_more(
+            || {
+                made.set(made.get() + 1);
+                made.get()
+            },
+            |stub| {
+                let answer = if stub <= failures { Err(error.clone()) } else { Ok(format!("answered by stub {stub}")) };
+                async move { answer }
+            },
+        ));
+        (got, made.get())
+    }
+
+    #[test]
+    fn a_command_while_the_bot_starts_over_is_answered_by_the_new_object() {
+        assert_eq!(run(thrown(true, "Durable Object reset because its code was updated."), 1).0.unwrap(), "answered by stub 2");
+        // Cloudflare's mark alone, or its words alone, are enough.
+        assert_eq!(run(thrown(true, ""), 1).0.unwrap(), "answered by stub 2");
+        assert_eq!(run(thrown(false, "a newer version of the bot"), 1).0.unwrap(), "answered by stub 2");
+    }
+
+    #[test]
+    fn another_error_is_not_made_again() {
+        let (got, made) = run(thrown(false, "Discord said no"), 1);
+        assert_eq!((got.unwrap_err().message.as_str(), made), ("Discord said no", 1));
+    }
+
+    #[test]
+    fn it_is_made_again_only_once() {
+        let (got, made) = run(thrown(true, "reset"), 9);
+        assert!(got.is_err() && made == 2, "{made}");
+    }
+}

@@ -29,7 +29,7 @@ field per item.
 
 ## The Roblox update card
 
-The bot's Roblox update (`services/DiscordBot/worker/texts.js` `buildMessage`) is a card in Discord's newer layout (components,
+The bot's Roblox update (`services/DiscordBot/rust/src/texts.rs` `build_message`) is a card in Discord's newer layout (components,
 flag `1 << 15`) instead of an embed, so it can carry a heading, a list and buttons:
 
 - A container in the verdict's colour. Beside its picture, a `##` heading ("Roblox 0.744 is live", the weekly release

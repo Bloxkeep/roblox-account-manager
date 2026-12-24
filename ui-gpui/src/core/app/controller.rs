@@ -1076,7 +1076,7 @@ impl App {
                 if l::language() == "vi" { ".vi" } else { "" }
             ))),
             "openGitHub" => done(App::open_url("https://github.com/Bloxkeep/roblox-account-manager")),
-            // The bot redirects to a working community invite (services/DiscordBot/worker invite()), so this address never changes.
+            // The bot redirects to a working community invite (services/DiscordBot/rust), so this address never changes.
             "openDiscord" => done(App::open_url("https://bloxkeep-bot.bloxkeep-app.workers.dev/discord")),
             // Bloxkeep's app added to the person's own Discord account, so /pc works in any DM (Control from Discord).
             "openDiscordApp" => done(App::open_url("https://discord.com/oauth2/authorize?client_id=1561788269933498408&integration_type=1&scope=applications.commands")),
