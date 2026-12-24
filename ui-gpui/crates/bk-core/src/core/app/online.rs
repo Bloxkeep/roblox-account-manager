@@ -1,6 +1,6 @@
 //! AppController.Online.cs: Settings › Bloxkeep › Privacy › Add me to the online count (on until turned off): while Bloxkeep is
 //! open, locked or not, it tells Bloxkeep's Discord bot so every minute (further apart when the bot says so) and says goodbye as
-//! it closes (services/DiscordBot/worker/online.js). What goes: an id made from this PC (`online_id_for_this_pc`), Bloxkeep's
+//! it closes (services/DiscordBot/rust/src/online.rs). What goes: an id made from this PC (`online_id_for_this_pc`), Bloxkeep's
 //! version, the app's language, how long this PC has had Bloxkeep in three rough groups (`install_age`), once, that this is a
 //! new install's first open, and what this PC plays now: the games its accounts are in, how many run, the drops since the last
 //! beat and its name on the alts board if it joined; never an account. The bot keeps numbers per day of the first ones, and
@@ -23,7 +23,7 @@ use crate::core::base::{Fail, Res, Stamp, new_guid};
 use crate::core::models::stamp_min;
 use crate::core::{l, log, prefs, rt, themes, vault};
 
-/// Bloxkeep's Discord bot (services/DiscordBot/worker), which counts.
+/// Bloxkeep's Discord bot (services/DiscordBot/rust), which counts.
 pub const ONLINE_URL: &str = "https://bloxkeep-bot.bloxkeep-app.workers.dev/online/ping";
 /// Until the bot says otherwise (each answer says when to send the next, from a minute to six hours).
 pub const ONLINE_BEAT: Duration = Duration::from_secs(60);
@@ -63,7 +63,7 @@ pub struct OnlineState {
     /// A beat went through since the app started (or the switch was turned on): there is a goodbye to say.
     pub online_said: Cell<bool>,
     pub online_drops: RefCell<Vec<OnlineDrop>>,
-    /// What the bot last said Bloxkeep's users play (services/DiscordBot/worker/online.js communityOf).
+    /// What the bot last said Bloxkeep's users play (services/DiscordBot/rust/src/online.rs community_of).
     pub community: RefCell<Option<Value>>,
     pub community_at: Cell<Stamp>,
     pub community_asking: Cell<bool>,

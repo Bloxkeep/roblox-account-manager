@@ -1,5 +1,5 @@
 // AppController.Latest.cs: a new Bloxkeep found within minutes: GitHub's API allows an hour's update checks per address
-// (an internet café shares one), so every few minutes the bot is asked instead (services/DiscordBot/worker /latest,
+// (an internet café shares one), so every few minutes the bot is asked instead (services/DiscordBot/rust /latest,
 // read from GitHub every 2 min, cached 1 min per Cloudflare location; nothing is sent). A newer version brings the hourly
 // check forward once, so a copy on the lock screen installs it before anyone unlocks. Only installed copies with
 // automatic updates on ask.

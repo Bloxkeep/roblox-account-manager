@@ -1,5 +1,5 @@
 // AppController.Feeds.cs: the Game news tab: news other games' bots post (a stock, a boss spawning, a full moon), brought
-// by Bloxkeep's Discord bot (feed_link.rs, services/DiscordBot/worker/feeds.js). Which games and sources there are is the
+// by Bloxkeep's Discord bot (feed_link.rs, services/DiscordBot/rust/src/feeds.rs). Which games and sources there are is the
 // bot's business: Bloxkeep's developers add and remove them there, and apps already out get them at once. Here: the games
 // the person follows (their unread news is the tab's badge; a game not seen yet in the list marks the tab too), how far
 // each was read, and when to be told (every piece, or one with a word they chose) through the usual notifications

@@ -1,4 +1,4 @@
-// The bot Worker (services/DiscordBot/worker) against a fake Discord Gateway, run by wrangler dev: every way a real connection
+// The bot Worker (services/DiscordBot/rust) against a fake Discord Gateway, run by wrangler dev: every way a real connection
 // ends, and Cloudflare restarting the object, must end with the bot online again (or stopped, for a refused token). No
 // Discord account or token needed. In this folder: npm install, then node gateway.mjs (about a minute).
 import { spawn, execSync } from 'node:child_process';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WORKER = path.join(HERE, '..', 'worker');
+const WORKER = path.join(HERE, '..', 'rust'); // built into rust/build first: worker-build --release in there
 const WRANGLER = path.join(HERE, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 // Short: wrangler's object files under a long folder pass Windows' 260-character limit and fail as 'internal error'.
 const PERSIST = path.join(process.env.TEMP || HERE, 'bkp');

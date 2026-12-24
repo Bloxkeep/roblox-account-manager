@@ -1,5 +1,5 @@
 //! RemoteLink.cs: the connection to Bloxkeep's Discord bot that Settings › Discord › Control from Discord keeps open
-//! (services/DiscordBot/worker/remote.js): a WebSocket the bot hands this PC's commands down, kept open while it's on,
+//! (services/DiscordBot/rust/src/remote.rs): a WebSocket the bot hands this PC's commands down, kept open while it's on,
 //! connected again after a drop (2 s, then longer, up to a minute). The PC proves itself with its secret, which only the
 //! bot's hash of it is kept against. What goes up: the PC's name and its accounts' and presets' names (for Discord's
 //! suggestions while typing), answers to commands, a code when asked for one. Everything else stays here. The pictures

@@ -283,7 +283,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     // Without the test's server this copy is a development one again: closing sends nothing to the real bot.
     c.check("a development copy says no goodbye to the real bot", !app.online_allowed(), ());
 
-    // The real address: Bloxkeep's bot (services/DiscordBot/worker), which counts.
+    // The real address: Bloxkeep's bot (services/DiscordBot/rust), which counts.
     let real = url::Url::parse(ONLINE_URL);
     c.check(
         "the bot's address is set",

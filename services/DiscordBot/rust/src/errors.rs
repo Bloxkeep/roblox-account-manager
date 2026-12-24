@@ -1,6 +1,5 @@
 // /error: what a Roblox error code means for someone running several accounts, what Bloxkeep does when a window
-// gets it, and what the person can do. The codes people ask about most are written out (data/errors.json, the
-// JavaScript bot's table written out by node); any other code of Roblox's list answers with Roblox's own name for it
+// gets it, and what the person can do. The codes people ask about most are written out (data/errors.json); any other code of Roblox's list answers with Roblox's own name for it
 // (data/error_names.json, from the app's table). What Bloxkeep is said to do is what the app does
 // (ui-gpui/src/core/app/rejoin.rs, roblox_codes.rs): change both together.
 use crate::js::{self, obj};
@@ -214,4 +213,68 @@ pub fn error_choices(l: &str, typed: &Value) -> Value {
     let choices: Vec<Value> = hits.into_iter().filter(|n| meaning(l, *n).map(|m| !m.is_empty()).unwrap_or(false)).take(25)
         .map(|n| obj(vec![("name", Value::String(line(n))), ("value", Value::String(js::num_str(n)))])).collect();
     obj(vec![("type", Value::from(8)), ("data", obj(vec![("choices", Value::Array(choices))]))])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn text(v: &Value) -> &str {
+        v.as_str().unwrap_or_default()
+    }
+
+    /// The other-device errors describe the app's own rejoining: it waits for the other session to leave, for a global
+    /// account with Auto-rejoin on.
+    #[test]
+    fn the_other_device_errors_say_when_bloxkeep_waits() {
+        for code in [273, 276] {
+            for (l, wanted) in [
+                ("en", ["waits while the other device plays", "global Roblox account with Auto-rejoin on", "no longer in a game"]),
+                ("vi", ["chờ khi thiết bị kia còn chơi", "Roblox quốc tế đã bật Tự vào lại", "không còn ở trong game"]),
+            ] {
+                let answer = error_embed(l, &json!(code));
+                assert!(text(&answer["author"]["name"]).contains(&code.to_string()), "{answer}");
+                for w in wanted {
+                    assert!(text(&answer["fields"][0]["value"]).contains(w), "{code} {l}: {w}: {answer}");
+                }
+                assert!(text(&answer["fields"][1]["value"]).contains("Roblox VNG"), "{answer}");
+            }
+        }
+    }
+
+    fn choices(l: &str, typed: &str) -> Vec<Value> {
+        error_choices(l, &json!(typed))["data"]["choices"].as_array().unwrap().clone()
+    }
+    fn names(typed: &str) -> Vec<String> {
+        choices("en", typed).iter().map(|c| text(&c["name"]).to_string()).collect()
+    }
+
+    /// While typing: the most asked with nothing typed, codes by their first digits, codes by words.
+    #[test]
+    fn suggestions_while_typing() {
+        let first = names("");
+        assert!(first.len() > 10 && first.len() <= 25 && first[0].starts_with("277 · "), "{first:?}");
+        let by_digits = names("27");
+        assert!(by_digits.iter().all(|n| n.starts_with("27")) && by_digits.iter().any(|n| n == "277 · Connection lost"), "{by_digits:?}");
+        assert_eq!(names("277")[0], "277 · Connection lost");
+        assert!(names("kick").iter().any(|n| n.starts_with("267 ")));
+        assert!(names("timeout").iter().any(|n| n.starts_with("266 ")));
+        assert!(choices("vi", "mat ket noi").iter().any(|c| c["value"] == "277"));
+        assert!(choices("en", &"x".repeat(200)).is_empty());
+        for c in choices("en", "2") {
+            let value = text(&c["value"]);
+            assert!(js::len16(text(&c["name"])) <= 100 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()), "{c}");
+        }
+    }
+
+    /// A picked suggestion's value and a typed line both answer for their number.
+    #[test]
+    fn what_was_picked_or_typed_is_answered() {
+        let embed = |typed: &str| error_message("en", &json!(typed))["embeds"][0].clone();
+        assert_eq!(embed("277")["title"], "Connection lost");
+        assert_eq!(embed("277 · Connection lost")["author"]["name"], "Roblox error 277");
+        assert!(text(&embed("266")["footer"]["text"]).contains("Same as 277"));
+        assert_eq!(embed("abc")["author"]["name"], "Roblox error ?");
+    }
 }

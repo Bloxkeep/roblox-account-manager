@@ -1,5 +1,5 @@
-# The bot in Rust (services/DiscordBot/rust), the same bot as services/DiscordBot/worker: build.sh (Workers Builds' build
-# command) or worker-build --release puts it in build/, which wrangler sends. Bindings, objects and settings as the JavaScript one's.
+# Bloxkeep's Discord bot (services/DiscordBot/rust): build.sh (Workers Builds' build
+# command) or worker-build --release puts it in build/, which wrangler sends.
 # Built by Cloudflare from this repository, like services/Feedback/worker (Workers & Pages › bloxkeep-bot, root directory
 # services/DiscordBot/rust, build command bash build.sh). Its secret DISCORD_TOKEN (the bot's token from the Discord Developer
 # Portal) is set in the worker's settings. Keeps Bloxkeep's Discord bot online around the clock. How it is doing:
@@ -21,7 +21,7 @@ DISCORD_PUBLIC_KEY = "fafc7af8a87571963ebe66f46a4941279b2aee309c28d1b7ddc0b88d56
 COMMUNITY_GUILD = "1562230857152856264"
 
 # Which version of this Worker runs: the bot's object, still on an older one after a deploy, starts over on the new one
-# (worker.js ensure).
+# (src/gateway/mod.rs ensure).
 [version_metadata]
 binding = "CF_VERSION"
 
@@ -56,17 +56,17 @@ new_sqlite_classes = ["ItemPics"]
 tag = "v3"
 new_sqlite_classes = ["StatPicks"]
 
-# Inventory pictures (itempics.js), served to the apps at img.letanlex.id.vn.
+# Inventory pictures (itempics.rs), served to the apps at img.letanlex.id.vn.
 [[r2_buckets]]
 binding = "ITEMPICS"
 bucket_name = "bloxkeep-itempics"
 
-# Workers AI (the #ideas answers, ideas.js, and answers to mentions, asks.js): paid plan, billed per use.
+# Workers AI (the #ideas answers, ideas.rs, and answers to mentions, asks.rs): paid plan, billed per use.
 [ai]
 binding = "AI"
 
-# The knowledge book the bot answers mentions from (asks.js), kept out of this public repository: it lives only in
-# this KV store, put there from the PC that has it, from services/DiscordBot/worker:
+# The knowledge book the bot answers mentions from (asks.rs), kept out of this public repository: it lives only in
+# this KV store, put there from the PC that has it, from services/DiscordBot/rust:
 #   npx --prefix ../test wrangler kv key put knowledge.md --path knowledge.md --binding KNOWLEDGE --remote
 # The bot reads it again within 10 minutes; no deploy needed.
 [[kv_namespaces]]
