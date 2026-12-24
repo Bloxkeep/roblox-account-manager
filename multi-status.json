@@ -484,6 +484,35 @@
       "added": [],
       "removed": [],
       "liveAt": "2026-12-19T00:48:39Z"
+    },
+    {
+      "version": "0.751.0.7511605",
+      "hash": "version-52ce6b53b208434f",
+      "channel": "beta",
+      "seenAt": "2026-12-24T23:09:43Z",
+      "verdict": "same",
+      "hold": [
+        "ROBLOX_singletonEvent"
+      ],
+      "locks": [
+        "ROBLOX_singletonEvent",
+        "ROBLOX_singletonMutex"
+      ],
+      "related": [
+        "EnableWindowsAppReloadCheck",
+        "EventWaitResultUpdate",
+        "FLog::WndProcessCheck",
+        "MutexWaitResultLoopUpdate",
+        "SingleInstanceGuard",
+        "SingleInstanceGuardReadHwndRetries",
+        "SingleInstanceGuardTimeoutMilliSec",
+        "WindowsAppReloadTelemetry",
+        "WindowsAppReloadTracking",
+        "WindowsAppReloadTrackingThrottleHundredthsPercent",
+        "WndProcessCheck"
+      ],
+      "added": [],
+      "removed": []
     }
   ],
   "live": {
@@ -499,9 +528,9 @@
     "DFIntWindowsAppReloadTrackingThrottleHundredthsPercent": "50",
     "FFlagRemoveSingleInstanceSempahore": "True"
   },
-  "changedAt": "2026-12-24T22:31:39Z",
+  "changedAt": "2026-12-24T23:09:44Z",
   "beta": {
-    "version": "0.751.0.7511602",
-    "hash": "version-c1f9d027352b4852"
+    "version": "0.751.0.7511605",
+    "hash": "version-52ce6b53b208434f"
   }
 }
