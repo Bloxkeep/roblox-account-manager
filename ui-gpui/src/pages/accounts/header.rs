@@ -470,7 +470,9 @@ pub(super) fn add_menu(root: &Root, cx: &mut Context<Root>) -> Div {
     let act = |f: fn(&mut Root, &mut Window, &mut Context<Root>)| -> Option<DropAct> { Some(std::rc::Rc::new(f)) };
     let lines: Vec<MenuLine> = vec![
         Some(("qr", root.tr("m.addCode"), false, act(|r, window, cx| crate::pages::quick::open(r, false, window, cx)))),
+        Some(("key", root.tr("start.pw"), false, act(|r, window, cx| crate::pages::password::open(r, window, cx)))),
         Some(("globe", root.tr("m.addBrowser"), false, act(|r, _, cx| r.add_browser(cx)))),
+        Some(("userPlus", root.tr("pw.create"), false, act(|r, _, cx| r.add_browser_as(true, cx)))),
         Some(("cookie", root.tr("m.addCookie"), false, act(|r, window, cx| crate::pages::account_form::open(r, None, window, cx)))),
         Some(("rows", root.tr("m.importList"), false, act(|r, window, cx| crate::pages::import_vault::open_list(r, window, cx)))),
         None,

@@ -236,6 +236,7 @@ async fn frames(h: AnyWindowHandle, out: &std::path::Path, n: usize, bench: bool
         })
         .collect();
     let start = std::time::Instant::now();
+    crate::icon_play::clip_starts();
     let send = |input: PlatformInput, cx: &mut AsyncApp| {
         let _ = cx.update_window(h, |_, window, cx| window.dispatch_event(input, cx));
     };

@@ -1254,24 +1254,56 @@ pub(super) fn filter_drop(root: &Root, named: bool, cx: &mut Context<Root>) -> D
     div().relative().flex_none().child(button).child(popup(PopAt::BelowRight(TOOL_H + 4.), "shop-fil-pop", open, menu))
 }
 
-/// Copy `k` of the account's own put on sale at the price typed, or (`on` false) taken off sale.
-fn sell_copy(r: &mut Root, k: usize, on: bool, cx: &mut Context<Root>) {
-    let Some((_, user, cookie)) = friends::signed(r) else { return };
+/// The price typed for copy `k`, asked about before it goes on sale: whoever buys has it at once, and a missing zero
+/// can't be taken back. The cheapest copy others offer is said beside it, and a price under half of it in a warning.
+fn ask_sell(r: &mut Root, k: usize, window: &mut Window, cx: &mut Context<Root>) {
     let typed: Option<i64> = r.shop_sell.read(cx).value().chars().filter(char::is_ascii_digit).collect::<String>().parse().ok();
+    let Some(price) = typed.filter(|p| *p > 0) else { return };
+    let Some(item) = r.profile.item.as_ref().filter(|i| !i.selling) else { return };
+    let Some(Ok(list)) = &item.copies else { return };
+    let Some(copy) = list.get(k).cloned() else { return };
+    let (id, serial) = (item.ware.id, copy.serial);
+    let own: Vec<i64> = list.iter().filter(|c| c.on_sale).map(|c| c.serial).collect();
+    let cheapest = item.sellers.as_ref().and_then(|s| s.as_ref().ok()).and_then(|l| l.iter().filter(|o| !own.contains(&o.serial)).map(|o| o.price).min());
+    let name = if serial > 0 { format!("{} #{}", item.ware.name, thousands(serial)) } else { item.ware.name.clone() };
+    let mut text = r.i18n.tv("shop.sellAsk", &[("name", &name), ("n", &thousands(price))]);
+    let low = cheapest.is_some_and(|c| price < c / 2);
+    if let Some(c) = cheapest {
+        text = format!("{text}\n{}", r.i18n.tv(if low { "shop.sellLow" } else { "shop.sellOthers" }, &[("n", &thousands(c))]));
+    }
+    r.confirm(r.tr("shop.putOnSale"), text, r.i18n.tv("shop.sellFor", &[("n", &thousands(price))]), low, None, window, cx, move |r, cx| {
+        // (The same copy still: the list may have been read again under the question.)
+        let at = r.profile.item.as_ref().filter(|i| i.ware.id == id).and_then(|i| i.copies.as_ref()?.as_ref().ok()?.iter().position(|c| *c == copy));
+        if let Some(k) = at {
+            sell_copy(r, k, Some(price), cx);
+        }
+    });
+}
+
+/// BLOXKEEP_SHOT_SELL=900: that price typed for a made-up copy, the cheapest of the others at 5,000, and Sell pressed.
+#[cfg(feature = "shot")]
+pub fn shot_sell(r: &mut Root, price: &str, window: &mut Window, cx: &mut Context<Root>) {
+    open_item(r, Ware { id: 1, name: "Valkyrie Helm".into(), maker: "Roblox".into(), ..Default::default() }, cx);
+    let Some(item) = r.profile.item.as_mut() else { return };
+    let mut copy = roblox::OwnCopy::default();
+    copy.serial = 1204;
+    let mut other = roblox::ResaleOffer::default();
+    (other.serial, other.price) = (77, 5_000);
+    (item.copies, item.sellers) = (Some(Ok(vec![copy])), Some(Ok(vec![other])));
+    r.shop_sell.update(cx, |s, cx| s.set_value(price.to_string(), window, cx));
+    ask_sell(r, 0, window, cx);
+}
+
+/// Copy `k` of the account's own put on sale at the price `on`, or (None) taken off sale.
+fn sell_copy(r: &mut Root, k: usize, on: Option<i64>, cx: &mut Context<Root>) {
+    let Some((_, user, cookie)) = friends::signed(r) else { return };
     let Some(item) = r.profile.item.as_mut() else { return };
     let Some(Ok(list)) = &item.copies else { return };
     let Some(copy) = list.get(k).cloned() else { return };
     if item.selling || item.me != user {
         return;
     }
-    let price = if on {
-        match typed.filter(|p| *p > 0) {
-            Some(p) => p,
-            None => return,
-        }
-    } else {
-        copy.price
-    };
+    let (price, on) = (on.unwrap_or(copy.price), on.is_some());
     let (id, coll) = (item.ware.id, item.ware.collectible.clone());
     item.selling = true;
     item.arm_off = None;
@@ -1294,7 +1326,7 @@ fn sell_copy(r: &mut Root, k: usize, on: bool, cx: &mut Context<Root>) {
 }
 
 /// The account's own copies of a Limited: each copy's number, whether it is on sale and at what price, and Sell (a price
-/// box, then Put on sale) or Change price / Take off sale (a second click). A copy Roblox still holds can't be sold yet.
+/// box, then Put on sale, asked about first) or Change price / Take off sale (a second click). A copy Roblox still holds can't be sold yet.
 fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Div> {
     let list = match &view.copies {
         Some(Ok(l)) if !l.is_empty() => l,
@@ -1317,7 +1349,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
                 .items_center()
                 .gap(px(6.))
                 .child(div().w(px(120.)).child(field(&root.shop_sell, Some("robux")).h(px(H_M))))
-                .child(Button::new(("sell-go", k), root.tr("shop.putOnSale")).small().primary().disabled(busy).on_click(cx.listener(move |r, _, _, cx| sell_copy(r, k, true, cx))))
+                .child(Button::new(("sell-go", k), root.tr("shop.putOnSale")).small().primary().disabled(busy).on_click(cx.listener(move |r, _, window, cx| ask_sell(r, k, window, cx))))
                 .child(Button::new(("sell-no", k), root.tr("gp.cancel")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
                     if let Some(i) = r.profile.item.as_mut() {
                         i.pricing = None;
@@ -1329,7 +1361,7 @@ fn own_copies(root: &Root, view: &ItemView, cx: &mut Context<Root>) -> Option<Di
             div()
                 .flex()
                 .gap(px(6.))
-                .child(Button::new(("off-go", k), root.tr("shop.takeOff")).small().primary().disabled(busy).on_click(cx.listener(move |r, _, _, cx| sell_copy(r, k, false, cx))))
+                .child(Button::new(("off-go", k), root.tr("shop.takeOff")).small().primary().disabled(busy).on_click(cx.listener(move |r, _, _, cx| sell_copy(r, k, None, cx))))
                 .child(Button::new(("off-no", k), root.tr("gp.cancel")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
                     if let Some(i) = r.profile.item.as_mut() {
                         i.arm_off = None;

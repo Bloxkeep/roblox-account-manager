@@ -49,6 +49,10 @@ pub struct Data {
     for_name: String,
     /// And its Roblox username, put in the password sign-in's first box.
     for_user: String,
+    /// And its id: only that account's sign-in ends it.
+    for_id: String,
+    /// The phone signed another account in instead: its name.
+    other: String,
     /// Which opening this is: the countdown loop of one closed and opened again at once stops (two ran side by side).
     opened: u64,
     /// Shown on the first run's page (`card`), not in the box: it stops with the first account.
@@ -148,6 +152,20 @@ fn heard(r: &mut Root, mine: u64, answer: Result<Result<QuickLoginState, String>
         }
     };
     let go_on = match v {
+        QuickLoginState::Added { added } if !r.quick.for_id.is_empty() => {
+            let id = added.id.to_string();
+            r.quick.expired_row = 0;
+            if id == r.quick.for_id {
+                r.toast = Some((r.i18n.tv("ql.back", &[("name", &added.label)]), "ok".into()));
+                r.launch_signed(&id);
+                close(r, window, cx);
+            } else {
+                // (Kept all the same: it is one of theirs. The one asked for is still signed out, so a new code.)
+                r.quick.other = added.label;
+                start(r, window, cx);
+            }
+            false
+        }
         QuickLoginState::Added { added } => {
             let key = if added.merged { "t.merged" } else { "t.added" };
             r.toast = Some((r.i18n.tv(key, &[("name", &added.label)]), "ok".into()));
@@ -215,13 +233,22 @@ fn close(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 }
 
 pub fn open(r: &mut Root, vng: bool, window: &mut Window, cx: &mut Context<Root>) {
-    open_for(r, vng, String::new(), String::new(), window, cx)
+    show(r, Data { vng, ..Default::default() }, window, cx)
 }
 
-/// "Sign in again" on a signed-out account (app.js's quickLogin(realm, label)): its realm, and its name at the top.
-pub fn open_for(r: &mut Root, vng: bool, for_name: String, for_user: String, window: &mut Window, cx: &mut Context<Root>) {
+/// "Sign in again" on a signed-out account: its realm, its name at the top, and only its own sign-in ends the box.
+pub fn open_for(r: &mut Root, id: &str, window: &mut Window, cx: &mut Context<Root>) {
+    let Some(a) = r.accounts().iter().find(|a| a.id == id).cloned() else { return };
+    let name = crate::pages::accounts::label(&a);
+    // (Its @name too when it goes by another here: that is the one the phone shows.)
+    let at = a.username.as_str();
+    let for_name = if at.is_empty() || at == name || r.state.hide_names { name } else { format!("{name} (@{at})") };
+    show(r, Data { vng: a.realm.as_str() == "vng", for_name, for_user: at.to_string(), for_id: id.to_string(), ..Default::default() }, window, cx)
+}
+
+fn show(r: &mut Root, data: Data, window: &mut Window, cx: &mut Context<Root>) {
     let opened = r.quick.opened.wrapping_add(1);
-    r.quick = Data { open: true, vng, code_n: r.quick.code_n, for_name, for_user, opened, ..Default::default() };
+    r.quick = Data { open: true, code_n: r.quick.code_n, opened, ..data };
     r.help_open = true;
     start(r, window, cx);
     count_down(opened, window, cx);
@@ -392,6 +419,7 @@ fn dialog(window: &mut Window, cx: &mut Context<Root>) {
             }));
         }
         let realm = realm.child(flow_to());
+        let again_for = !q.for_id.is_empty();
         let step = |n: usize, key: &str| {
             div()
                 .flex()
@@ -435,7 +463,12 @@ fn dialog(window: &mut Window, cx: &mut Context<Root>) {
                     .flex_col()
                     .gap(px(14.))
                     .child(div().when(dead, |d| d.opacity(0.3)).text_size(px(T_STAGE)).font_family("Consolas").font_weight(FontWeight::BOLD).text_color(c(TEXT)).child(code))
-                    .when(!dead, |d| d.child(div().flex().flex_col().gap(px(6.)).child(step(1, if q.vng { "ql.step1Vng" } else { "ql.step1" })).child(step(2, "ql.step2")).child(step(3, "ql.step3")))),
+                    .when(!dead, |d| d.child(div().flex().flex_col().gap(px(6.)).child(step(1, match (again_for, q.vng) {
+                        (true, true) => "ql.step1AgainVng",
+                        (true, false) => "ql.step1Again",
+                        (false, true) => "ql.step1Vng",
+                        (false, false) => "ql.step1",
+                    })).child(step(2, "ql.step2")).child(step(3, "ql.step3")))),
             );
         let again = {
             let this = this.clone();
@@ -471,12 +504,22 @@ fn dialog(window: &mut Window, cx: &mut Context<Root>) {
             line(tone).child(icon(mark, 16., tone.map_or(c(MUTED), c))).child(div().min_w_0().flex_1().child(text)).child(again)
         };
         let hide = r.state.hide_names;
+        // (Roblox gives the name it goes by there: its username or its display name.)
+        let elsewhere = again_for && !q.linked.is_empty() && r.accounts().iter().find(|a| a.id == q.for_id).is_some_and(|a| {
+            let real = a.real.as_deref();
+            let names = [a.username.as_str(), a.display_name.as_str(), real.map_or("", |n| n.username.as_str()), real.map_or("", |n| n.display_name.as_str())];
+            names.iter().any(|n| !n.is_empty()) && !names.iter().any(|n| n.eq_ignore_ascii_case(q.linked.trim_start_matches('@')))
+        });
         let status = match q.phase {
             Phase::Getting => wait(r.tr("ql.getting")),
             Phase::Waiting => {
                 let left = q.until.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_secs());
                 wait(r.i18n.tv("ql.waiting", &[("time", &format!("{}:{:02}", left / 60, left % 60))]))
             }
+            // Signing one back in, and the phone is on another: said while it can still be turned down there.
+            Phase::Linked if elsewhere => line(Some(WARN))
+                .child(icon("alert", 16., c(WARN)))
+                .child(div().min_w_0().flex_1().child(if hide { r.i18n.tv("ql.otherHidden", &[("who", &q.for_name)]) } else { r.i18n.tv("ql.other", &[("name", &q.linked), ("who", &q.for_name)]) })),
             // (Names hidden in Settings: the phone's account isn't named, or shown, either.)
             Phase::Linked => line(Some(OK))
                 .child(match linked_pic.filter(|_| !hide) {
@@ -508,7 +551,13 @@ fn dialog(window: &mut Window, cx: &mut Context<Root>) {
                     .child(after),
             );
         }
-        body = body.child(realm).child(main).child(status);
+        // (An account signed in again is of one Roblox: nothing to choose.)
+        body = body.when(!again_for, |d| d.child(realm)).child(main);
+        if !q.other.is_empty() {
+            let text = r.i18n.tv("ql.otherAdded", &[("name", &q.other), ("who", &q.for_name)]);
+            body = body.child(line(Some(WARN)).child(icon("alert", 16., c(WARN))).child(div().min_w_0().flex_1().child(text)));
+        }
+        body = body.child(status);
         if !q.added.is_empty() {
             let names = q.added.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>().join(", ");
             body = body.child(div().text_size(px(T_M)).line_height(px(17.)).text_color(c(OK)).child(r.i18n.tv("ql.addedList", &[("names", &names)])));
@@ -516,10 +565,11 @@ fn dialog(window: &mut Window, cx: &mut Context<Root>) {
         let (browser, done, shut, pw) = (this.clone(), this.clone(), this.clone(), this.clone());
         let (pw_vng, pw_user) = (q.vng, q.for_user.clone());
         let foot = dialog_foot()
+            .flex_wrap()
             // (Signing in again: the username and password too, as adding an account offers; it needs no roblox.com
             // page, which some networks can't open.)
             .when(!q.for_name.is_empty(), |d| {
-                d.child(Button::new("ql-pw", r.tr("start.pw")).on_click(move |_, w, cx| {
+                d.child(Button::new("ql-pw", r.tr("ql.pw")).on_click(move |_, w, cx| {
                     let user = pw_user.clone();
                     let _ = pw.update(cx, |r, cx| {
                         close(r, w, cx);

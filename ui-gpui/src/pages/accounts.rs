@@ -17,7 +17,7 @@ mod list;
 mod load;
 pub(crate) mod menu;
 pub(crate) mod status;
-mod start;
+pub mod start;
 mod header;
 mod tiles;
 mod picked;
@@ -941,9 +941,7 @@ fn action(root: &Root, a: &AccountDto, at: &str, cx: &mut Context<Root>) -> Opti
         // Play skips it, so its button is Roblox's appeal page, signed in as it.
         Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: id.to_string() })))
     } else if signed_out(a) {
-        let vng = a.realm.as_str() == "vng";
-        let (name, user) = (label(a), a.username.as_str().to_string());
-        Button::new(key, root.tr("card.relogin")).icon("logIn").tint().tip(root.tr("card.reloginTip")).on_click(cx.listener(move |r, _, window, cx| crate::pages::quick::open_for(r, vng, name.clone(), user.clone(), window, cx)))
+        Button::new(key, root.tr("card.relogin")).icon("logIn").tint().tip(root.tr("card.reloginTip")).on_click(cx.listener(move |r, _, window, cx| crate::pages::quick::open_for(r, &id, window, cx)))
     } else {
         Button::new(key, root.tr("card.play")).icon("play").on_click(cx.listener(move |r, _, _, cx| r.play(std::slice::from_ref(&id), cx)))
     };
@@ -1497,6 +1495,9 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
     // most of the page, and with the selected accounts' bar up no line of the list was left to see (the shots of
     // every size, 2026-11-18).
     let head = header(root, all, width, rows, cx).into_any_element();
+    // (The bar for the accounts picked stands over the status bar's pills, and the list ends over it.)
+    let with_bar = !picked.is_empty() || cx.try_global::<menu::Ui>().is_some_and(|u| u.place_wanted == Some(root.nav));
+    let foot = crate::scrolled::foot();
     let (fixed_head, body) = if root.window_h.get() < 620. && !all.is_empty() { (None, div().flex().flex_col().child(head).child(body)) } else { (Some(head), body) };
     div()
         .size_full()
@@ -1515,11 +1516,12 @@ pub fn accounts(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoEle
                 .flex_1()
                 .min_h_0()
                 .relative()
-                .child(root.live.area())
-                .child(crate::scrolled::body("acc-body", body))
+                // (Windows draws them above everything of the app: they end over the pills.)
+                .child(div().absolute().top_0().left_0().right_0().bottom(px(if with_bar { 0. } else { foot })).child(root.live.area()))
+                .child(if with_bar { crate::scrolled::boxed("acc-body", body) } else { crate::scrolled::body("acc-body", body) })
                 .into_any_element()
         })
-        .when(!picked.is_empty() || cx.try_global::<menu::Ui>().is_some_and(|u| u.place_wanted == Some(root.nav)), |d| d.child(bar(root, &picked, width, cx)))
+        .when(with_bar, |d| d.pb(px(foot)).child(bar(root, &picked, width, cx)))
 }
 
 /// A pop-up menu is built while it is open and while it fades out after (kit::pop's 140 ms): not, as before, every

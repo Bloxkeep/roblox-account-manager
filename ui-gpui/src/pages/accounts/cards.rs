@@ -182,6 +182,7 @@ pub(super) fn main_button(root: &Root, a: &AccountDto, at: &str, size: f32, cx: 
     let id = id_of(a);
     let on = a.is_main;
     let key = SharedString::from(format!("{at}-main-{id}"));
+    let name: SharedString = format!("main-{id}").into();
     let tip: SharedString = root.tr(if on { "card.mainOn" } else { "card.mainSet" }).into();
     // Its outline alone while it isn't one (the star's inner part left clear), all of it in the face colour once it is:
     // drawn whole in grey, every card looked starred.
@@ -194,9 +195,14 @@ pub(super) fn main_button(root: &Root, a: &AccountDto, at: &str, size: f32, cx: 
             .justify_center()
             .rounded(px(R_M + 1.))
             .cursor_pointer()
-            .child(icon2("star", (size * 0.48).round().min(20.), c(if on { FACE } else { TEXT_2 }), if on { c(FACE) } else { ca(WHITE, 0.) }))
+            .child(crate::icon_play::icon(name.clone(), crate::icon_play::Move::Star, (size * 0.48).round().min(20.), c(if on { FACE } else { TEXT_2 }), if on { c(FACE) } else { ca(WHITE, 0.) }))
             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-            .on_click(cx.listener(move |r, _, _, _| r.send(Cmd::SetMain { on: !on, ids: vec![id.clone().to_string()] }))),
+            .on_click(cx.listener(move |r, _, _, _| {
+                if !on {
+                    crate::icon_play::again(name.clone());
+                }
+                r.send(Cmd::SetMain { on: !on, ids: vec![id.clone().to_string()] })
+            })),
     )
 }
 

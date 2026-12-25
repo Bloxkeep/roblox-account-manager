@@ -1751,6 +1751,10 @@ struct Drop {
     // How far it is from its place (its shadow deepens), whether the theme is a light one.
     // `glass`: how much of what is behind it shows through.
     float off; float light; float day; float glass;
+    // Hung on the window's top edge: how it flows into it, what is drawn out between the two, and the ones beside it.
+    float lip; float strand_x; float2 strand_end;
+    float strand_half; float strand_round; float2 joins;
+    float4 left_at; float4 left_tint; float4 right_at; float4 right_tint;
     // What is behind it (t_sprite): its corner in the window, how much of the texture it fills, the texture's size.
     float2 behind_at; float2 behind_size; float2 behind_texture; float2 behind_pad;
 };
@@ -1786,7 +1790,37 @@ float drop_tail(float2 m, float2 from, float2 tail, float big) {
     return one < .05 ? -big : one * (one - 1.) / length(q / size);
 }
 
+// Two shapes as one, the corner where they meet filled with an arc of `r`.
+float drop_join(float a, float b, float r) {
+    float2 u = max(r - float2(a, b), 0.);
+    return max(r, min(a, b)) - length(u);
+}
+
+float drop_next(float d, float2 m, float4 at, float r) {
+    return at.y < .5 ? d : drop_join(d, drop_box(m - float2(at.x, at.z * .5 - 20.), float2(at.y, at.z * .5 + 20.), at.w), r);
+}
+
+bool drop_hangs(Drop l) {
+    return l.lip + l.strand_half > 0.;
+}
+
+// One hung on the window's top edge, without the edge itself (which casts no shadow).
+float drop_hung(Drop l, float2 m) {
+    float d = drop_box(m - l.at, l.half_size, l.radius);
+    d = drop_next(drop_next(d, m, l.left_at, l.joins.x), m, l.right_at, l.joins.y);
+    if (l.strand_half > 0.) {
+        // (It leaves the edge and meets the pill straight, whichever way it leans, and is thinnest between them.)
+        float t = saturate(m.y / max(l.strand_end.y, 1.)), waist = 1. - .22 * sin(3.14159 * t) * smoothstep(20., 70., l.strand_end.y);
+        float2 p = float2(m.x - lerp(l.strand_x, l.strand_end.x, t * t * (3. - 2. * t)), max(m.y - l.strand_end.y + l.strand_half, 0.));
+        d = drop_join(d, length(p) - l.strand_half * waist, l.strand_round);
+    }
+    return d;
+}
+
 float drop_far(Drop l, float2 m) {
+    if (drop_hangs(l)) {
+        return drop_join(drop_hung(l, m), m.y + 3., max(l.lip, l.strand_half > 0. ? l.strand_round : 0.));
+    }
     float a = drop_box(m - l.at, l.half_size, l.radius);
     if (l.neck < .01) {
         return a;
@@ -1868,9 +1902,24 @@ float4 drop_fragment(LiquidVertexOutput input): SV_Target {
     Drop l = drops[input.liquid_id];
     float2 m = input.position.xy * l.unit;
     float fade = mask_fade(input.position.y, l.content_mask.fade);
+    bool hangs = drop_hangs(l);
+    // (Hung beside others: each draws its own part of the shape they make, and their colours run into each other there.)
+    if (l.left_at.y > .5) {
+        float seam = (l.left_at.x + l.left_at.y + l.at.x - l.half_size.x) * .5, w = .5 - .5 * smoothstep(0., 26., m.x - seam);
+        if (m.x < seam) discard;
+        l.tint.rgb = lerp(l.tint.rgb, l.left_tint.rgb, w);
+        l.light = lerp(l.light, l.left_tint.a, w);
+    }
+    if (l.right_at.y > .5) {
+        float seam = (l.right_at.x - l.right_at.y + l.at.x + l.half_size.x) * .5, w = .5 - .5 * smoothstep(0., 26., seam - m.x);
+        if (m.x >= seam) discard;
+        l.tint.rgb = lerp(l.tint.rgb, l.right_tint.rgb, w);
+        l.light = lerp(l.light, l.right_tint.a, w);
+    }
     float d = drop_far(l, m), off = l.off;
-    float spread = lerp(7., 30., off), below = max(drop_far(l, m - float2(0., lerp(5., 16., off))) + lerp(5., 9., off), 0.);
-    float near = max(d, 0.);
+    float2 cast = m - float2(0., lerp(5., 16., off));
+    float spread = lerp(7., 30., off), below = max((hangs ? drop_hung(l, cast) : drop_far(l, cast)) + lerp(5., 9., off), 0.);
+    float near = max(hangs ? drop_hung(l, m) : d, 0.);
     float shade = (lerp(.38, .52, off) * exp(-below * below / (spread * spread)) + .22 * exp(-near * near / 6.)) * lerp(1., .5, l.light) * lerp(1., .55, l.day) * off;
     bool smoke = l.glass > 1.5 && l.glass < 2.5;
     if (smoke) {

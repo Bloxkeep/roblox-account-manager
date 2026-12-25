@@ -92,6 +92,9 @@ thread_local! {
     /// The windows a frame is asked for at the next step.
     static ASKED: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
     static START: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The page's part, whose places are drawn right over it (`page_layer`), and how much of the window's foot the
+    /// status bar's pills float over (0: the page ends over them).
+    static PAGE: Cell<(Option<EntityId>, f32)> = const { Cell::new((None, 0.)) };
     /// The windows (and after how long, in µs) a frame is asked for by a box with its own steps (`here_every`).
     static ASKED_AFTER: RefCell<Vec<(WindowId, u64)>> = const { RefCell::new(Vec::new()) };
 }
@@ -257,7 +260,7 @@ fn placed(paint: Paint) -> impl IntoElement {
                 // covers it dims it, standing still until the cover goes. Not on the running clock: drawn only when
                 // something else made its part over (the mouse moving on the dialog), the status bar's song title
                 // jumped ahead in steps behind the update box.)
-                if MAIN.with(|m| m.get()) != Some(window.window_handle().window_id()) || covered(window, hitbox.id, bounds.center()) {
+                if MAIN.with(|m| m.get()) != Some(window.window_handle().window_id()) || covered(window, hitbox.id, seen_at(bounds, crate::shell::parts::owner(window), window)) {
                     paint(bounds, None, window, cx);
                     return;
                 }
@@ -287,16 +290,41 @@ fn placed(paint: Paint) -> impl IntoElement {
     }
 }
 
-/// The layer over the app that draws every place's motion (see the top of the file).
+/// The page's own places, drawn right over `page` and under what floats over it (the status bar's pills, at their
+/// place or carried over the page): in the layer over the app, what waits on the page was drawn over the pills' glass.
+/// `foot`: how much of the window's foot the pills float over.
+pub fn page_layer(page: EntityId, foot: f32) -> impl IntoElement {
+    PAGE.with(|p| p.set((Some(page), foot)));
+    places_layer(Some(page))
+}
+
+/// The layer over the app that draws every other place's motion (see the top of the file).
 pub fn layer() -> impl IntoElement {
+    places_layer(None)
+}
+
+/// Where a place is asked whether it is covered: its middle, or for the page's the middle of what shows over the pills
+/// (a block half behind them still moves, its lower half seen through their glass).
+fn seen_at(bounds: Bounds<Pixels>, owner: Option<EntityId>, window: &Window) -> Point<Pixels> {
+    let (page, foot) = PAGE.with(|p| p.get());
+    let line = window.viewport_size().height - px(foot);
+    if owner.is_none() || owner != page || bounds.origin.y >= line {
+        return bounds.center();
+    }
+    point(bounds.center().x, (bounds.origin.y + bounds.bottom().min(line)) / 2.)
+}
+
+fn places_layer(of: Option<EntityId>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        |_, _, window, cx| {
+        move |_, _, window, cx| {
             let t = now(cx);
             let moving = t.is_some();
-            let places: Vec<_> = PLACES.with(|p| p.borrow().iter().map(|p| (p.bounds, p.mask.clone(), p.opacity, p.rounded.clone(), p.hitbox, p.paint.clone())).collect());
-            for (bounds, mask, opacity, rounded, hitbox, paint) in &places {
-                if covered(window, *hitbox, bounds.center()) {
+            let page = PAGE.with(|p| p.get().0);
+            let mine = |owner: Option<EntityId>| if of.is_some() { owner == of } else { owner.is_none() || owner != page };
+            let places: Vec<_> = PLACES.with(|p| p.borrow().iter().filter(|p| mine(p.owner)).map(|p| (seen_at(p.bounds, p.owner, window), p.bounds, p.mask.clone(), p.opacity, p.rounded.clone(), p.hitbox, p.paint.clone())).collect());
+            for (at, bounds, mask, opacity, rounded, hitbox, paint) in &places {
+                if covered(window, *hitbox, *at) {
                     continue;
                 }
                 window.with_content_mask(Some(mask.clone()), |window| {
@@ -304,7 +332,9 @@ pub fn layer() -> impl IntoElement {
                 });
             }
             // (Those painted outside the parts are painted again before the next frame's layer.)
-            PLACES.with(|p| p.borrow_mut().retain(|p| p.owner.is_some()));
+            if of.is_none() {
+                PLACES.with(|p| p.borrow_mut().retain(|p| p.owner.is_some()));
+            }
             // (Every place moves on the clock, the marquee's words too: they moved only while another place asked
             // for frames, so with nothing else moving (a paused song's bars stand low) they stood still.)
             if moving && !places.is_empty() {

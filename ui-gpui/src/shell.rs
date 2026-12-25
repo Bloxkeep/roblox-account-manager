@@ -1,6 +1,7 @@
 // The window's frame, "Tiết chế": the icon rail on the left, the search and the main action on top, the place in a
 // panel, the accounts in a column beside it, and the line of Roblox's figures at the bottom. It holds what the app
 // sent (state, metrics) and the line to it; the places draw from that.
+use crate::icon_play::Move;
 use bk_base::cmd::{Cmd, MonitorAreaMsg, MonitorBox, MonitorShown, RobloxConfigPatch, SettingsPatch};
 use bk_base::reply::{BrowserAdded, LaunchResult, MacroQueued};
 use std::time::Duration;
@@ -19,6 +20,7 @@ pub mod fly;
 mod pet;
 mod launch_form;
 pub mod parts;
+mod top_form;
 
 use crate::{
     i18n::I18n,
@@ -160,6 +162,8 @@ pub struct Root {
     /// The notice last shown and the count it came with (drawn while it leaves), and how many were said so far.
     toast_was: ((String, String), u32),
     toast_n: u32,
+    /// What the states said last, for the icons that move when something happens.
+    icons: crate::icon_play::Watch,
     shot_asked: bool,
     /// This window's handle, for moving the app's window from the top bar (frame.rs).
     pub hwnd: Option<isize>,
@@ -882,6 +886,7 @@ impl Root {
             tray: None,
             toast_was: Default::default(),
             toast_n: 0,
+            icons: Default::default(),
             shot_asked: false,
             step_from: 1.,
             intro: 0,
@@ -1327,7 +1332,7 @@ impl Root {
                 cx.background_executor().timer(Duration::from_millis(1000 - ms + 20)).await;
                 let alive = this.update(cx, |r, cx| {
                     // (…and a card's countdown, "rejoining in 8 s", wherever cards are.)
-                    if (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(|a| Some(a.state.as_str()) == Some("running")))
+                    if (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(|a| a.state == "running"))
                         || (matches!(r.page, Page::Home | Page::Accounts) && r.accounts().iter().any(pages::accounts::counting))
                     {
                         let Some(p) = r.parts.clone() else { return cx.notify() };
@@ -1337,7 +1342,7 @@ impl Root {
                         }
                     }
                     // (…and the windows' form, how long each has been open.)
-                    if r.fly.shows(capsule::Pill::Left) && !r.fly.launching() {
+                    if !r.fly.launching() && (r.fly.shows(capsule::Pill::Left) || r.fly.hangs(capsule::Pill::Left) && crate::kit::looping() && r.accounts().iter().any(|a| a.state == "running")) {
                         r.over_changed(cx);
                     }
                     // (…and every 15 s, Home's lines that say when ("4 min ago", a preset's next run), right within 15 s.)
@@ -1452,6 +1457,7 @@ impl Root {
         pages::lock::settle(self, cx);
         pages::first::settle(self, window, cx);
         pages::games::settle_words(self, window, cx);
+        pages::games::one_game::tick_first(self);
         pages::rsettings::settle(self, window, cx);
         pages::wiki::settle(self, window, cx);
         pages::communities::settle(self, window, cx);
@@ -1700,6 +1706,34 @@ impl Root {
         }
     }
 
+    /// What the state says happened, told to the icons that move for it (icon_play.rs).
+    fn tell_icons(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked() {
+            self.icons.locked();
+            return;
+        }
+        let s = &self.state;
+        let community = s.community.as_ref().map(|c| &c.data);
+        let now = crate::time::now_secs();
+        let mut tracked: Vec<i64> = crate::game_stats::automatic::seen().into_iter().filter(|s| s.place > 0 && s.sent_at.is_some_and(|t| now - t <= 90)).map(|s| s.place).collect();
+        tracked.sort_unstable();
+        tracked.dedup();
+        let told = crate::icon_play::Told {
+            accounts: self.account_list.len(),
+            open: self.account_list.iter().filter(|a| pages::accounts::is_local(a)).count(),
+            runs: s.set().presets.iter().filter(|p| p.running > 0).count() + s.macro_runs.iter().filter(|r| r.trial != Some(true)).count(),
+            multi: s.multi.enabled,
+            pcs: community.and_then(|c| c.pcs),
+            alts: community.and_then(|c| c.alts),
+            news: s.feeds.unread as i64,
+            tracked,
+            fresh: crate::game_stats::items::fresh(),
+        };
+        if self.icons.see(told) {
+            crate::motion::ask_step(window, cx);
+        }
+    }
+
     /// The app's state come in. Only what changed is told: the accounts (`AccountList`) and the rest (`AppState`) each
     /// notify the parts that read them when they differ from the last state; Root itself (every part drawn again) only
     /// when what the frame or every part shows changed (the first state, the language, the lock, the accounts there
@@ -1794,6 +1828,7 @@ impl Root {
         }
         // (Home's newest events follow the app's states, not only its half-minute clock.)
         pages::stats::state_changed(self, cx);
+        self.tell_icons(window, cx);
         // (A month's first week: last month's Recap, announced once.)
         pages::recap::announce(self, cx);
         // Try it's log follows every state the app sends, not only the ones a frame draws.
@@ -2209,6 +2244,13 @@ impl Root {
         if let (Ok(q), true) = (std::env::var("BLOXKEEP_SHOT_CONQ"), self.con_q.read(cx).value().is_empty()) {
             self.con_q.update(cx, |s, cx| s.set_value(q, window, cx));
         }
+        #[cfg(feature = "shot")]
+        {
+            static SELL: std::sync::Once = std::sync::Once::new();
+            if let Ok(price) = std::env::var("BLOXKEEP_SHOT_SELL") {
+                SELL.call_once(|| cx.defer_in(window, move |r, window, cx| pages::profile::shot_sell(r, &price, window, cx)));
+            }
+        }
         // BLOXKEEP_SHOT_SET=perf (a part's key): Settings open on it; "multi" asks Multi-Roblox's question, "restore" Restore's;
         // "rbx-update" asks Roblox's update question, "rc-own" shows Custom Roblox settings; "dc-link" opens Discord's
         // paste box, "dc-alerts"/"dc-messages"/"dc-control" its tabs, "dc-acc" its summary accounts to tick.
@@ -2344,7 +2386,9 @@ impl Root {
             if let Ok(words) = std::env::var("BLOXKEEP_SHOT_TOAST")
                 && !SAID.swap(true, std::sync::atomic::Ordering::Relaxed)
             {
-                self.toast = Some((words, "ok".into()));
+                // ("bad:words": of that kind.)
+                let (kind, words) = words.split_once(':').filter(|(k, _)| ["bad", "warn", "info"].contains(k)).map_or(("ok", words.clone()), |(k, w)| (k, w.to_string()));
+                self.toast = Some((words, kind.to_string()));
             }
         }
         // BLOXKEEP_SHOT_KEEP_ALL=1: a shot of the Games tab with Keep playing showing every game.
@@ -3177,6 +3221,12 @@ impl Root {
         self.entered.then_some(self.intro)
     }
 
+    /// Something that needs an account, pressed with none: said, and the way to add one opens.
+    pub fn account_first(&mut self, cx: &mut Context<Self>) {
+        self.say(self.tr("rc.noAccounts"), "info");
+        self.add_account(cx);
+    }
+
     /// Add account: the sign-in screen (opened by render: Pending::Add).
     pub fn add_account(&mut self, cx: &mut Context<Self>) {
         self.pending.push(Pending::Add);
@@ -3284,7 +3334,7 @@ impl Root {
             .accounts()
             .iter()
             .filter(|a| {
-                let local = Some(a.state.as_str()) == Some("running");
+                let local = a.state == "running";
                 let on = a.session.as_ref().map(|x| &x.auto_rejoin).copied().or_else(|| Some(a.auto_rejoin)).unwrap_or(false);
                 (local && on) || a.rejoin.is_some()
             })
@@ -4857,13 +4907,18 @@ impl Root {
                         .flex_none()
                         .items_center()
                         .gap(px(6.))
+                        // (Over the switch too: it is what the mouse goes to, and it had no name.)
+                        .id("multi")
+                        .tooltip(move |_, cx| cx.new(|_| Tip(multi_tip.clone())).into())
                         .when(level < 6 || multi_warn, |d| {
                             d.child(
                                 focusable(div().id("multi-help"))
                                     .cursor_pointer()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .child(icon("layers", BAR_MARK, if multi_warn { c(WARN) } else { ca(TEXT, 0.6) }))
-                                    .tooltip(move |_, cx| cx.new(|_| Tip(multi_tip.clone())).into())
+                                    .child({
+                                        let ink = if multi_warn { c(WARN) } else { ca(TEXT, 0.6) };
+                                        crate::icon_play::icon("multi", Move::Sheets, BAR_MARK, ink, ink)
+                                    })
                                     .on_click(cx.listener(move |r, _, window, cx| {
                                         if to_updates {
                                             r.settings.part = pages::settings::Part::Roblox;
@@ -4875,7 +4930,7 @@ impl Root {
                                     })),
                             )
                         })
-                        .child(no_pick(Switch::new("multi", multi).small().on_toggle(cx.listener(move |r, on: &bool, window, cx| {
+                        .child(no_pick(Switch::new("multi-switch", multi).small().on_toggle(cx.listener(move |r, on: &bool, window, cx| {
                             // Like app.js's setMulti: turning it on asks first (Roblox's rules); the state that comes
                             // back moves the switch.
                             if *on {
@@ -4883,7 +4938,7 @@ impl Root {
                                     r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
                                 });
                             } else {
-                                r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() }));
+                                r.multi_off();
                             }
                             cx.notify();
                         })))),
@@ -4901,6 +4956,7 @@ impl Root {
         }
         // (A pill out of the bar leaves its room there, with a mark that brings it back: fly.rs, `fly_slot`.)
         let away = |p: capsule::Pill, now: f32| div().relative().flex_none().w(px(now.max(0.))).h(px(BAR_PILL_H)).child(capsule::note_at(p.key())).into_any_element();
+        let live = self.frame.under;
         let [hold_left, hold_music, hold_right] = capsule::Pill::ALL.map(|p| cx.listener(move |r: &mut Root, e: &MouseDownEvent, window, cx| r.pill_down(p, e.position, window, cx)));
         div()
             .relative()
@@ -4933,15 +4989,15 @@ impl Root {
             // shell/fly.rs. Its buttons keep their own presses.)
             .child(match self.fly.out(capsule::Pill::Left) {
                 true => away(capsule::Pill::Left, lw_now),
-                false => bar_pill("bar-left", lw_now, lw, BAR_PAD, left_pad_r, 1., None, left.into_any_element()).on_mouse_down(MouseButton::Left, hold_left).into_any_element(),
+                false => bar_pill("bar-left", lw_now, lw, BAR_PAD, left_pad_r, 1., None, live, left.into_any_element()).on_mouse_down(MouseButton::Left, hold_left).into_any_element(),
             })
             .child(div().flex_1().min_w_0().flex().justify_center().children(music.map(|d| match self.fly.out(capsule::Pill::Music) {
                 true => away(capsule::Pill::Music, mw_now),
-                false => bar_pill("bar-music", mw_now, mw, BAR_RING_IN, 4., m_fade, music_shade, d.into_any_element()).on_mouse_down(MouseButton::Left, hold_music).into_any_element(),
+                false => bar_pill("bar-music", mw_now, mw, BAR_RING_IN, 4., m_fade, music_shade, live, d.into_any_element()).on_mouse_down(MouseButton::Left, hold_music).into_any_element(),
             })))
             .child(match self.fly.out(capsule::Pill::Right) {
                 true => away(capsule::Pill::Right, rw_now),
-                false => bar_pill("bar-right", rw_now, rw, if ready { 4. } else { BAR_PAD }, BAR_PAD, 1., None, right.into_any_element()).on_mouse_down(MouseButton::Left, hold_right).into_any_element(),
+                false => bar_pill("bar-right", rw_now, rw, if ready { 4. } else { BAR_PAD }, BAR_PAD, 1., None, live, right.into_any_element()).on_mouse_down(MouseButton::Left, hold_right).into_any_element(),
             })
             .child(crate::scene::on_page(false))
     }
@@ -4978,8 +5034,8 @@ impl Root {
     }
 
     fn toast_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // No connection: its notice holds the place until the connection is back (no other notice shows meanwhile).
-        if let Some(words) = self.offline {
+        // No connection: its notice stays until the connection is back, the others under it.
+        let lost = self.offline.map(|words| {
             let notice = div()
                 .max_w(px(480.))
                 .pl(px(14.))
@@ -4993,29 +5049,56 @@ impl Root {
                 .text_size(px(T_M))
                 .child(div().flex_none().child(crate::kit::spinner(16., c(WARN))))
                 .child(div().min_w_0().line_height(px(19.)).child(self.tr(words)));
-            return Some(div().absolute().top(px(((TOP - 44.) / 2.).max(0.))).left_0().right_0().flex().justify_center().child(slide_in("net-lost".to_string(), notice)).into_any_element());
+            slide_in("net-lost".to_string(), notice)
+        });
+        let said = self.toast_notice(window, cx);
+        if lost.is_none() && said.is_none() {
+            return None;
         }
-        // Every notice goes away by itself after 5 s, whoever said it. Only the app's own "toast" event started a
+        // In the middle of the title bar (its empty part between the arrows and the quick search): at the foot it lay
+        // over the cards' Close buttons and the play bar.
+        Some(div().absolute().top(px(((TOP - 44.) / 2.).max(0.))).left_0().right_0().flex().flex_col().items_center().gap(px(8.)).children(lost).children(said).into_any_element())
+    }
+
+    /// Whether a notice has its way to the Console on it: something failed, or the app itself warned (a page's own
+    /// "Select accounts first" has nothing more to read there), and it isn't shown already.
+    fn toast_leads(&self, text: &str, kind: &str) -> bool {
+        #[cfg(feature = "core")]
+        let own = self.toast_core.as_deref() == Some(text);
+        #[cfg(not(feature = "core"))]
+        let own = { let _ = text; true };
+        let there = self.page == Page::Stats && self.stats.tab == pages::stats::Tab::Console;
+        !self.locked() && !there && (matches!(kind, "error" | "bad") || kind == "warn" && own)
+    }
+
+    fn toast_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Every notice goes away by itself after 5 s (9 with its way to the Console), whoever said it. Only the app's own "toast" event started a
         // timer, so one a page set itself ("Opened 1 account.", "Select accounts first") stayed for good (owner, on
         // the real app, 2026-11-13). The timer starts here, where every notice passes; a newer notice drops it.
         match self.toast.clone() {
             Some(now) => {
                 let key = (now, self.toast_n);
                 if self.toast_timed.as_ref() != Some(&key) {
-                    let text = key.0.0.clone();
+                    let (text, key_kind) = (key.0.0.clone(), key.0.1.clone());
                     // A warning or an error the page said by itself goes to error.log here, the one place every
                     // notice passes (the app's own are written where the app says them: `toast_core`). 43 places in
                     // the pages set one; whether each also wrote a line was never checked one by one.
                     #[cfg(feature = "core")]
                     if matches!(key.0.1.as_str(), "bad" | "warn" | "error") && self.toast_core.as_deref() != Some(text.as_str()) {
                         crate::core::log::note_file(&format!("Shown by the page ({}): {}", key.0.1, crate::core::app::feedback::scrub_text(&text, Vec::new())));
+                        // (And in the Console, where the notice's own button leads.)
+                        let (kind, tone) = if key.0.1 == "warn" { ("warn", "warn") } else { ("error", "bad") };
+                        crate::core::log::console_line(kind, None, tone, "", &text);
                     }
                     self.toast_timed = Some(key);
+                    crate::icon_play::again("toast");
                     // (A shot says so: a hidden window can't show the notice leaving.)
                     #[cfg(feature = "shot")]
                     eprintln!("shot: toast timed: {text}");
+                    // (One with a way to read more on it: long enough to read it and get there.)
+                    let stay = if self.toast_leads(&text, &key_kind) { 9 } else { 5 };
                     self.toast_task = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_secs(5)).await;
+                        cx.background_executor().timer(Duration::from_secs(stay)).await;
                         let _ = this.update(cx, |r, cx| {
                             if r.toast.as_ref().is_some_and(|(t, _)| *t == text) {
                                 r.toast = None;
@@ -5039,12 +5122,13 @@ impl Root {
         let ((text, kind), first) = self.toast_was.clone();
         let again = self.toast_n != first;
         let (dot, mark) = match kind.as_str() {
-            "ok" => (OK, "check"),
-            "warn" => (WARN, "alert"),
-            "error" | "bad" => (BAD, "alert"),
-            _ => (TEXT_2, "info"),
+            "ok" => (OK, Move::Tick),
+            "warn" => (WARN, Move::Warn),
+            "error" | "bad" => (BAD, Move::Fail),
+            _ => (TEXT_2, Move::Info),
         };
         let key = format!("toast-{text}");
+        let leads = self.toast_leads(&text, &kind);
         let notice = div()
                     .max_w(px(480.))
                     .pl(px(14.))
@@ -5057,11 +5141,23 @@ impl Root {
                     .relative()
                     .child(self.live.cover())
                     .child(crate::kit::menu_glass(R_L + 4.))
-                    .child(div().size(px(25.)).flex_none().rounded_full().bg(ca(dot,0.14)).flex().items_center().justify_center().child(icon(mark, 15., c(dot))))
+                    .child(div().size(px(25.)).flex_none().rounded_full().bg(ca(dot,0.14)).flex().items_center().justify_center().child(crate::icon_play::icon("toast", mark, 15., c(dot), c(dot))))
                     .child(div().min_w_0().line_height(px(19.)).child(text))
+                    // What went on around it is in the Console, still there once this has gone.
+                    .when(leads, |d| {
+                        d.child(Button::new("toast-log", self.tr("toast.log")).small().quiet().on_click(cx.listener(|r, _, _, cx| {
+                            r.stats.tab = pages::stats::Tab::Console;
+                            r.toast = None;
+                            r.go(Page::Stats);
+                            cx.notify();
+                        })))
+                    })
                     // Something failed: reporting it is one click away, on the notice itself.
                     .when(matches!(kind.as_str(), "error" | "bad") && !self.locked(), |d| {
-                        d.child(Button::new("toast-report", self.tr("fb.report")).small().quiet().on_click(cx.listener(|r, _, window, cx| pages::extras::open_feedback(r, window, cx))))
+                        d.child(Button::new("toast-report", self.tr("fb.report")).small().quiet().on_click(cx.listener(|r, _, window, cx| {
+                            let said = r.toast.take().map(|(text, _)| text).unwrap_or_default();
+                            pages::extras::open_feedback_about(r, &said, window, cx);
+                        })))
                     });
         // It slides up into place, a little past it and back, as the web page's did (kit::slide_in); a new notice
         // (other words) slides in again, the same one said again only shakes, and it sinks and fades as it leaves.
@@ -5072,16 +5168,24 @@ impl Root {
         } else {
             slide_in(key, notice).into_any_element()
         };
-        // In the middle of the title bar (its empty part between the arrows and the quick search): at the foot it lay
-        // over the cards' Close buttons and the play bar.
-        Some(div().absolute().top(px(((TOP - 44.) / 2.).max(0.))).left_0().right_0().flex().justify_center().child(notice).into_any_element())
+        Some(notice)
     }
 }
 
 /// A place's button in the rail, its name under the mouse; the place you're on is a faint yellow square.
 fn nav_button(p: Page, page: Page, i18n: &I18n, cx: &mut Context<Root>) -> AnyElement {
-    IconButton::new(SharedString::from(format!("nav-{}", p.key())), p.icon())
-        .size(42.)
+    let b = IconButton::new(SharedString::from(format!("nav-{}", p.key())), p.icon());
+    // (Home and Settings tell of nothing that happens.)
+    let b = match p {
+        Page::Accounts => b.plays("nav-accounts", Move::Join),
+        Page::Games => b.plays("nav-games", Move::Square),
+        Page::Auto => b.plays("nav-auto", Move::Chase),
+        Page::Stats => b.plays("nav-stats", Move::Clock),
+        Page::Farm => b.plays("nav-farm", Move::Chart),
+        Page::Find => b.plays("nav-find", Move::Gem),
+        Page::Home | Page::Settings => b,
+    };
+    b.size(42.)
         .selected(p == page)
         .tip(i18n.t(p.label_key()))
         .on_click(cx.listener(move |r, _, _, cx| {
@@ -5098,6 +5202,8 @@ const BAR_PILL_H: f32 = 32.;
 /// The status bar's height: its pills and the room over and under them (`status`).
 const STATUS_H: f32 = 8. + BAR_PILL_H + 10.;
 const BAR_BODY: f32 = 0.38;
+/// The same with the page going on under it (its glass has a tint of its own already).
+const BAR_BODY_LIVE: f32 = 0.1;
 const BAR_PAD: f32 = 13.;
 const BAR_PILL_GAP: f32 = 11.;
 /// The room between the right pill's groups (each opens with its mark, no lines between them), and the marks' size.
@@ -5266,7 +5372,8 @@ fn bar_line_moved(now: Option<&crate::media::Playing>) -> bool {
 /// Its edge is lit from above (a top rim brighter than the faint ring round it, brighter still under the mouse) and
 /// it sits on a soft shadow, `shade` when it has its own colour (the song's cover), as the mock-up has it
 /// (artifacts/mock/con-nhong.html).
-fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: f32, shade: Option<Hsla>, inner: AnyElement) -> Stateful<Div> {
+#[allow(clippy::too_many_arguments)]
+fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: f32, shade: Option<Hsla>, live: bool, inner: AnyElement) -> Stateful<Div> {
     let light = crate::theme::light();
     let group = SharedString::from(format!("{id}-g"));
     let r = BAR_PILL_H / 2.;
@@ -5283,7 +5390,9 @@ fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: 
         .cursor_pointer()
         .shadow(bar_shade(shade, 1.))
         .child(capsule::note_at(id))
-        .children(bar_skin(r, Some(group)))
+        // (What it lies over is not pressed through it, but still scrolls.)
+        .when(live, |d| d.block_mouse_except_scroll())
+        .children(bar_skin(r, Some(group), live))
         .child(bar_words(to, pad_l, pad_r, inner))
 }
 
@@ -5310,13 +5419,14 @@ fn bar_words(to: f32, pad_l: f32, pad_r: f32, inner: AnyElement) -> Div {
 /// near-black body over the glass, and thick glass's edge: a bright line where the light comes in at the top, a fainter
 /// one where it leaves at the bottom, a soft light just inside the rim, the upper half of the body faintly lit.
 /// `group`: its rim brightens under the mouse with it.
-fn bar_skin(r: f32, group: Option<SharedString>) -> Vec<Div> {
+/// `live`: the page goes on under it, and shows through (else the theme's picture alone, frosted beforehand).
+fn bar_skin(r: f32, group: Option<SharedString>, live: bool) -> Vec<Div> {
     let light = crate::theme::light();
     let ring = if light { c(LINE) } else { ca(WHITE, 0.06) };
     let whole = || div().absolute().inset_0().rounded(px(r));
     vec![
-        div().absolute().inset_0().child(crate::kit::glass_pane(r)),
-        whole().bg(if light { hsla(0., 0., 1., 0.35) } else { hsla(0., 0., 0., BAR_BODY) }),
+        div().absolute().inset_0().child(if live { crate::kit::Glassy { shadow: 0., ..crate::kit::Glassy::panel(r) }.ground() } else { crate::kit::glass_pane(r) }),
+        whole().bg(if light { hsla(0., 0., 1., 0.35) } else { hsla(0., 0., 0., if live { BAR_BODY_LIVE } else { BAR_BODY }) }),
         whole().bg(linear_gradient(180., linear_color_stop(hsla(0., 0., 1., if light { 0.4 } else { 0.08 }), 0.), linear_color_stop(hsla(0., 0., 1., 0.), 0.6))),
         whole().shadow(if light {
             vec![bar_inset(hsla(0., 0., 1., 1.), 1., 0.), bar_inset(hsla(0., 0., 1., 0.6), 2., 3.), bar_inset(hsla(0., 0., 0., 0.1), -1., 0.)]
@@ -5412,7 +5522,7 @@ fn side_groups(all: &[AccountDto], query: &str, state: u64) -> std::rc::Rc<SideG
             continue;
         }
         g.any = true;
-        if Some(a.state.as_str()) == Some("running") {
+        if a.state == "running" {
             let dropped = pages::home::is_dropped(a);
             // Open but back on Roblox's menu (or signed out in it): a group of its own, not "Playing".
             let menu = pages::accounts::in_menu(a);
@@ -5513,8 +5623,18 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
         _ if opening => (Some(root.tr("act.opening")), c(MUTED)),
         // (One account: the card's words, not the filter chip's: Spanish and Portuguese say the chip's in the plural.)
         Some(k) => (Some(root.tr(if k == "chip.banned" { "card.banned" } else { "card.expired" })), c(if k == "chip.banned" { MUTED } else { BAD })),
+        // (Dropped: why, as the Accounts page says it; the game's name alone in orange told nothing.)
+        None if dropped => {
+            let (why, tone, _) = pages::accounts::state_of(root, a);
+            (Some(why), c(tone))
+        }
         // (Online in Roblox's blue, as the Accounts page writes it.)
-        None => (game, if dropped { c(WARN) } else if !running && !menu && presence == "online" { c(ONLINE) } else { c(MUTED) }),
+        None => (game, if !running && !menu && presence == "online" { c(ONLINE) } else { c(MUTED) }),
+    };
+    // (Too long for the column, the game's own words above all: whole under the mouse.)
+    let open_tip = match &sub {
+        Some(why) if dropped => why.clone().into(),
+        _ => open_tip,
     };
     let first: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let fix: Option<AnyElement> = if dropped {
@@ -5525,10 +5645,9 @@ fn account_row(a: &AccountDto, dropped: bool, root: &Root, cx: &mut Context<Root
             r.rejoin(&me, cx);
         })).into_any_element())
     } else if trouble == Some("chip.invalid") {
-        let vng = a.realm == "vng";
-        let (who, user) = (name.to_string(), a.username.clone());
+        let who = a.id.clone();
         // (Its icon alone: the red line under the name says what is wrong, and a long name keeps its room.)
-        Some(IconButton::new(SharedString::from(format!("relogin-{id}")), "logIn").size(30.).filled().tip(root.tr("card.relogin")).on_click(cx.listener(move |r: &mut Root, _, window, cx| crate::pages::quick::open_for(r, vng, who.clone(), user.clone(), window, cx))).into_any_element())
+        Some(IconButton::new(SharedString::from(format!("relogin-{id}")), "logIn").size(30.).filled().tip(root.tr("card.relogin")).on_click(cx.listener(move |r: &mut Root, _, window, cx| crate::pages::quick::open_for(r, &who, window, cx))).into_any_element())
     } else {
         None
     };
@@ -6001,9 +6120,11 @@ impl Root {
         // (The top bar's glass, where the picture is too light along its top for the bar's words: scene::top_glass.)
         self.top_glass = if locked || lost { None } else { crate::scene::top_glass(window, cx) };
         let top_glass = self.top_glass.is_some();
-        self.frame = parts::Frame { locked, lost, with_side, slide, main_w, top_glass };
         // (Locked: only the lock screen and the window's own buttons; nothing of the app to click.)
         let bars = !locked && !lost;
+        // (The page goes on under the pills, which float over it; with panels on the page a panel ends over the bar.)
+        let under = bars && crate::theme::glass_blocks();
+        self.frame = parts::Frame { locked, lost, with_side, slide, main_w, top_glass, under };
         let mut shown = vec![p.top.entity_id(), p.page.entity_id(), p.island.entity_id(), p.over.entity_id()];
         if bars {
             shown.extend([p.rail.entity_id(), p.status.entity_id()]);
@@ -6013,6 +6134,7 @@ impl Root {
         }
         crate::motion::keep(&shown);
         self.live.keep(&shown);
+        let moves = crate::motion::page_layer(p.page.entity_id(), if under { STATUS_H } else { 0. });
         let style = StyleRefinement::default;
         div()
             .size_full()
@@ -6022,6 +6144,7 @@ impl Root {
             .when(bars, |d| d.child(p.rail.cached(style().w(px(RAIL)).h_full().flex_none())))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -6039,11 +6162,20 @@ impl Root {
                             .flex()
                             .gap(px(GAP))
                             .child(p.page.cached(style().flex_1().min_w_0().h_full()))
-                            .when(with_side, |d| d.child(p.side.cached(style().w(px(SIDE)).h_full().flex_none())));
+                            // (The accounts' column ends over the pill under it: nothing of it scrolls away there.)
+                            .when(with_side, |d| {
+                                let side = p.side.cached(style().w(px(SIDE)).h_full().flex_none());
+                                d.child(div().h_full().flex_none().when(under, |d| d.pb(px(STATUS_H))).child(side))
+                            });
                         d.child(top).child(page)
                     })
+                    // (What moves on the page, under the pills: motion.rs.)
+                    .child(moves)
                     // (Glass: the gutter the panels keep between them, above it too.)
-                    .when(bars, |d| d.child(p.status.cached(style().w_full().h(px(STATUS_H)).flex_none()))),
+                    .when(bars, |d| {
+                        let at = if under { style().absolute().left(px(GAP + 4.)).right(px(GAP)).bottom_0() } else { style().w_full().flex_none() };
+                        d.child(p.status.cached(at.h(px(STATUS_H))))
+                    }),
             )
             .child(p.island.cached(style().absolute().inset_0()))
             .child(p.over.cached(style().absolute().inset_0()))
@@ -6077,6 +6209,8 @@ impl Root {
         // (What comes on the page after this is a late arrival: kit::arrive.)
         crate::kit::page_is(self.nav.wrapping_mul(64) + pages::games::view_key(self));
         let f = self.frame;
+        let foot = if f.under { STATUS_H } else { 0. };
+        crate::scrolled::set_foot(foot);
         let main_w = f.main_w;
         let page = self.page;
         let slid = (f.slide && self.side_open).then(|| {
@@ -6085,7 +6219,7 @@ impl Root {
                 .absolute()
                 .top_0()
                 .right_0()
-                .bottom_0()
+                .bottom(px(foot))
                 .child(self.side(None, true, cx))
                 .on_mouse_down_out(cx.listener(|r, _, _, cx| {
                     r.side_open = false;
@@ -6131,6 +6265,7 @@ impl Root {
                 panel().size_full().overflow_hidden().child(pages::not_yet(self, page))
             }
         };
+        crate::scrolled::set_foot(0.);
         let strip = if f.with_side || self.locked() || self.lost { None } else { self.drop_strip(cx) };
         let frost = if f.locked || crate::theme::glass_blocks() { None } else { crate::scene::frost(R_PANEL, window, cx) };
         let frost = frost.map(|g| ground_in("ground-in-page", self.intro_seen(), !pages::lock::opening_plays(self), g));

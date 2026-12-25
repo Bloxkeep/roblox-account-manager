@@ -110,11 +110,13 @@ pub(super) struct Item {
     pub id: String,
     /// The game it was opened for, as Play was told it (None: Roblox's home screen).
     pub place: Option<i64>,
-    row: LaunchStepDto,
+    pub(super) row: LaunchStepDto,
     pour: Pour,
     /// How long each part and the whole took last time this game was opened here.
     before: Option<[f32; 6]>,
     kept: bool,
+    /// Signed in again since it failed: it can be opened again.
+    pub(super) signed: bool,
 }
 
 /// How far past the way's seen moments an account is. A game's stations: Roblox's human check, signed in, Roblox open, a
@@ -151,7 +153,7 @@ fn secs(from: Stamp, to: Stamp) -> f32 {
 impl Item {
     fn new(row: &LaunchStepDto) -> Self {
         let place = row.game.as_ref().map(|g| g.place_id);
-        Self { id: row.id.clone(), place, before: took(key_of(row)), row: row.clone(), pour: Pour::new(), kept: false }
+        Self { id: row.id.clone(), place, before: took(key_of(row)), row: row.clone(), pour: Pour::new(), kept: false, signed: false }
     }
 
     fn home(&self) -> bool {
@@ -460,6 +462,7 @@ impl Launch {
             {
                 it.before = took(key_of(r));
                 it.pour = Pour::new();
+                it.signed = false;
                 it.row = LaunchStepDto { id: r.id.clone(), game: r.game.clone(), ..Default::default() };
             }
         }
@@ -741,7 +744,7 @@ fn decimal(v: f32) -> String {
 impl Root {
     /// What to paint for an account's game: the plain dark, then its picture coming in over it, and the liquid's
     /// colours. The picture is asked for the first time.
-    fn launch_picture(&mut self, it: &Item, cx: &mut Context<Self>) -> (Arc<LiquidPicture>, Option<(Arc<LiquidPicture>, Instant)>, Hues) {
+    pub(super) fn launch_picture(&mut self, it: &Item, cx: &mut Context<Self>) -> (Arc<LiquidPicture>, Option<(Arc<LiquidPicture>, Instant)>, Hues) {
         let accent = c(FACE);
         let grey = hues(accent.h * 360.);
         let flat = self.fly.pics.flat();
@@ -778,7 +781,7 @@ impl Root {
     }
 
     /// An account's picture and liquid, filling its box: painted anew at the motion's own pace, the form kept.
-    fn liquid_box(&mut self, l: &Rc<RefCell<Launch>>, i: usize, size: (f32, f32), row: bool, radius: f32, on: f32, bar: f32, alpha: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn liquid_box(&mut self, l: &Rc<RefCell<Launch>>, i: usize, size: (f32, f32), row: bool, radius: (f32, f32), on: f32, bar: f32, alpha: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (flat, picture, hues) = {
             let l = l.borrow();
             self.launch_picture(l.items.get(i)?, cx)
@@ -794,7 +797,7 @@ impl Root {
                 };
                 let Some(it) = launch.items.get(i) else { return false };
                 let mut look = it.liquid(size, row, on, bar, &hues, now);
-                let corners = Corners::all(px(radius));
+                let corners = Corners { top_left: px(radius.1), top_right: px(radius.1), bottom_left: px(radius.0), bottom_right: px(radius.0) };
                 // (Under the picture only until it is wholly there.)
                 let shown = picture.as_ref().map_or(0., |(_, at)| sm(0., 0.35, now.duration_since(*at).as_secs_f32()));
                 if shown < 1. {
@@ -831,6 +834,30 @@ impl Root {
             .size_full()
             .into_any_element(),
         )
+    }
+
+    /// It didn't get in because its sign-in is gone: signing in comes before trying again.
+    fn launch_signed_out(&self, it: &Item, cx: &App) -> bool {
+        it.step() == Step::Bad && !it.signed && (it.row.failed.as_deref() == Some("signedout") || self.accounts_in(cx).iter().any(|a| a.id == it.id && a.cookie_valid == Some(false)))
+    }
+
+    /// The button beside an account that didn't get in: Sign in, or Try again.
+    fn launch_way_back(&self, key: impl Into<ElementId>, icon: bool, it: &Item, launching: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = it.id.clone();
+        if self.launch_signed_out(it, cx) {
+            return no_pick(self::key(key, icon.then_some("logIn"), &self.tr("card.relogin"), Look::Main, None, cx.listener(move |r, _, window, cx| pages::quick::open_for(r, &id, window, cx)))).into_any_element();
+        }
+        no_pick(self::key(key, icon.then_some("refresh"), &self.tr("pw.retry"), Look::Main, None, cx.listener(move |r, _, _, cx| r.launch_retry(vec![id.clone()], cx))).when(launching, |d| d.opacity(0.5))).into_any_element()
+    }
+
+    /// The accounts one press may try again together: those that didn't get in and may at once (not one that must sign
+    /// in first, nor one the game banned), when all of them go to the same game.
+    fn launch_again(&self, l: &Launch, cx: &App) -> Vec<String> {
+        let able: Vec<&Item> = l.items.iter().filter(|it| it.step() == Step::Bad && it.row.failed.as_deref() != Some("banned") && !self.launch_signed_out(it, cx)).collect();
+        if able.windows(2).any(|two| two[0].place != two[1].place) {
+            return Vec::new();
+        }
+        able.into_iter().map(|it| it.id.clone()).collect()
     }
 
     fn launch_name(&self, id: &str, cx: &App) -> String {
@@ -1032,7 +1059,7 @@ impl Root {
         let (pw, ph) = (mix(22., w, k), mix(22., h, k));
         let radius = mix(6., r, sm(0., 0.35, k));
         let (on, bar) = (sm(0.15, 0.85, k), sm(0.62, 0.92, show.q));
-        let picture = self.liquid_box(l, 0, (ONE.0, form.1), false, radius, on, bar, alpha, cx).map(|p| div().absolute().left(px(mix(show.small.0 + 5., 0., k))).top(px(mix(show.small.1 + 5., 0., k))).w(px(pw)).h(px(ph)).child(p).into_any_element());
+        let picture = self.liquid_box(l, 0, (ONE.0, form.1), false, (radius, if show.flat { 0. } else { radius }), on, bar, alpha, cx).map(|p| div().absolute().left(px(mix(show.small.0 + 5., 0., k))).top(px(mix(show.small.1 + 5., 0., k))).w(px(pw)).h(px(ph)).child(p).into_any_element());
         (picture, self.launch_one(l, show, (w, h), form, cx), true)
     }
 
@@ -1094,12 +1121,13 @@ impl Root {
                         .gap(px(8.))
                         .opacity(fresh)
                         .child(no_pick(key("lf-activity", Some("history"), &self.tr("lf.activity"), Look::Picture, None, cx.listener(|r, _, _, cx| {
-                            r.pill_led_away(Pill::Left, cx);
+                            // (Home wherever it is: over the window's middle it lay on what it leads to.)
+                            r.pill_home(Pill::Left, cx);
                             r.stats.tab = pages::stats::Tab::Activity;
                             r.go(Page::Stats);
                             cx.notify();
                         }))))
-                        .child(no_pick(key("lf-again", Some("refresh"), &self.tr("pw.retry"), Look::Main, None, cx.listener(move |r, _, _, cx| r.launch_retry(&id, cx))).when(launching, |d| d.opacity(0.5)))),
+                        .child(self.launch_way_back("lf-again", true, it, launching, cx)),
                 )
             })
         } else {
@@ -1261,6 +1289,7 @@ impl Root {
             parts.join(", ")
         };
         let launching = self.state_in(cx).launching;
+        let again = if over { self.launch_again(&l.borrow(), cx) } else { Vec::new() };
         let turn = |to: usize| {
             cx.listener(move |r: &mut Root, _: &ClickEvent, _, cx| {
                 if let Some(l) = &r.fly.launch_shown() {
@@ -1296,16 +1325,19 @@ impl Root {
                     .child(div().mt(px(3.)).text_size(px(12.5)).text_color(super::fly::quiet()).truncate().child(sub)),
             )
             .children(pager)
+            .when(again.len() > 1, |d| {
+                d.child(no_pick(key("lf-again-all", Some("refresh"), &self.tr("lf.retryAll"), Look::Main, None, cx.listener(move |r, _, _, cx| r.launch_retry(again.clone(), cx))).when(launching, |d| d.opacity(0.5))))
+            })
             .when(!over, |d| d.child(no_pick(key("lf-stop", None, &self.tr("lf.stopRest"), Look::Plain, None, cx.listener(|r, _, _, cx| r.launch_cancel(cx))))));
 
         let white = |a: f32| hsla(0., 0., 1., a);
         let mut rows = div().px(px(PAD)).flex().flex_wrap().gap_x(px(10.)).gap_y(px(ROW_GAP));
         for (nth, i) in (page * per..n.min((page + 1) * per)).enumerate() {
-            let liquid = self.liquid_box(l, i, (w, ROW_H), true, 18., 1., 1., show.part(nth + 1), cx);
+            let liquid = self.liquid_box(l, i, (w, ROW_H), true, (18., 18.), 1., 1., show.part(nth + 1), cx);
             let l = l.borrow();
             let it = &l.items[i];
             let step = it.step();
-            let (is_bad, id) = (step == Step::Bad, it.id.clone());
+            let is_bad = step == Step::Bad;
             let wait = l.wait.as_ref().filter(|w| step == Step::Wait && w.id == it.id);
             let words = wait.map_or_else(|| self.launch_words(it, true, cx), |w| self.wait_words(w, cx));
             let whole: SharedString = words.clone().into();
@@ -1313,7 +1345,7 @@ impl Root {
             let last = {
                 let d = div().flex_none().h(px(34.)).min_w(px(30.)).flex().items_center().justify_end();
                 if is_bad {
-                    d.opacity(fresh).child(no_pick(key(("lf-again", i), None, &self.tr("pw.retry"), Look::Main, None, cx.listener(move |r, _, _, cx| r.launch_retry(&id, cx))).when(launching, |d| d.opacity(0.5))))
+                    d.opacity(fresh).child(self.launch_way_back(("lf-again", i), false, it, launching, cx))
                 } else if step == Step::Done && it.pour.tick.to > 0. {
                     d.child(tick(30., it.pour.tick.x))
                 } else if let Some(w) = wait {

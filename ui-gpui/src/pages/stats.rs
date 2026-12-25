@@ -703,7 +703,7 @@ pub fn stats(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             if st.tab == Tab::Console {
                 d.child(console(root, inner, cx))
             } else {
-                d.child(crate::scrolled::with_bar("stats-body", &st.scroll, div().id("stats-body").size_full().overflow_y_scroll().track_scroll(&st.scroll).child(div().px(px(SIDE)).pt(px(4.)).pb(px(32.)).child(body))))
+                d.child(crate::scrolled::with_bar("stats-body", &st.scroll, div().id("stats-body").size_full().pb(px(crate::scrolled::foot())).overflow_y_scroll().track_scroll(&st.scroll).child(div().px(px(SIDE)).pt(px(4.)).pb(px(32.)).child(body))))
             }
         })
         .into_any_element()
@@ -1040,9 +1040,9 @@ fn figures(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
                 }))).into_any_element()
             };
             let blocks = vec![
-                crate::pages::home::stage_block(root.tr("st.w.time"), crate::pages::home::block_text("clock", None, root.tr("st.w.timeSub"), None), None, false),
-                crate::pages::home::stage_block(root.tr("alog.title"), crate::pages::home::block_text("activity", None, root.tr("alog.note"), None), Some(tab_button("st-w-act", root.tr("alog.title"), Tab::Activity, "activity", cx)), false),
-                crate::pages::home::stage_block(root.tr("con.title"), crate::pages::home::block_text("code", None, root.tr("con.note"), None), Some(tab_button("st-w-con", root.tr("con.title"), Tab::Console, "console", cx)), false),
+                crate::pages::home::stage_block(root.tr("st.w.time"), crate::pages::home::block_text("clock", ONLINE, None, root.tr("st.w.timeSub"), None), None, false),
+                crate::pages::home::stage_block(root.tr("alog.title"), crate::pages::home::block_text("activity", OK, None, root.tr("alog.note"), None), Some(tab_button("st-w-act", root.tr("alog.title"), Tab::Activity, "activity", cx)), false),
+                crate::pages::home::stage_block(root.tr("con.title"), crate::pages::home::block_text("code", WARN, None, root.tr("con.note"), None), Some(tab_button("st-w-con", root.tr("con.title"), Tab::Console, "console", cx)), false),
             ];
             return div().pt(px(8.)).child(crate::pages::home::empty_stage(root, 4, None, root.tr("stats.emptyTitle"), root.tr("stats.emptyText"), Some(main.into_any_element()), blocks, None, w, cx));
         }
@@ -2695,7 +2695,7 @@ fn console(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
         .flex_1()
         .min_h_0()
         .px(px(SIDE))
-        .pb(px(SIDE))
+        .pb(px(SIDE + crate::scrolled::foot()))
         .flex()
         .flex_col()
         .gap(px(12.))

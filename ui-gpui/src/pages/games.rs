@@ -30,7 +30,7 @@ use crate::{
 
 mod corner;
 mod cards;
-mod one_game;
+pub(crate) mod one_game;
 
 /// A country's name from its two-letter code, in the app's language.
 pub fn country_name(root: &Root, cc: &str) -> String {
@@ -917,6 +917,10 @@ pub struct Data {
     pub typed: u64,
     /// Play on a game's page: the game (its Open id) and the accounts ticked to join it.
     pub picking: Option<(String, HashSet<String>)>,
+    /// That row stands open with no account to tick yet (`tick_first`).
+    pub pick_first: bool,
+    /// That row was just opened: the page is scrolled to where it is whole.
+    pub pick_show: std::rc::Rc<std::cell::Cell<bool>>,
     /// The server Play's row joins (its Job ID), when it was opened from the Servers tab; none: any server.
     pub pick_job: Option<String>,
     /// A server link pasted on the game's page (a private server's, a share link, a game link with its server): Play's
@@ -1085,6 +1089,12 @@ fn community_panel(root: &Root, group: i64, cx: &mut Context<Root>) -> Option<Di
 
 /// Whether the account looked through has favourited or voted this game: asked once for each (its own sign-in).
 fn want_mine(r: &mut Root, universe: i64, cx: &mut Context<Root>) {
+    // BLOXKEEP_SHOT_FAV=1: a hidden shot's game favourited (its accounts are made up: nobody to ask as).
+    #[cfg(feature = "shot")]
+    if std::env::var_os("BLOXKEEP_SHOT_FAV").is_some() {
+        r.games.mine.insert(universe, Mine { asked: true, fav: Some(true), ..Default::default() });
+        return;
+    }
     let Some((id, user, _)) = crate::pages::friends::signed(r).filter(|(_, _, c)| universe > 0 && !c.is_empty()) else { return };
     if r.games.mine.get(&universe).is_some_and(|m| m.of == user && m.asked) {
         return;
@@ -1126,6 +1136,11 @@ fn set_mine(r: &mut Root, place: i64, universe: i64, vote: Option<bool>, cx: &mu
     match vote {
         None => now.fav = Some(fav_to),
         Some(up) => now.vote = if again { None } else { Some(up) },
+    }
+    match vote {
+        None if fav_to => crate::icon_play::again(format!("fav-{universe}")),
+        Some(up) if !again => crate::icon_play::again(format!("vote-{up}-{universe}")),
+        _ => {}
     }
     r.games.mine.insert(universe, now);
     // The counts follow at once (and go back with the rest when Roblox refuses).

@@ -431,7 +431,21 @@ pub fn nobody(r: &Root) -> bool {
 }
 
 /// What a Roblox tab shows before there is a signed-in account: the tab's own mark, what it needs it for, and Add account.
+/// With accounts here that were all signed out, it asks for that instead: adding another was not what they lacked.
 pub fn need_account(root: &Root, id: &'static str, key: &str, mark: &'static str, cx: &mut Context<Root>) -> AnyElement {
+    let out: Vec<String> = root.accounts().iter().filter(|a| a.realm.is_empty() && !a.banned && a.cookie_valid == Some(false)).map(|a| a.id.clone()).collect();
+    if !out.is_empty() && able_ref(root).is_empty() {
+        let button = Button::new(id, root.tr("card.relogin")).icon("logIn").primary().on_click(cx.listener(move |r, _, window, cx| match out.as_slice() {
+            [one] => crate::pages::quick::open_for(r, one, window, cx),
+            // (Several: the list of them, each with its own Sign in.)
+            _ => {
+                r.acc_filter = crate::pages::accounts::Filter::Invalid;
+                r.go(crate::pages::Page::Accounts);
+                cx.notify();
+            }
+        }));
+        return blank(mark, root.tr("acc.allOut"), Some(button)).into_any_element();
+    }
     blank(mark, root.tr(key), Some(Button::new(id, root.tr("acc.add")).icon("plus").primary().on_click(cx.listener(|r, _, _, cx| r.add_account(cx))))).into_any_element()
 }
 

@@ -1388,6 +1388,19 @@ pub struct DropLook {
     /// How much of a glass it is, 0 to 1: what is behind shows through it, bent at its edge as a lens bends it. 0: solid.
     /// 2: smoked glass in a window that is itself see-through. 3: a clear lens over what it lies on.
     pub glass: f32,
+    /// Hung on the window's top edge: how far it flows out into the edge on either side (0: it doesn't).
+    pub lip: f32,
+    /// What is drawn out between the edge and it: where it leaves the edge, where it ends, half its width (0: nothing
+    /// is), and how round it joins both.
+    pub strand_x: f32,
+    pub strand_end: [f32; 2],
+    pub strand_half: f32,
+    pub strand_round: f32,
+    /// How round it joins the ones hung beside it, on its left and on its right.
+    pub joins: [f32; 2],
+    /// Those: their middle, half their width (0: none), their foot, their corners, their colour, how light they are.
+    /// Each draws the shape they make together as far as half way to the other.
+    pub beside: [[f32; 8]; 2],
 }
 
 /// (Bloxkeep) A liquid's picture: rows of BGRA from the top, packed. Put on the card once and kept there while it is

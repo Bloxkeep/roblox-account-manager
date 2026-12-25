@@ -8,8 +8,7 @@ pub fn open_order(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let order: Vec<String> = r.state.settings.as_ref().map(|x| x.launch_order.iter().map(|g| g.to_string()).collect()).unwrap_or_default();
     let mut ids: Vec<String> = r.accounts().iter().map(id_of).collect();
     if ids.is_empty() {
-        r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
-        cx.notify();
+        r.account_first(cx);
         return;
     }
     // (Accounts the order doesn't name yet go last, as they are.)

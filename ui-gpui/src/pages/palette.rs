@@ -115,7 +115,7 @@ enum Run {
     Lock,
     Go(Page),
     Auto(pages::auto::Tab),
-    Activity,
+    Stats(pages::stats::Tab),
     Panel(String, bool),
     Preset(String),
     Game(i64),
@@ -125,6 +125,8 @@ enum Run {
     Play(String),
     Edit(String),
     Settings(Part),
+    /// One setting, by its name in that part.
+    Setting(Part, String),
     Person(i64),
 }
 
@@ -139,10 +141,13 @@ struct Entry {
     text_f: String,
     hint_f: String,
     keys_f: Vec<String>,
+    /// All of them together, their marks spaces: a search of several words may have each in another.
+    all_p: String,
 }
 
 fn entry(kind: Kind, lead: Lead, text: String, hint: String, keys: &[&str], run: Run) -> Entry {
-    Entry { kind, text_f: folded(&text), hint_f: folded(&hint), keys_f: keys.iter().filter(|k| !k.is_empty()).map(|k| folded(k)).collect(), text, hint, lead, run, alts: Vec::new() }
+    let all_p = plain(&format!("{text} {hint} {}", keys.join(" ")));
+    Entry { kind, all_p, text_f: folded(&text), hint_f: folded(&hint), keys_f: keys.iter().filter(|k| !k.is_empty()).map(|k| folded(k)).collect(), text, hint, lead, run, alts: Vec::new() }
 }
 
 #[derive(Default)]
@@ -233,6 +238,19 @@ fn requery(p: &mut Data, query: &str) {
         ((0..p.entries.len().min(MAX)).collect(), p.entries.len().saturating_sub(MAX))
     } else {
         let qc: Vec<char> = q.chars().collect();
+        // Word by word, wherever each stands ("anti afk", "tắt tiếng"); after the closer matches, and last without the
+        // words said around it ("đổi ngôn ngữ").
+        let words = search_words(&q);
+        let loose = looser(&words);
+        let by_words = |e: &Entry| {
+            if words.len() > 1 && has_words(&words, &e.all_p) {
+                return if has_words(&words, &plain(&e.text)) { 500 } else { 340 };
+            }
+            match &loose {
+                Some(w) if has_words(w, &e.all_p) => if has_words(w, &plain(&e.text)) { 330 } else { 60 },
+                _ => -1,
+            }
+        };
         let mut hits: Vec<(i32, usize)> = p
             .entries
             .iter()
@@ -247,7 +265,7 @@ fn requery(p: &mut Data, query: &str) {
                     })
                     .max()
                     .unwrap_or(-1);
-                (by_text.max(by_other), i)
+                (by_text.max(by_other).max(by_words(e)), i)
             })
             .filter(|(s, _)| *s > 0)
             .collect();
@@ -290,7 +308,7 @@ fn child_of(p: &Data, index: usize) -> usize {
 
 // ───────────────────────── the entries ─────────────────────────
 
-fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
+fn build(r: &Root, set_words: &[(Part, Vec<(String, String)>)], cx: &App) -> Vec<Entry> {
     use crate::pages::accounts::{is_local, label};
     let accounts = r.accounts();
     let st = r.state.set();
@@ -299,6 +317,9 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
     let a = |icon: &'static str, key: &str, keys: &[&str], run: Run| entry(Kind::Action, Lead::Icon(icon), r.tr(key), String::new(), keys, run);
     // The app's own actions, as its menus and buttons have them; "off" ones (nothing to act on) aren't offered.
     let mut out = vec![a("userGo", "jp.button", &["follow", "player", "username", "server"], Run::Join), a("userPlus", "acc.add", &["sign in", "login", "cookie"], Run::Add)];
+    if accounts.is_empty() {
+        out.swap(0, 1);
+    }
     if !accounts.is_empty() && !r.state.checking {
         out.push(a("shieldCheck", "m.checkAll", &[], Run::CheckAll));
     }
@@ -346,7 +367,9 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
         t("trendUp", "nav.farm", &["gems", "farm", "stats"], Run::Go(Page::Farm)),
         t("search", "nav.find", &["items", "find", "bag", "inventory", "pets"], Run::Go(Page::Find)),
         t("sliders", "nav.settings", &[], Run::Go(Page::Settings)),
-        t("history", "alog.title", &["log", "history", "events"], Run::Activity),
+        t("history", "alog.title", &["log, history, events, nhật ký, lịch sử, vì sao văng, bị kick, bị đóng, why closed, kicked, disconnect"], Run::Stats(pages::stats::Tab::Activity)),
+        t("code", "con.title", &["console, log, error.log, lỗi, file lỗi, nhật ký, văng, kick, crash, error, bug"], Run::Stats(pages::stats::Tab::Console)),
+        t("globe", "nw.tab", &["network, mạng, ping, lag, wifi, internet, speed, tốc độ mạng"], Run::Stats(pages::stats::Tab::Network)),
     ]);
 
     // The presets that have accounts to open.
@@ -419,8 +442,17 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
 
     // Settings' parts.
     for part in Part::ALL {
-        let keys: Vec<&str> = set_words.iter().find(|(p, _)| *p == part).map(|(_, w)| w.iter().map(String::as_str).collect()).unwrap_or_default();
+        let words = set_words.iter().find(|(p, _)| *p == part).map(|(_, w)| w.as_slice()).unwrap_or_default();
+        // (What has a name is listed by itself below: here only the groups'.)
+        let keys: Vec<&str> = words.iter().filter(|(name, _)| name.is_empty()).map(|(_, w)| w.as_str()).collect();
         out.push(entry(Kind::Setting, Lead::Icon(part.icon()), r.tr(part.title()), String::new(), &keys, Run::Settings(part)));
+    }
+    // And each setting in them, which it goes to.
+    for (part, words) in set_words {
+        let mut seen = std::collections::HashSet::new();
+        for (name, also) in words.iter().filter(|(name, _)| !name.is_empty() && seen.insert(name.as_str())) {
+            out.push(entry(Kind::Setting, Lead::Icon(part.icon()), name.clone(), r.tr(part.title()), &[also], Run::Setting(*part, name.clone())));
+        }
     }
     out
 }
@@ -498,8 +530,8 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.auto.tab = tab;
             r.go(Page::Auto);
         }
-        Run::Activity => {
-            r.stats.tab = pages::stats::Tab::Activity;
+        Run::Stats(tab) => {
+            r.stats.tab = tab;
             r.go(Page::Stats);
         }
         Run::Panel(id, up) => r.send(if up { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }),
@@ -527,6 +559,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.set_q.update(cx, |st, cx| st.set_value("", window, cx));
             r.go(Page::Settings);
         }
+        Run::Setting(part, name) => pages::settings::show_row(r, part, &name, window, cx),
     }
     cx.notify();
 }
@@ -595,7 +628,7 @@ fn ask_people(r: &mut Root, q: String, cx: &mut Context<Root>) {
             let mut all: Vec<Entry> = Vec::new();
             let base = r.palette.base.clone();
             for e in base.iter() {
-                all.push(Entry { kind: e.kind, text: e.text.clone(), hint: e.hint.clone(), lead: e.lead.clone(), run: e.run.clone(), alts: e.alts.clone(), text_f: e.text_f.clone(), hint_f: e.hint_f.clone(), keys_f: e.keys_f.clone() });
+                all.push(Entry { kind: e.kind, text: e.text.clone(), hint: e.hint.clone(), lead: e.lead.clone(), run: e.run.clone(), alts: e.alts.clone(), text_f: e.text_f.clone(), hint_f: e.hint_f.clone(), keys_f: e.keys_f.clone(), all_p: e.all_p.clone() });
             }
             for p in &found {
                 let lead = if p.face.is_empty() { Lead::Icon("user") } else { Lead::Pic(p.face.clone()) };

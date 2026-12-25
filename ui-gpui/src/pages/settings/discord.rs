@@ -486,7 +486,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
                 d
             }
         });
-    let mut card: Vec<AnyElement> = vec![found(&format!("{} {} Discord", root.tr("dc.on"), root.tr("dc.onDesc")), head.into_any_element())];
+    let mut card: Vec<AnyElement> = vec![found_as(&root.tr("dc.on"), &with_en(format!("{} {} Discord", root.tr("dc.on"), root.tr("dc.onDesc")), &[&root.tr("dc.on"), &root.tr("dc.onDesc")]), head.into_any_element())];
     if stopped {
         card.push(note("alert", root.tr("dc.gone"), WARN));
     }
@@ -541,7 +541,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
                 r.settings.dc_link = None;
                 cx.notify();
             })));
-        card.push(found(&format!("{} {}", root.tr("dc.webhook"), root.tr("dc.webhookHelp")), line(words, ctl).into_any_element()));
+        card.push(found_as(&root.tr("dc.webhook"), &format!("{} {}", root.tr("dc.webhook"), root.tr("dc.webhookHelp")), line(words, ctl).into_any_element()));
         if root.settings.asking == Some("dc-remove") {
             card.push(question(root, "dc-remove-q", root.tr("dc.removeTitle"), root.tr("dc.removeConfirm"), root.tr("dc.remove"), true, cx, |r, cx| {
                 r.settings.dc_shown = None;
@@ -603,7 +603,7 @@ pub(super) fn discord(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Di
         let ctl = div().child(Button::new("s-dc-test", root.tr("dc.test")).small().icon("message").disabled(busy(root, "test")).on_click(cx.listener(|r, _, _, cx| {
             ask_busy::<()>(r, "test", Cmd::DiscordTest, cx, |r, _| r.ok(r.tr("dc.testOk")));
         })));
-        card.push(found(&root.tr("dc.test"), line(words, ctl).into_any_element()));
+        card.push(found_as(&root.tr("dc.test"), &root.tr("dc.test"), line(words, ctl).into_any_element()));
     }
     out.push(group(None, card));
 
@@ -741,7 +741,7 @@ fn summary_tab(root: &Root, bx: &Boxes, cx: &mut Context<Root>) -> Vec<Div> {
             .disabled(picking == Some("accounts"))
             .on_click(cx.listener(|r, _, _, cx| {
                 if r.accounts().is_empty() {
-                    r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
+                    r.account_first(cx);
                 } else {
                     let chosen: HashSet<String> = r.state.dc().summary.accounts.iter().cloned().collect();
                     r.settings.dc_pick = Some(("accounts", chosen));

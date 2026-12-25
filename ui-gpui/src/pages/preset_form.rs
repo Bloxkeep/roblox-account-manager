@@ -205,8 +205,7 @@ fn parse_date(v: &str) -> Result<Option<String>, ()> {
 pub fn open(r: &mut Root, p: Option<bk_base::state::PresetDto>, window: &mut Window, cx: &mut Context<Root>) {
     let accounts: Vec<crate::shell::AccountDto> = r.accounts().to_vec();
     if accounts.is_empty() {
-        r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
-        cx.notify();
+        r.account_first(cx);
         return;
     }
     let is_new = p.is_none();
@@ -780,6 +779,19 @@ fn section(title: String, sub: Option<String>, right: Option<AnyElement>, body: 
 
 /// One setting of a section: its name at the left, its choice beside it (stacked when the column is narrow); rows a
 /// hairline apart.
+/// What a schedule needs to run at its time, each on a line of its own (`stops`: and what its stop closes).
+fn sched_needs(root: &Root, stops: bool) -> Div {
+    let lines = [("moon", "ps.schAwake"), ("monitor", "ps.schOpen"), ("clock", "ps.schMissed")].into_iter().chain(stops.then_some(("power", "ps.schCloses")));
+    div().pt(px(2.)).flex().flex_col().gap(px(8.)).children(lines.map(|(mark, key)| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(9.))
+            .child(div().flex_none().mt(px(1.)).child(icon(mark, 15., c(MUTED))))
+            .child(div().min_w_0().flex_1().text_size(px(T_S)).line_height(px(17.)).text_color(c(TEXT_2)).child(root.tr(key)))
+    }))
+}
+
 fn setting(label: String, stacked: bool, first: bool, body: impl IntoElement) -> Div {
     div()
         .w_full()
@@ -1255,7 +1267,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                 .when(f.stop == "after", |d| d.child(div().flex().items_center().gap(px(10.)).child(div().w(px(100.)).child(boxed(&f.hours))).child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("ps.schHours")))))
                 .when(f.stop == "at", |d| d.child(div().flex().items_center().gap(px(10.)).child(div().w(px(120.)).child(boxed(&f.stop_time))).child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("ps.schStopTime"))))),
         ))
-        .child(small_note(root.tr("ps.schNote")));
+        .child(sched_needs(root, f.stop != "never"));
     let sch_switch = Switch::new("ps-sch-on", f.sch_on)
         .on_toggle({
             let this = cx.entity().downgrade();
@@ -1422,13 +1434,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
         }))
     });
     // The foot stays put under the form: Delete at the left, what stops a save, Cancel, and the one yellow block.
-    let foot = div()
-        .flex_none()
-        .px(px(SIDE))
-        .py(px(14.))
-        .border_t_1()
-        .border_color(c(LINE))
-        .bg(ca(TEXT, 0.035))
+    let foot = crate::kit::form_foot()
         .flex()
         .items_center()
         .gap(px(12.))
@@ -1445,6 +1451,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
     div()
         .id("ps-form")
         .size_full()
+        // (Its buttons stand over the status bar's pills.)
+        .pb(px(crate::scrolled::foot()))
         .rounded(px(R_PANEL))
         .bg(c(PANEL))
         .overflow_hidden()
