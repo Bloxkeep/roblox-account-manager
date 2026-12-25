@@ -1,7 +1,12 @@
 //! What a pet does, alone and with the others: a list of steps (go there, sit down, chew) that is worked through and made up anew when it runs
-//! out, over a ground made of the window's foot and the tops of the pills standing on it. No window and no pictures
-//! in here: it is told the ground, the mouse and the time, and says which drawing shows where.
+//! out, over a ground made of the window's foot and the tops of the pills standing on it, and over the shelves above it
+//! (world.rs: the tops of the cards the page shows). No window and no pictures in here: it is told the ground, the mouse
+//! and the time, and says which drawing shows where.
+mod world;
+
 use std::collections::VecDeque;
+
+pub use world::{Found, Place, Seen, World, find, free};
 
 /// How tall the cat stands, and half of what it takes up across.
 pub const TALL: f32 = 60.;
@@ -38,6 +43,8 @@ pub struct Ground {
     pub x1: f32,
     pub foot: f32,
     pub pills: Vec<Ledge>,
+    /// Where on it one may stay, from and to (it would hide words or a button elsewhere); none: anywhere.
+    pub rests: Vec<(f32, f32)>,
 }
 
 impl Ground {
@@ -51,6 +58,12 @@ impl Ground {
     /// The nearest place to `x` to stay at: not half before a pill (it would hide the pill's end), nor half off one.
     fn stay(&self, x: f32) -> f32 {
         let x = self.keep(x);
+        let rests = |x: f32| self.rests.is_empty() || self.rests.iter().any(|r| x >= r.0 && x <= r.1);
+        let ends = self.rests.iter().flat_map(|r| [x.clamp(r.0, r.1), r.0, r.1]);
+        std::iter::once(x).chain(ends).map(|x| self.beside_pills(x)).filter(|x| rests(*x)).min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs())).unwrap_or_else(|| self.beside_pills(x))
+    }
+    /// The nearest place to `x` that is wholly on a pill or clear of it.
+    fn beside_pills(&self, x: f32) -> f32 {
         for p in &self.pills {
             for (edge, out) in [(p.x0, -1f32), (p.x1, 1.)] {
                 let off = (x - edge) * out;
@@ -74,6 +87,9 @@ impl Ground {
     }
 }
 
+/// How far off a place to stay it steps aside (more than `walk` takes for being there).
+const ASIDE: f32 = 8.;
+
 /// How the body rests between two steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pose {
@@ -86,6 +102,8 @@ enum Pose {
 enum Step {
     /// To `x` on foot, running or not (it jumps where the ground steps).
     Go(f32, bool),
+    /// Off to another place, coming down at `x` there.
+    Leap(Place, f32),
     /// After the ball, the light: wherever it is now.
     Chase,
     /// Back to the mouse with the ball.
@@ -187,6 +205,13 @@ pub struct Cat {
     vx: f32,
     vy: f32,
     air: bool,
+    /// What it stands on, and in the air what it means to come down on (a fall: whatever comes first).
+    pub on: Place,
+    aim: Option<Place>,
+    /// Where it could leap to from here: the place, where it comes down there and where it leaps off; how long until it
+    /// looks again.
+    ways: Vec<(Place, f32, f32)>,
+    look_in: f32,
     /// The jump under way was meant (not a fall): the way it leans while it rises.
     left: bool,
     pose: Pose,
@@ -222,7 +247,7 @@ pub struct Cat {
     /// The menu is open over it: it stays where it is and looks up.
     pub asked: bool,
     /// Where the others are or are going: it makes its own way to somewhere clear of them.
-    others: Vec<f32>,
+    others: Vec<(Place, f32)>,
     seed: u32,
     lasts: Lasts,
 }
@@ -237,6 +262,10 @@ impl Cat {
             vx: 0.,
             vy: 0.,
             air: false,
+            on: None,
+            aim: None,
+            ways: Vec::new(),
+            look_in: 0.,
             left: false,
             pose: Pose::Up,
             steps: VecDeque::new(),
@@ -270,12 +299,24 @@ impl Cat {
 
     /// Where it is going to stop, or stands.
     fn end(&self) -> f32 {
-        self.steps.iter().rev().find_map(|s| if let Step::Go(to, _) = s { Some(*to) } else { None }).unwrap_or(self.x)
+        self.goes().1
     }
 
-    /// How far `x` is from the nearest of the others.
+    /// And on what.
+    fn goes(&self) -> (Place, f32) {
+        let on = self.aim.unwrap_or(self.on);
+        let to = self.steps.iter().rev().find_map(|s| match s {
+            Step::Go(to, _) => Some((None, *to)),
+            Step::Leap(place, to) => Some((Some(*place), *to)),
+            _ => None,
+        });
+        let leaps = self.steps.iter().rev().find_map(|s| if let Step::Leap(place, _) = s { Some(*place) } else { None });
+        to.map_or((on, self.x), |(place, to)| (place.or(leaps).unwrap_or(on), to))
+    }
+
+    /// How far `x` is from the nearest of the others on the same ground.
     fn alone(&self, x: f32) -> f32 {
-        self.others.iter().map(|o| (o - x).abs()).fold(f32::MAX, f32::min)
+        self.others.iter().filter(|o| o.0 == self.on).map(|o| (o.1 - x).abs()).fold(f32::MAX, f32::min)
     }
 
     /// The place to stay nearest to `x` with `room` between it and the others (the clearest there is, where none has).
@@ -323,7 +364,7 @@ impl Cat {
 
     /// It moves across the window (else only its drawing changes, a few times a second).
     pub fn on_the_move(&self) -> bool {
-        self.air || self.held.is_some() || self.light.is_some() || matches!(self.steps.front(), Some(Step::Go(..) | Step::Chase | Step::Bring)) || self.ball.is_some_and(|b| b.how != Hold::Free || b.vx != 0. || b.vy != 0.) || self.bowl.is_some_and(|b| b.fade < 1.)
+        self.air || self.held.is_some() || self.light.is_some() || matches!(self.steps.front(), Some(Step::Go(..) | Step::Leap(..) | Step::Chase | Step::Bring)) || self.ball.is_some_and(|b| b.how != Hold::Free || b.vx != 0. || b.vy != 0.) || self.bowl.is_some_and(|b| b.fade < 1.)
     }
 
     /// The only way a drawing comes to be shown. (Nothing else starts `t` over while it stands: the drawing before
@@ -441,6 +482,7 @@ impl Cat {
         if self.held.take().is_some() {
             (self.vx, self.vy) = (speed.0.clamp(-900., 900.) * 0.6, speed.1.clamp(-700., 700.) * 0.6);
             self.air = true;
+            self.aim = None;
             self.t = 0.;
         }
     }
@@ -605,6 +647,7 @@ impl Cat {
                 310.
             }
         };
+        self.aim = Some(self.on);
         (self.air, self.vx, self.vy, self.t) = (true, 0., -up, 0.);
     }
 
@@ -619,7 +662,8 @@ impl Cat {
 
     // ── Time ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    pub fn tick(&mut self, dt: f32, ground: &Ground) {
+    /// `ground`: what it stands on, or in the air what is under it; `floor`: what is under its ball.
+    fn tick(&mut self, dt: f32, ground: &Ground, floor: &Ground) {
         let dt = dt.clamp(0., 0.05);
         self.t += dt;
         self.into += dt;
@@ -630,7 +674,7 @@ impl Cat {
         self.since += dt;
         self.busy = (self.busy - dt).max(0.);
         self.felt = (self.felt - dt * 40.).max(0.);
-        self.things(dt, ground);
+        self.things(dt, ground, floor);
         if let Some((x, y)) = self.held {
             // (Hung by the scruff: the feet a cat's height below the hand, swinging after it.)
             let to = (x, y + TALL * 0.78);
@@ -653,6 +697,7 @@ impl Cat {
         let under = ground.at(self.x);
         if under > self.y + 1.5 {
             (self.air, self.vx, self.vy) = (true, 0., 0.);
+            self.aim = Some(self.on);
             return;
         }
         self.y = under;
@@ -700,7 +745,7 @@ impl Cat {
         }
     }
 
-    fn things(&mut self, dt: f32, ground: &Ground) {
+    fn things(&mut self, dt: f32, ground: &Ground, under: &Ground) {
         if let Some(b) = self.bowl.as_mut()
             && !b.full
         {
@@ -726,7 +771,7 @@ impl Cat {
                 Hold::Hand => {}
                 Hold::Free => {
                     b.left -= dt;
-                    let floor = ground.at(b.x) - BALL;
+                    let floor = under.at(b.x) - BALL;
                     if b.y < floor - 0.5 || b.vy < 0. {
                         b.vy += PULL * dt;
                         b.y += b.vy * dt;
@@ -741,7 +786,7 @@ impl Cat {
                         b.vx -= b.vx.signum() * (190. * dt).min(b.vx.abs());
                     }
                     let to = b.x + b.vx * dt;
-                    if ground.at(to) - BALL < b.y - 6. || to < ground.x0 + BALL || to > ground.x1 - BALL {
+                    if under.at(to) - BALL < b.y - 6. || to < under.x0 + BALL || to > under.x1 - BALL {
                         b.vx = -b.vx * 0.5;
                     } else {
                         b.x = to;
@@ -789,6 +834,7 @@ impl Cat {
         self.vx = (to - self.x) / time;
         self.left = self.vx < 0.;
         (self.air, self.t) = (true, 0.);
+        self.aim = Some(self.on);
     }
 
     /// On foot toward `to`; true once there.
@@ -836,6 +882,11 @@ impl Cat {
 
     fn do_step(&mut self, s: Step, dt: f32, ground: &Ground) -> bool {
         match s {
+            // (It gathers itself; off it goes in `live`, which knows how high the place lies.)
+            Step::Leap(..) => {
+                self.show("crouch", false);
+                false
+            }
             Step::Go(to, run) => self.walk(to, run, if run { "run" } else { "walk" }, dt, ground),
             Step::Face(x) => {
                 if (x - self.x).abs() < 2. || (x < self.x) == self.left {
@@ -889,7 +940,7 @@ impl Cat {
                     self.walk(b.x, true, "run", dt, ground);
                     return false;
                 }
-                if b.vy != 0. || b.y < self.y - TALL * 0.6 {
+                if b.vy != 0. || b.y < self.y - TALL * 0.6 || b.y > self.y + 12. {
                     self.show("stare", false);
                     return false;
                 }
@@ -962,6 +1013,18 @@ impl Cat {
         if self.rest < 0.18 {
             return self.plan([Step::Into(Pose::Sitting), Step::Play("yawn", 0., false), Step::Into(Pose::Lying), Step::Play("sleep", 95., false), Step::Slept, Step::Into(Pose::Up)]);
         }
+        // (Where it stands it hides words: a step aside first.)
+        if !ground.rests.is_empty() && (ground.stay(self.x) - self.x).abs() > ASIDE {
+            return self.plan([Step::Into(Pose::Up), Step::Go(ground.stay(self.x), false)]);
+        }
+        if !self.ways.is_empty() && self.rnd() < 0.45 {
+            let ways: Vec<_> = self.ways.iter().copied().filter(|w| !self.others.iter().any(|o| o.0 == w.0 && (o.1 - w.1).abs() < BESIDE)).collect();
+            if !ways.is_empty() {
+                let (place, to, from) = ways[(self.rnd() * ways.len() as f32) as usize % ways.len()];
+                let long = self.rnd();
+                return self.plan([Step::Into(Pose::Up), Step::Go(from, false), Step::Face(to), Step::Leap(place, to), Step::Into(Pose::Sitting), Step::Play("sit", 5. + 9. * long, false)]);
+            }
+        }
         let (r, far, long) = (self.rnd(), self.rnd(), self.rnd());
         let somewhere = self.clear(ground.x0 + (ground.x1 - ground.x0) * far, ROOMY, ground);
         // (Left beside another, by a game or a nap: it goes its own way.)
@@ -1014,7 +1077,7 @@ impl Cat {
     }
 
     fn going(&self) -> bool {
-        matches!(self.steps.front(), Some(Step::Go(..) | Step::Chase | Step::Bring))
+        matches!(self.steps.front(), Some(Step::Go(..) | Step::Leap(..) | Step::Chase | Step::Bring))
     }
 
     /// What it was about is dropped for `steps`.
@@ -1041,7 +1104,7 @@ impl Default for Company {
 }
 
 impl Company {
-    pub fn tick(&mut self, cats: &mut [Cat], dt: f32, ground: &Ground) {
+    pub fn tick(&mut self, cats: &mut [Cat], dt: f32, world: &World) {
         if cats.len() < 2 {
             return;
         }
@@ -1049,11 +1112,11 @@ impl Company {
         if self.look <= 0. {
             self.look = 1.;
             for i in 0..cats.len() {
-                cats[i].others = (0..cats.len()).filter(|j| *j != i).map(|j| cats[j].end()).collect();
+                cats[i].others = (0..cats.len()).filter(|j| *j != i).map(|j| cats[j].goes()).collect();
             }
-            apart(cats, ground);
+            apart(cats, world);
             self.lying = if cats.iter().any(left_lying) { self.lying + 1. } else { 0. };
-            if self.lying > 5. && steal(cats, ground) {
+            if self.lying > 5. && steal(cats, world) {
                 self.lying = 0.;
                 self.wait = self.wait.max(8.);
             }
@@ -1068,8 +1131,15 @@ impl Company {
             return;
         }
         let one = (cats[0].rnd() * free.len() as f32) as usize;
-        let other = (one + 1 + (cats[0].rnd() * (free.len() - 1) as f32) as usize) % free.len();
+        // (With one on the same ground; none there: soon again.)
+        let near: Vec<usize> = (0..free.len()).filter(|i| *i != one && cats[free[*i]].on == cats[free[one]].on).collect();
+        if near.is_empty() {
+            self.wait = 12.;
+            return;
+        }
+        let other = near[(cats[0].rnd() * near.len() as f32) as usize % near.len()];
         let game = cats[0].rnd();
+        let ground = &world.level(cats[free[one]].on);
         let Ok([a, b]) = cats.get_disjoint_mut([free[one], free[other]]) else { return };
         match game {
             g if g < 0.35 => greet(a, b, ground),
@@ -1126,9 +1196,14 @@ fn left_lying(c: &Cat) -> bool {
 }
 
 /// A ball lying still is made off with by one that has none, and the one it was with goes after it.
-fn steal(cats: &mut [Cat], ground: &Ground) -> bool {
+fn steal(cats: &mut [Cat], world: &World) -> bool {
     let Some(from) = cats.iter().position(left_lying) else { return false };
-    let Some(thief) = (0..cats.len()).filter(|i| *i != from && cats[*i].free()).min_by(|a, b| (cats[*a].x - cats[from].x).abs().total_cmp(&(cats[*b].x - cats[from].x).abs())) else { return false };
+    let Some(thief) = (0..cats.len()).filter(|i| *i != from && cats[*i].free() && cats[*i].on == cats[from].on).min_by(|a, b| (cats[*a].x - cats[from].x).abs().total_cmp(&(cats[*b].x - cats[from].x).abs())) else { return false };
+    // (Only where they stand: one lying elsewhere is left to the one it is with.)
+    if cats[from].ball.is_some_and(|b| world.under(b.x, b.y) != cats[from].on) {
+        return false;
+    }
+    let ground = &world.level(cats[from].on);
     let Some(ball) = cats[from].ball.take() else { return false };
     let far = if ball.x - ground.x0 > ground.x1 - ball.x { ground.x0 + 80. } else { ground.x1 - 80. };
     let c = &mut cats[thief];
@@ -1141,13 +1216,13 @@ fn steal(cats: &mut [Cat], ground: &Ground) -> bool {
 }
 
 /// Two that came to rest in the same place, or are about to: the one that can goes where there is room.
-fn apart(cats: &mut [Cat], ground: &Ground) {
+fn apart(cats: &mut [Cat], world: &World) {
     for i in 0..cats.len() {
         let (a, x) = (&cats[i], cats[i].end());
         if !a.free() || a.going() || a.alone(x) >= CROWDED {
             continue;
         }
-        let to = a.clear(x, BESIDE, ground);
+        let to = a.clear(x, BESIDE, &world.level(a.on));
         // (No room anywhere, a narrow window: it stays.)
         if a.alone(to) < a.alone(x) + 6. {
             continue;
@@ -1155,7 +1230,7 @@ fn apart(cats: &mut [Cat], ground: &Ground) {
         cats[i].begin([Step::Go(to, false), Step::Into(Pose::Sitting), Step::Play("sit", 5., false)]);
         // (The next one sees where this one goes.)
         for j in (0..cats.len()).filter(|j| *j != i) {
-            let others = (0..cats.len()).filter(|k| *k != j).map(|k| cats[k].end()).collect();
+            let others = (0..cats.len()).filter(|k| *k != j).map(|k| cats[k].goes()).collect();
             cats[j].others = others;
         }
     }
@@ -1165,17 +1240,17 @@ fn apart(cats: &mut [Cat], ground: &Ground) {
 mod tests {
     use super::*;
 
-    fn lasts(_: usize, _: &str) -> f32 {
+    pub fn lasts(_: usize, _: &str) -> f32 {
         0.7
     }
 
     fn ground() -> Ground {
-        Ground { x0: 74., x1: 1400., foot: 872., pills: vec![Ledge { x0: 92., x1: 495., y: 829. }, Ledge { x0: 1062., x1: 1387., y: 829. }] }
+        Ground { x0: 74., x1: 1400., foot: 872., pills: vec![Ledge { x0: 92., x1: 495., y: 829. }, Ledge { x0: 1062., x1: 1387., y: 829. }], rests: Vec::new() }
     }
 
     fn run(c: &mut Cat, g: &Ground, secs: f32, mut each: impl FnMut(&Cat)) {
         for _ in 0..(secs * 60.) as u32 {
-            c.tick(1. / 60., g);
+            c.live(1. / 60., &World::flat(g));
             each(c);
         }
     }
@@ -1245,7 +1320,7 @@ mod tests {
         let mut c = Cat::new(700., &g, 3, lasts);
         for i in 0..60 {
             c.mouse_at(Some((700. + if i % 2 == 0 { 12. } else { -12. }, 850.)));
-            c.tick(1. / 60., &g);
+            c.live(1. / 60., &World::flat(&g));
         }
         assert_eq!(c.look().strip, "purr");
         assert!(!c.puffs.is_empty());
@@ -1330,7 +1405,7 @@ mod tests {
     fn a_window_grown_small_keeps_it_inside() {
         let g = ground();
         let mut c = Cat::new(1300., &g, 3, lasts);
-        let small = Ground { x0: 74., x1: 520., foot: 480., pills: vec![Ledge { x0: 92., x1: 510., y: 440. }] };
+        let small = Ground { x0: 74., x1: 520., foot: 480., pills: vec![Ledge { x0: 92., x1: 510., y: 440. }], rests: Vec::new() };
         c.settle(&small);
         run(&mut c, &small, 60., |c| assert!(c.x <= 520. && c.y <= 480.));
     }
@@ -1341,9 +1416,10 @@ mod tests {
 
     fn run_all(cats: &mut [Cat], g: &Ground, secs: f32, mut each: impl FnMut(&[Cat])) {
         let mut company = Company::default();
+        let w = World::flat(g);
         for _ in 0..(secs * 60.) as u32 {
-            cats.iter_mut().for_each(|c| c.tick(1. / 60., g));
-            company.tick(cats, 1. / 60., g);
+            cats.iter_mut().for_each(|c| c.live(1. / 60., &World::flat(g)));
+            company.tick(cats, 1. / 60., &w);
             each(cats);
         }
     }

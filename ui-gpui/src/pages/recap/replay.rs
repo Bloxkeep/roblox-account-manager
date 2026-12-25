@@ -36,6 +36,8 @@ pub(super) struct State {
     body_ends: HashMap<i64, (f32, f32)>,
     /// The play style's stage, by asset id.
     stage: HashMap<i64, String>,
+    /// The colour of a style's picture of light and floor, by asset id.
+    tones: HashMap<i64, u32>,
     solid: Solid,
     /// What was asked for already.
     asked: HashSet<(u8, i64)>,
@@ -47,6 +49,11 @@ impl State {
     }
     fn account(&self) -> Option<&ReplayAccount> {
         self.data.accounts.get(self.who)
+    }
+    /// The colour of the play style Roblox gave the account told of (each style's pictures have their own), and its
+    /// darker edge's. The blocks' blue until the picture is here, or without one.
+    pub(super) fn paint(&self) -> (u32, u32) {
+        self.account().and_then(|a| self.tones.get(&a.story.stage.back)).map_or((pal::BLUE, pal::BLUE_BASE), |t| ground_of(*t))
     }
     fn icon(&self, g: &ReplayGame) -> String {
         self.icons.get(&g.universe_id).cloned().unwrap_or_default()
@@ -153,9 +160,27 @@ fn take(s: &mut State, data: ReplayData) {
     let id = s.account().map(|a| a.id);
     s.data = data;
     let list = &s.data.accounts;
-    s.who = id.and_then(|id| list.iter().position(|a| a.id == id)).unwrap_or_else(|| {
-        list.iter().enumerate().max_by_key(|(i, a)| (a.story.games_played, std::cmp::Reverse(*i))).map_or(0, |(i, _)| i)
-    });
+    s.who = id.and_then(|id| list.iter().position(|a| a.id == id)).unwrap_or_else(|| first_told(list));
+}
+
+/// The account told of first: the one that played the most games, the earlier of two.
+fn first_told(list: &[ReplayAccount]) -> usize {
+    list.iter().enumerate().max_by_key(|(i, a)| (a.story.games_played, std::cmp::Reverse(*i))).map_or(0, |(i, _)| i)
+}
+
+/// The stages' pictures (blocking). In a shot, BLOXKEEP_SHOT_STAGE names a folder with them (`<id>.png`): another
+/// style's.
+fn stage_pictures(ids: &[i64]) -> HashMap<i64, String> {
+    if cfg!(feature = "shot") && let Ok(dir) = std::env::var("BLOXKEEP_SHOT_STAGE") {
+        return ids.iter().map(|id| (*id, format!("{dir}/{id}.png"))).collect();
+    }
+    crate::roblox::wide_pictures(ids)
+}
+
+/// The colour of a style's picture `back` (asset ids; blocking).
+fn style_tone(back: i64) -> Option<u32> {
+    let url = stage_pictures(&[back]).remove(&back)?;
+    images::fetch_bytes(&url)?.1
 }
 
 /// The pictures the pages show, asked for once each.
@@ -188,7 +213,7 @@ fn pictures(r: &mut Root, seq: u64, cx: &mut Context<Root>) {
                 1 => crate::roblox::covers(&ids, "768x432"),
                 2 => crate::roblox::busts(&ids),
                 3 => crate::roblox::bodies_large(&ids),
-                _ => crate::roblox::wide_pictures(&ids),
+                _ => stage_pictures(&ids),
             })
         });
         answer(rx, cx, move |r, got, cx| {
@@ -211,7 +236,19 @@ fn pictures(r: &mut Root, seq: u64, cx: &mut Context<Root>) {
                         });
                     }
                 }
-                _ => s.stage.extend(got),
+                _ => {
+                    for (id, url) in got.iter().filter(|g| s.data.accounts.iter().any(|a| a.story.stage.back == *g.0)) {
+                        let (id, url) = (*id, url.clone());
+                        let rx = crate::roblox::run(move || images::fetch_bytes(&url)?.1);
+                        answer(rx, cx, move |r, got, cx| {
+                            if let (Some(s), Some(tone)) = (r.recap.as_mut().filter(|x| x.seq == seq).and_then(|x| x.replay.as_mut()), got.ok().flatten()) {
+                                s.tones.insert(id, tone);
+                                cx.notify();
+                            }
+                        });
+                    }
+                    s.stage.extend(got);
+                }
             }
             cx.notify();
         });
@@ -948,8 +985,10 @@ fn duo(x: &Recap, s: &State, a: &ReplayAccount, friend: i64, m: &ReplaySlide, t:
     let along = if k < 1. { (t * 11.).sin().abs() * 22. * u } else { 0. };
     let empty = String::new();
     let theirs = s.busts.get(&friend).unwrap_or(&empty);
-    let me = div().absolute().left(px(-apart)).bottom(px(along + hop(0.))).child(portrait(&s.face(a), size, pal::BLUE, pal::BLUE_BASE, u, cx));
-    let them = div().absolute().right(px(-apart)).bottom(px(along + hop(beat()))).child(portrait(theirs, size, pal::GREEN, 0x1f8a50, u, cx));
+    let me = div().absolute().left(px(-apart)).bottom(px(along + hop(0.))).child(portrait(&s.face(a), size, s.paint().0, s.paint().1, u, cx));
+    // (Theirs a colour apart from the account's own, and from the name's yellow below.)
+    let (paint, base) = super::blocks_on(s.paint().0).into_iter().find(|b| b.0 != pal::FACE).unwrap_or((pal::GREEN, 0x1f8a50));
+    let them = div().absolute().right(px(-apart)).bottom(px(along + hop(beat()))).child(portrait(theirs, size, paint, base, u, cx));
     let line = |text: &str| words(text.to_string(), 34. * u, FontWeight::BOLD, c(pal::TEXT)).text_center();
     frame(w, u)
         .flex_col()
@@ -1089,6 +1128,7 @@ fn draw_solid(seq: u64, s: &State, view: crate::mesh::View, cx: &mut Context<Roo
 // bricks fly; then small bricks rise in the light while it cheers and looks about.
 fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f32, u: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
     let st = &a.story;
+    let own = s.paint();
     let land = on_beat(x, 1.3);
     let since = t - land;
     let mid = w / 2.;
@@ -1111,7 +1151,7 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
         div().absolute().left(px(mid - 384. * k)).top(px(at - LIGHT * 432. * k)).w(px(768. * k)).h(px(432. * k)).opacity(lit).child(img(p).size_full().object_fit(ObjectFit::Fill))
     });
     // The platform gives under the landing and comes back.
-    let give = if since > 0. { (since * 16.).sin() * (-since * 6.).exp() * 9. * u } else { 0. };
+    let give = (part(since, 0., 0.5) * std::f32::consts::PI).sin().powi(2) * 6. * u;
     let pw = 400. * u;
     let platform = match pic(st.stage.platform, cx) {
         // (768×345, its top's middle a quarter down.)
@@ -1127,7 +1167,7 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
                 let wide = n as f32 * bw + (n - 1) as f32 * gap;
                 div().absolute().left(px(mid - wide / 2.)).top(px(floor + y * u + give)).flex().gap(px(gap)).children((0..n).map(move |_| slab(face, dark, 9. * u, 6. * u, div().w(px(bw)).h(px(26. * u)))))
             };
-            vec![row(3, 0., pal::IVORY, pal::IVORY_BASE), row(5, 37., pal::BLUE, pal::BLUE_BASE)]
+            vec![row(3, 0., pal::IVORY, pal::IVORY_BASE), row(5, 37., own.0, own.1)]
         }
     };
     // A ring out over the floor from under it.
@@ -1170,7 +1210,7 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
             let from = ((i * 47) % 31) as f32 / 30. - 0.5;
             let side = (5. + ((i * 29) % 4) as f32 * 2.) * u;
             let sway = (since * 1.6 + i as f32 * 2.1).sin() * 9. * u;
-            let colour = [pal::BLUE, pal::IVORY, pal::FACE][i % 3];
+            let colour = [own.0, pal::IVORY, pal::FACE][i % 3];
             Some(
                 div()
                     .absolute()
@@ -1183,9 +1223,8 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
             )
         })
         .collect();
-    // The avatar: down out of the dark, faster and faster; it squashes as it lands and springs back.
+    // The avatar: down out of the dark, faster and faster, and it stands where it lands.
     let fall = part(t, land - 0.42, 0.42);
-    let squash = if since > 0. { 1. - (since * 15.).cos() * (-since * 7.).exp() * 0.11 } else { 1.04 };
     let above = (1. - fall * fall) * (floor + tall * 0.3);
     if fall > 0. || s.solid.frame.borrow().is_none() {
         // (Turning as it falls; it faces you as it lands, throws its arms up, then looks to one side and the other,
@@ -1213,8 +1252,7 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
     let side = tall / (feet - head).max(0.4);
     let foot = floor + 10. * u + give - above;
     let figure = picture.filter(|_| fall > 0.).map(|p| {
-        let (fw, fh) = (side * (2. - squash), side * squash);
-        div().absolute().left(px(mid - fw / 2.)).top(px(foot - feet * fh)).w(px(fw)).h(px(fh)).child(img(p).size_full().object_fit(ObjectFit::Fill))
+        div().absolute().left(px(mid - side / 2.)).top(px(foot - feet * side)).size(px(side)).child(img(p).size_full().object_fit(ObjectFit::Fill))
     });
     // Its shadow on the platform, gathering as it comes down.
     let shade = (fall > 0.).then(|| {
@@ -1441,6 +1479,9 @@ pub struct Offer {
     pub year: i32,
     accounts: i64,
     faces: Vec<String>,
+    /// The colour of the first told account's play style; known (or not to be had) once `ready`.
+    tone: Option<u32>,
+    ready: bool,
 }
 
 /// The Replay year put away on Home.
@@ -1481,6 +1522,15 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
             return;
         }
         cx.notify();
+        // (The banner waits for its colour, so it comes in it instead of changing to it.)
+        let back = v.accounts.get(first_told(&v.accounts)).map_or(0, |a| a.story.stage.back);
+        let rx = crate::roblox::run(move || Some(style_tone(back).filter(|_| back > 0)));
+        answer(rx, cx, move |r, got, cx| {
+            let o = &mut r.recap_home.replay;
+            o.tone = got.ok().flatten().flatten().or(o.tone);
+            o.ready = true;
+            cx.notify();
+        });
         let users: Vec<i64> = v.accounts.iter().map(|a| a.user_id).filter(|u| *u > 0).take(4).collect();
         let rx = crate::roblox::run(move || {
             let got = crate::roblox::busts(&users);
@@ -1495,35 +1545,26 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
     });
 }
 
-/// The banner, while the year's Replays are out and it hasn't been put away.
-pub(super) fn banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
+/// The banner while the year's Replays are out, and whether it stays (it hasn't been put away).
+pub(super) fn banner(r: &Root) -> Option<(BannerLook, bool)> {
     let o = &r.recap_home.replay;
     let (_, m, _) = crate::time::civil((crate::time::now_secs() + crate::time::utc_offset_secs()).div_euclid(86_400));
-    if o.year == 0 || r.locked() || !bk_base::replay::in_season(m as u32) {
-        return None;
-    }
-    let year = o.year;
-    if crate::prefs::get(DONE_PREF).and_then(|v| v.as_i64()) == Some(year as i64) {
+    if o.year == 0 || !o.ready || r.locked() || !bk_base::replay::in_season(m as u32) {
         return None;
     }
     let look = BannerLook {
-        ground: pal::BLUE,
+        ground: o.tone.map_or(pal::BLUE, |t| ground_of(t).0),
         kicker: NAME.to_uppercase(),
-        title: r.i18n.tv("rp.ready", &[("year", &year.to_string())]),
+        title: r.i18n.tv("rp.ready", &[("year", &o.year.to_string())]),
         line: r.i18n.tn("rp.all.sub", o.accounts, &[]),
         faces: o.faces.clone(),
     };
-    Some(banner_view(
-        r,
-        look,
-        w,
-        cx,
-        |r, window, cx| open(r, window, cx),
-        move |_, _, cx| {
-            crate::prefs::set(DONE_PREF, json!(year));
-            cx.notify();
-        },
-    ))
+    Some((look, crate::prefs::get(DONE_PREF).and_then(|v| v.as_i64()) != Some(o.year as i64)))
+}
+
+/// Puts the banner away for this year.
+pub(super) fn banner_done(r: &Root) {
+    crate::prefs::set(DONE_PREF, json!(r.recap_home.replay.year));
 }
 
 #[cfg(test)]
@@ -1544,6 +1585,19 @@ mod tests {
             },
             ..ReplayAccount::default()
         }
+    }
+
+    #[test]
+    fn dark_words_read_on_every_styles_colour() {
+        for tone in [0x4d7be0, 0x2fb35a, 0x8a3fe0, 0xd9364f, 0xe08a2f, 0xd7c93a, 0x35b9c4, 0x1a1ae6] {
+            let (ground, edge) = super::ground_of(tone);
+            assert!(super::super::contrast(ground, super::pal::INK) >= 6.4, "{tone:06x} -> {ground:06x}");
+            assert!(super::super::contrast(ground, edge) > 1.5, "{ground:06x} on {edge:06x}");
+            let blocks = super::super::blocks_on(ground);
+            assert!(blocks.iter().all(|b| b.0 != ground) && blocks[0] != blocks[1] && blocks[1] != blocks[2]);
+        }
+        assert_eq!(super::super::blocks_on(super::pal::FACE).map(|b| b.0), [super::pal::GREEN, super::pal::BLUE, super::pal::RED]);
+        assert_eq!(super::super::blocks_on(super::pal::BLUE).map(|b| b.0), [super::pal::GREEN, super::pal::FACE, super::pal::RED]);
     }
 
     #[test]

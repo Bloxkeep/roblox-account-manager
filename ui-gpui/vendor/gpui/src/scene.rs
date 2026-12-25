@@ -328,6 +328,42 @@ impl Scene {
         }
     }
 
+    /// (Bloxkeep) What is painted so far, in its order, but for what live paints painted (Window::painted_so_far).
+    pub(crate) fn see(&self, mut each: impl FnMut(Painted)) {
+        let mut live = 0usize;
+        for operation in &self.paint_operations {
+            let primitive = match operation {
+                PaintOperation::StartLive(..) => {
+                    live += 1;
+                    continue;
+                }
+                PaintOperation::EndLive(_) => {
+                    live = live.saturating_sub(1);
+                    continue;
+                }
+                PaintOperation::Primitive(primitive) if live == 0 => primitive,
+                _ => continue,
+            };
+            let id = |tile: &AtlasTile| ((tile.texture_id.index as u64) << 32) | tile.tile_id.0 as u64;
+            each(match primitive {
+                Primitive::Quad(q) => {
+                    let fill = q.background.strength();
+                    let edge = if q.border_widths.top.0 > 0. { q.border_color.a } else { 0. };
+                    Painted::Box { bounds: q.bounds, mask: q.content_mask.bounds, fill, edge }
+                }
+                Primitive::MonochromeSprite(m) => Painted::Mark { bounds: m.bounds, mask: m.content_mask.bounds, id: id(&m.tile) },
+                Primitive::SubpixelSprite(m) => Painted::Mark { bounds: m.bounds, mask: m.content_mask.bounds, id: id(&m.tile) },
+                Primitive::PolychromeSprite(p) if p.opacity > 0.05 => Painted::Picture {
+                    bounds: p.bounds,
+                    mask: p.content_mask.bounds,
+                    id: id(&p.tile),
+                    round: p.corner_radii.top_left.0 > 0.,
+                },
+                _ => continue,
+            });
+        }
+    }
+
     /// (Bloxkeep) What a live paint paints (Window::paint_live) follows, up to `end_live`; `from`: where the frame is.
     pub(crate) fn start_live(&mut self, live: std::rc::Rc<LivePaint>, from: crate::PaintIndex) {
         self.paint_operations.push(PaintOperation::StartLive(live, from));
@@ -549,6 +585,16 @@ pub(crate) enum PaintOperation {
     /// not replayed, when the view it is in is kept as it was.
     StartLive(std::rc::Rc<LivePaint>, crate::PaintIndex),
     EndLive(crate::PaintIndex),
+}
+
+/// (Bloxkeep) A thing painted in a frame, as `Window::painted_so_far` tells of it, in device pixels: a box (how strongly
+/// it is filled, and its top edge drawn), a letter or a sign, a picture. `id`: which of the atlas's tiles it shows.
+#[derive(Clone, Copy, Debug)]
+#[expect(missing_docs)]
+pub enum Painted {
+    Box { bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>, fill: f32, edge: f32 },
+    Mark { bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>, id: u64 },
+    Picture { bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>, id: u64, round: bool },
 }
 
 /// (Bloxkeep) Something painted at every frame where it lies in the order of what is painted round it, even while the
@@ -1335,6 +1381,16 @@ pub struct MixPiece {
     pub to_at: [f32; 4],
     pub from_cut: [f32; 4],
     pub to_cut: [f32; 4],
+    /// How much of the second is mixed in, where that isn't how far along the two are.
+    pub share: Option<f32>,
+    /// The sides another picture goes on at (1 left, 2 right, 4 top, 8 foot): there its last pixels are drawn out, so no
+    /// gap opens as what it shows moves.
+    pub flush: u32,
+    /// How far this one alone is turned (radians, clockwise), and about which point (0: as the look has it).
+    pub turn: f32,
+    pub pivot: [f32; 2],
+    /// The first alone, read between its pixels without going soft: for one that moves by parts of a pixel.
+    pub sharp: bool,
 }
 
 /// (Bloxkeep) What `Window::paint_mixed` paints: the pieces of a pair of pictures, and which textures of the atlas the
@@ -1401,6 +1457,8 @@ pub struct DropLook {
     /// Those: their middle, half their width (0: none), their foot, their corners, their colour, how light they are.
     /// Each draws the shape they make together as far as half way to the other.
     pub beside: [[f32; 8]; 2],
+    /// How much of all of it is there, its shadow too: what it is painted in fades. Set by `paint_drop`.
+    pub seen: f32,
 }
 
 /// (Bloxkeep) A liquid's picture: rows of BGRA from the top, packed. Put on the card once and kept there while it is

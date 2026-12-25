@@ -89,14 +89,16 @@ pub fn still_of_video(bytes: &[u8]) -> Option<Option<Vec<u8>>> {
     const N: u32 = 100;
     let whole = image::load_from_memory(bytes).ok()?;
     let small = whole.thumbnail_exact(N, N).to_luma8();
-    let bar = |across: bool| -> Option<u32> {
+    let bar_of = |across: bool, dark: u8| -> Option<u32> {
         let at = |x: u32, y: u32| if across { small.get_pixel(x, y)[0] } else { small.get_pixel(y, x)[0] };
-        let black = |y: u32| (0..N).all(|x| at(x, y) <= 20);
+        let black = |y: u32| (0..N).all(|x| at(x, y) <= dark);
         let first = (0..N).find(|y| !black(*y))?;
         let last = (0..N).find(|y| !black(N - 1 - y))?;
-        let reaches = |from: u32| (from..from + 3).any(|x| (first..N - last).any(|y| at(x, y) > 24));
+        let reaches = |from: u32| (from..from + 3).any(|x| (first..N - last).any(|y| at(x, y) > dark + dark / 5));
         ((4..=40).contains(&first) && last >= 4 && first.abs_diff(last) <= 2 && reaches(0) && reaches(N - 3)).then_some(first)
     };
+    // (A night scene is hardly lighter than its bars: those of a 4:3 frame are known by their height, and are black.)
+    let bar = |across: bool| bar_of(across, 20).or_else(|| bar_of(across, 2).filter(|b| (11..=14).contains(b)));
     let (w, h) = (whole.width(), whole.height());
     let over = bar(true);
     if over.is_none() && bar(false).is_none() && f64::from(w) < f64::from(h) * 1.2 {
@@ -168,13 +170,13 @@ fn pick(answer: &serde_json::Value, title: &str, artist: &str, album: &str) -> O
 }
 
 /// A song's name without what stores add after it: "(feat. …)", "[… Remix]", " - 2023 Remaster". Lower case.
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     let cut = [" (", " [", " - "].iter().filter_map(|s| name.find(s)).min().unwrap_or(name.len());
     name[..cut].trim().to_lowercase()
 }
 
 /// Which other take of a song its name says it is (remix, live, acoustic…), from what follows the name itself.
-fn other_take(name: &str) -> Vec<&'static str> {
+pub(crate) fn other_take(name: &str) -> Vec<&'static str> {
     let cut = [" (", " [", " - "].iter().filter_map(|s| name.find(s)).min().unwrap_or(name.len());
     let rest = name[cut..].to_lowercase();
     ["remix", "mix", "live", "acoustic", "instrumental", "karaoke", "sped up", "slowed", "version", "edit", "cover", "demo"]
@@ -184,7 +186,7 @@ fn other_take(name: &str) -> Vec<&'static str> {
 }
 
 /// The artists named in one line ("A, B & C", "A feat. B", "A x B"), lower case.
-fn artists(line: &str) -> Vec<String> {
+pub(crate) fn artists(line: &str) -> Vec<String> {
     let mut all = vec![line.to_lowercase()];
     for sep in [", ", " & ", " feat. ", " ft. ", " x ", " and "] {
         all = all.iter().flat_map(|a| a.split(sep).map(str::to_string).collect::<Vec<_>>()).collect();
@@ -268,6 +270,10 @@ mod tests {
         let cut = image::load_from_memory(&cut).unwrap().to_luma8();
         assert_eq!(cut.width(), cut.height());
         assert!(cut.pixels().all(|p| p[0] > 100));
+        // One of a night scene, hardly lighter than its bars, and a dark cover without any.
+        let night = |x: f32, y: f32| if between(y, 0.125) == 0 { 0 } else if (0.4..0.6).contains(&x) { 60 } else { 5 };
+        assert!(still_of_video(&picture((300, 300), night)).flatten().is_some());
+        assert_eq!(still_of_video(&picture((300, 300), |x, y| if (0.4..0.6).contains(&x) && (0.4..0.6).contains(&y) { 60 } else { 5 })), None);
         // Other bars, and a picture wider than tall.
         assert_eq!(still_of_video(&picture((300, 300), |_, y| between(y, 0.22))), Some(None));
         assert_eq!(still_of_video(&picture((300, 300), |x, _| between(x, 0.1))), Some(None));

@@ -42,7 +42,7 @@ pub struct Data {
 // fills in behind them; the logo flies up to its place on the card, shrinking back to its own size; the dots come up,
 // and the lines step in under the logo one after another.
 
-const OPENING_MS: f32 = 1700.;
+const OPENING_MS: f32 = 1300.;
 /// The logo's size as the window's opening leaves it (1 = its own 72 px).
 const BIG: f32 = crate::entrance::BIG / 72.;
 
@@ -51,6 +51,58 @@ static OPENING_FROM: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLo
 thread_local! {
     /// The card's height as last laid out (the logo's way from the middle to its place depends on it).
     static CARD_H: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+    /// Where the card last lay in the window.
+    static CARD_AT: std::cell::Cell<Bounds<Pixels>> = std::cell::Cell::new(Bounds::default());
+}
+
+/// The card was laid out here.
+fn stands(b: Bounds<Pixels>) {
+    CARD_H.with(|c| c.set(f32::from(b.size.height)));
+    CARD_AT.with(|c| c.set(b));
+}
+
+/// The card on its way out.
+#[derive(Default)]
+pub struct Leaving {
+    shown: bool,
+    from: Option<std::time::Instant>,
+}
+
+const LEAVES_MS: f32 = 340.;
+
+/// The card as it goes, over what comes in its place: its ground with the season's things on it and the logo, going
+/// up a little and fading, not gone from one frame to the next with whatever was playing round it.
+pub fn leaving(root: &mut Root, lost: bool, window: &mut Window) -> Option<AnyElement> {
+    let card = up(root) && !lost && mode(root) != Mode::Pick && super::first::has_password(root);
+    let gone = root.card_leaving.shown && !card && !lost;
+    root.card_leaving.shown = card;
+    if gone {
+        root.card_leaving.from = Some(std::time::Instant::now());
+    }
+    let k = root.card_leaving.from.filter(|_| !card)?.elapsed().as_secs_f32() * 1000. / LEAVES_MS;
+    let at = CARD_AT.with(|c| c.get());
+    if k >= 1. || at.size.height <= px(0.) {
+        root.card_leaving.from = None;
+        return None;
+    }
+    window.request_animation_frame();
+    let off = k * k * (3. - 2. * k);
+    let card = div()
+            .absolute()
+            .left(at.origin.x)
+            .top(at.origin.y - px(14. * off))
+            .w(at.size.width)
+            .h(at.size.height)
+            .rounded(px(R_HERO))
+            .map(card_ground)
+            .child(garland::layer(1.))
+            .child(div().absolute().left((at.size.width - px(72.)) / 2.).top(px(40.)).child(garland::mascot(crate::crisp::logo(72., window), 72.)))
+            .border_1()
+            .border_color(ca(WHITE, 0.07))
+            .shadow(menu_shadow(0.8 * (1. - off)))
+            .opacity(1. - off);
+    // (Frosted as it was on its page.)
+    Some(div().absolute().inset_0().child(crate::scene::on_page(true)).child(card).child(crate::scene::on_page(false)).into_any_element())
 }
 
 /// How far into the opening this draw is, in ms; None when it is over (or was never to play).
@@ -147,13 +199,17 @@ fn edge_bricks(w: f32, h: f32) -> Vec<(f32, f32, f32, u32)> {
 fn opening(layer: Div, lang: Option<Div>, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Window) -> AnyElement {
     const W: f32 = 456.;
     let h = CARD_H.with(|c| c.get());
-    // The logo: up to its place (a little past it, then back) and back to its own size, from .12 s for .7 s.
-    let fly = out_back(((ms - 120.) / 700.).clamp(0., 1.));
-    let size = BIG + (1. - BIG) * fly.clamp(0., 1.);
+    // The logo: up to its place, slowing as it gets there, and back to its own size, from .12 s for .7 s.
+    let fly = out_cubic(((ms - 120.) / 700.).clamp(0., 1.));
+    let size = BIG + (1. - BIG) * fly;
     // (Its slot's middle is 76 px under the card's top; the card's middle is where the window's opening left it.)
-    let away = (h / 2. - 76.) * (1. - fly.min(1.05));
+    let away = (h / 2. - 76.) * (1. - fly);
     let lw = 72. * size;
     let logo = div().size(px(72.)).flex_none().relative().when(h > 0., |d| {
+        // (In its place: the season's scene may begin with it.)
+        if ms >= 820. {
+            return d.child(garland::mascot(crate::crisp::logo(72., window), 72.));
+        }
         d.child(img(crate::crisp::logo(72. * BIG * 1.2, window)).absolute().left(px((72. - lw) / 2.)).top(px((72. - lw) / 2. + away)).w(px(lw)).h(px(lw)).object_fit(ObjectFit::Fill))
     });
     // The card fills in behind the bricks as they land (from .38 s for .42 s).
@@ -207,10 +263,10 @@ fn opening(layer: Div, lang: Option<Div>, lines: Vec<AnyElement>, sign: Div, ms:
         .flex()
         .flex_col()
         .items_center()
-        .child(canvas(|b, _, _| CARD_H.with(|c| c.set(f32::from(b.size.height))), |_, _, _, _| {}).absolute().inset_0())
+        .child(canvas(|b, _, _| stands(b), |_, _, _, _| {}).absolute().inset_0())
         .children(chrome)
         .children(edge.into_iter().flatten())
-        .child(garland::layer(((ms - 780.) / 700.).clamp(0., 1.)))
+        .child(garland::layer(((ms - 620.) / 600.).clamp(0., 1.)))
         .child(logo);
     for (i, line) in lines.into_iter().enumerate() {
         // Each .42 s, the first .56 s in, the next every .06 s (six of them).
@@ -550,7 +606,7 @@ fn card() -> Div {
         .map(card_ground)
         .child(garland::layer(1.))
         // (How tall it stands, for what is laid round it: `signature`.)
-        .child(canvas(|b, _, _| CARD_H.with(|c| c.set(f32::from(b.size.height))), |_, _, _, _| {}).absolute().inset_0())
+        .child(canvas(|b, _, _| stands(b), |_, _, _, _| {}).absolute().inset_0())
         .border_1()
         .border_color(ca(WHITE, 0.07))
         .shadow(menu_shadow(0.8))
@@ -692,13 +748,15 @@ pub fn lock(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElem
     let asking = !first && asks_language(root, mode);
     // The opening plays on the first password screen only (not over the vault picker, nor an update installing).
     let intro = if first || mode == Mode::Pick || root.lock.updating == Some(true) { None } else { opening_ms(root, window) };
+    // The dots dress a plain ground; over a painting they lay on its walls and water as specks.
+    let unpainted = crate::theme::backdrop().is_none();
     let layer = match intro {
         // (The dots come up .1 s after the card starts, over .6 s; the language switch with the last lines.)
         Some(ms) => div()
             .size_full()
             .relative()
-            .child(div().absolute().top_0().left_0().size_full().opacity(((ms - 100.) / 600.).clamp(0., 1.)).child(dots())),
-        None => div().size_full().relative().child(dots()),
+            .when(unpainted, |d| d.child(div().absolute().top_0().left_0().size_full().opacity(((ms - 100.) / 600.).clamp(0., 1.)).child(dots()))),
+        None => div().size_full().relative().when(unpainted, |d| d.child(dots())),
     };
     // (Put down last: in a narrow window the season's flowers and lanterns reach the corner, and lay over its words.)
     let lang = (!asking && !first).then(|| lang_switch(root, cx).opacity(intro.map_or(1., |ms| ((ms - 450.) / 500.).clamp(0., 1.))));

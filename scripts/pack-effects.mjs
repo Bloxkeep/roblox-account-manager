@@ -21,14 +21,25 @@ const ids = fs.readdirSync(art).filter(id => sheet(id)).sort();
 if (!ids.length) throw Error(`no effects in ${art}`);
 
 const stills = path.join(scenes, 'effects');
-fs.rmSync(stills, { recursive: true, force: true });
+/** Writes a file whole beside its place and moves it in; tries again while a compiler or a virus scan holds the old one. */
+function put(to, body) {
+  fs.writeFileSync(`${to}.new`, body);
+  for (let i = 0; ; i++) {
+    try { return fs.renameSync(`${to}.new`, to); } catch (e) {
+      if (i > 40) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+}
+
+fs.rmSync(stills, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 fs.mkdirSync(stills, { recursive: true });
 fs.mkdirSync(packs, { recursive: true });
 let added = 0;
 const list = ids.map(id => {
   if (!/^[a-z0-9]+$/.test(id)) throw Error(`${id}: small letters and digits only`);
   const dir = path.join(art, id), main = sheet(id), room = main !== 'effect.json', theme = main === 'theme.json', json = JSON.parse(fs.readFileSync(path.join(dir, main), 'utf8'));
-  const names = [main, ...(room ? ['back.webp'] : []), ...new Set((room ? json.parts : Object.values(json.sprites)).map(s => s.file))];
+  const names = [main, ...(room ? ['back.webp'] : []), ...new Set([...(json.hung ? [json.hung.file] : []), ...(room ? json.parts : Object.values(json.sprites)).map(s => s.file)])];
   const body = Buffer.concat([Buffer.from('BKFX'), long(names.length), ...names.flatMap(n => {
     const name = Buffer.from(n), file = fs.readFileSync(path.join(dir, n));
     return [long(name.length), name, long(file.length), file];
@@ -37,9 +48,13 @@ const list = ids.map(id => {
   if (!fs.existsSync(to)) { fs.writeFileSync(to, body); added++; }
   fs.copyFileSync(path.join(dir, 'thumb.webp'), path.join(stills, `${id}.webp`));
   // (The first theme of a new PC: its whole picture is built in, effect.rs whole_still.)
-  if (id === 'themesunset') fs.copyFileSync(path.join(dir, 'back.webp'), path.join(scenes, 'first.webp'));
+  if (id === 'themesunset') {
+    const from = fs.readFileSync(path.join(dir, 'back.webp')), first = path.join(scenes, 'first.webp');
+    // Written only when it changed: a compiler or editor may be holding the file.
+    if (!fs.existsSync(first) || !from.equals(fs.readFileSync(first))) put(first, from);
+  }
   if (theme !== id.startsWith('theme')) throw Error(`${id}: a theme's painting is named theme<id>, nothing else is`);
   return { id, ...(theme ? { theme } : room && { room }), en: json.name.en, vi: json.name.vi, size: body.length, sha256 };
 });
-fs.writeFileSync(path.join(scenes, 'effects.json'), `[\n${list.map(e => '  ' + JSON.stringify(e)).join(',\n')}\n]\n`);
+put(path.join(scenes, 'effects.json'), `[\n${list.map(e => '  ' + JSON.stringify(e)).join(',\n')}\n]\n`);
 console.log(`${list.filter(e => !e.room && !e.theme).length} effects, ${list.filter(e => e.room).length} rooms and ${list.filter(e => e.theme).length} themes, ${(list.reduce((s, e) => s + e.size, 0) / 1e6).toFixed(1)} MB in all, ${added} new packs`);

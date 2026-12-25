@@ -185,6 +185,41 @@ impl AppCell {
     }
 }
 
+/// Hands what the system reports to the app. The system may call in the middle of the app's own
+/// work (waking from sleep while a window is being drawn, say): the news then waits until the app
+/// is free, where borrowing it a second time would end the program.
+#[derive(Clone)]
+struct WhenFree {
+    app: Weak<AppCell>,
+    foreground: ForegroundExecutor,
+    background: BackgroundExecutor,
+}
+
+impl WhenFree {
+    fn run(&self, news: impl Fn(&mut App) + 'static) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if let Ok(mut cx) = app.try_borrow_mut() {
+            news(&mut cx);
+            return;
+        }
+        let (app, background) = (self.app.clone(), self.background.clone());
+        self.foreground
+            .spawn(async move {
+                while let Some(cell) = app.upgrade() {
+                    if let Ok(mut cx) = cell.try_borrow_mut() {
+                        news(&mut cx);
+                        return;
+                    }
+                    drop(cell);
+                    background.timer(Duration::from_millis(20)).await;
+                }
+            })
+            .detach();
+    }
+}
+
 #[doc(hidden)]
 #[derive(Deref, DerefMut)]
 pub struct AppRef<'a>(Ref<'a, App>);
@@ -1196,74 +1231,75 @@ impl App {
         #[cfg(feature = "profiler")]
         crate::profiler::journal::observe_power(&app.borrow());
 
+        let when_free = WhenFree {
+            app: Rc::downgrade(&app),
+            foreground: platform.foreground_executor(),
+            background: platform.background_executor(),
+        };
+
         platform.on_keyboard_layout_change(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    let cx = &mut app.borrow_mut();
+                app.run(|cx| {
                     cx.keyboard_layout = cx.platform.keyboard_layout();
                     cx.keyboard_mapper = cx.platform.keyboard_mapper();
                     cx.keyboard_layout_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));
-                }
+                });
             }
         }));
 
         platform.on_text_scale_factor_change(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    let cx = &mut app.borrow_mut();
+                app.run(|cx| {
                     cx.text_scale_factor_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));
-                }
+                });
             }
         }));
 
         platform.on_thermal_state_change(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    let cx = &mut app.borrow_mut();
+                app.run(|cx| {
                     cx.thermal_state_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));
-                }
+                });
             }
         }));
 
         platform.on_displays_changed(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    app.borrow_mut().displays_changed();
-                }
+                app.run(|cx| {
+                    cx.displays_changed();
+                });
             }
         }));
 
         platform.on_system_sleep(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    let cx = &mut app.borrow_mut();
+                app.run(|cx| {
                     cx.system_sleep_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));
-                }
+                });
             }
         }));
 
         platform.on_system_wake(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    let cx = &mut app.borrow_mut();
+                app.run(|cx| {
                     cx.system_wake_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));
-                }
+                });
             }
         }));
 
@@ -1281,25 +1317,24 @@ impl App {
         }));
 
         platform.on_memory_warning(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    app.borrow_mut().update(|cx| {
+                app.run(|cx| {
+                    cx.update(|cx| {
                         cx.memory_warning_observers
                             .clone()
                             .retain(|callback| callback(cx));
                     });
-                }
+                });
             }
         }));
 
         platform.on_power_mode_change(Box::new({
-            let app = Rc::downgrade(&app);
+            let app = when_free.clone();
             move || {
-                if let Some(app) = app.upgrade() {
-                    let power_mode = app.borrow().platform.power_mode();
-                    app.borrow_mut().power_mode = power_mode;
-                }
+                app.run(|cx| {
+                    cx.power_mode = cx.platform.power_mode();
+                });
             }
         }));
 
@@ -4166,6 +4201,30 @@ mod test {
         );
         assert!(cx.windows().is_empty());
         cx.update(|cx| cx.quitting = false);
+    }
+
+    #[gpui::test]
+    async fn system_news_waits_for_a_busy_app(cx: &mut TestAppContext) {
+        let app = cx.app.clone();
+        let when_free = super::WhenFree {
+            app: Rc::downgrade(&app),
+            foreground: cx.foreground_executor.clone(),
+            background: cx.background_executor.clone(),
+        };
+        let heard = Rc::new(Cell::new(0));
+        let news = |heard: &Rc<Cell<u32>>| {
+            let heard = heard.clone();
+            move |_: &mut App| heard.set(heard.get() + 1)
+        };
+        when_free.run(news(&heard));
+        assert_eq!(heard.get(), 1);
+        let busy = app.borrow_mut();
+        when_free.run(news(&heard));
+        assert_eq!(heard.get(), 1);
+        drop(busy);
+        cx.background_executor.advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        assert_eq!(heard.get(), 2);
     }
 
     #[gpui::test]

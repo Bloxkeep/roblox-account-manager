@@ -131,6 +131,7 @@ pub struct Words {
     pub not_yet: &'static str,
     pub coming: fn(&str) -> String,
     pub live: fn(&str) -> String,
+    pub fix: fn(&str) -> String,
     pub test_channel: &'static str,
     pub notes: &'static str,
     pub how: &'static str,
@@ -139,6 +140,7 @@ pub struct Words {
     pub whats_new: &'static str,
     pub better: &'static str,
     pub fixes: &'static str,
+    pub fix_notes: &'static str,
     pub notes_later: fn(&str) -> String,
     pub of_all: fn(usize, usize) -> String,
     pub roblox_notes: &'static str,
@@ -190,6 +192,7 @@ static EN: Words = Words {
     not_yet: "Not yet",
     coming: |v| format!("Roblox {v} is coming"),
     live: |v| format!("Roblox {v} is live"),
+    fix: |v| format!("Roblox {v} was updated"),
     test_channel: "Checked on Roblox's test channel",
     notes: "Release notes",
     how: "How the check works",
@@ -198,6 +201,7 @@ static EN: Words = Words {
     whats_new: "What's new",
     better: "Improvements",
     fixes: "Fixes",
+    fix_notes: "A small update within the same release.",
     notes_later: |v| format!("Roblox hasn't posted its notes for {v} yet. They'll show up here once it does."),
     of_all: |shown, all| format!("{shown} of {all} changes"),
     roblox_notes: "Roblox's notes",
@@ -259,6 +263,7 @@ static VI: Words = Words {
     not_yet: "Chưa",
     coming: |v| format!("Roblox {v} sắp ra"),
     live: |v| format!("Roblox {v} đã ra"),
+    fix: |v| format!("Roblox {v} có bản cập nhật nhỏ"),
     test_channel: "Kiểm tra trên kênh thử nghiệm của Roblox",
     notes: "Ghi chú phát hành",
     how: "Cách kiểm tra",
@@ -267,6 +272,7 @@ static VI: Words = Words {
     whats_new: "Có gì mới",
     better: "Cải tiến",
     fixes: "Sửa lỗi",
+    fix_notes: "Bản cập nhật nhỏ trong cùng phiên bản.",
     notes_later: |v| format!("Roblox chưa đăng ghi chú cho bản {v}. Khi có, tin này sẽ tự cập nhật."),
     of_all: |shown, all| format!("{shown} trong {all} thay đổi"),
     roblox_notes: "Ghi chú của Roblox",
@@ -438,7 +444,9 @@ pub fn build_message(l: &str, kind: &str, build: &Value, notes: &Value, live_at:
     }
     facts.push(if kind == "coming" { w.on_test.to_string() } else { format!("{} {}", w.went_live, stamp(live_at, "R")) });
     let mut changes = format!("-# {}", (w.notes_later)(&v));
-    if js::truthy(notes) {
+    if kind == "fix" {
+        changes = format!("-# {}", w.fix_notes);
+    } else if js::truthy(notes) {
         let all: Vec<Value> = js::get(notes, "changes").as_array().cloned().unwrap_or_default();
         let list: Vec<(&str, Vec<Value>)> =
             [("better", w.better), ("fix", w.fixes)].iter().map(|(k, name)| (*name, pick(&all, k, 3))).filter(|(_, cs)| !cs.is_empty()).collect();
@@ -470,7 +478,11 @@ pub fn build_message(l: &str, kind: &str, build: &Value, notes: &Value, live_at:
                             (
                                 "components",
                                 Value::Array(vec![
-                                    text(format!("## {}", if kind == "coming" { (w.coming)(&v) } else { (w.live)(&v) })),
+                                    text(format!("## {}", match kind {
+                                        "coming" => (w.coming)(&v),
+                                        "fix" => (w.fix)(&v),
+                                        _ => (w.live)(&v),
+                                    })),
                                     text(format!("{} · **{word}**\n{sentence}", w.multi)),
                                     text(format!("-# {}", facts.join(" · "))),
                                 ]),

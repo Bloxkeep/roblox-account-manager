@@ -4,8 +4,8 @@
 //!   break up as on real water, more toward us;
 //! - what stands in front of the water over that strip (the near hills, their trees, a beach), laid back over the rows.
 //!
-//! A picture whose grass sways (Sunset) comes without it, and with it:
-//! - the grass and flowers, laid over in small tiles, each moved as far as the wind bends the plants at its height;
+//! A picture with grass standing before its water (Sunset) comes without it, and with it:
+//! - the grass and flowers, laid over the water as they are drawn;
 //! - the near ground hiding their roots, laid over them last.
 
 use std::sync::Arc;
@@ -72,22 +72,6 @@ const WATER: [Water; 16] = [
     pond("scene-waterlilies.svg", 1.3, 1.),
 ];
 
-/// The grass's tiles (picture px): wide, as the wind changes slowly across; as low as this where the plants bend most,
-/// taller where they bend less (`finish`).
-const TILE: (f32, f32) = (64., 3.);
-/// The most a plant is bent at full height (`tall` 1), picture px: the moving layer's wind stays within it.
-pub const REACH: f32 = 9.5;
-/// Neighbouring heights of the grass are laid as one tile while the wind can't bend them this many pixels apart.
-const SAME: f32 = 1.;
-
-/// How much of the wind's bend a plant takes `above` picture px over its ground: none at the ground, growing faster
-/// than height (a stem's tip swings most), 1 at 150 px (the tall reeds).
-pub fn tall(above: f32) -> f32 {
-    (above / 150.).clamp(0., 1.4).powf(1.7)
-}
-/// The ground's edge is kept every ROOT_STEP picture px across.
-const ROOT_STEP: f32 = 4.;
-
 /// One part: its picture and where it lies on the whole one.
 pub struct Part {
     pub pic: Arc<RenderImage>,
@@ -102,22 +86,9 @@ pub struct Layers {
     pub front: Part,
     pub sway: Option<Part>,
     pub ground: Option<Part>,
-    /// The grass's tiles with something in them.
-    pub tiles: Vec<Rect>,
-    /// The ground's top edge (picture y) every ROOT_STEP px across: where the plants stand, the height they bend from.
-    roots: Vec<f32>,
 }
 
 impl Layers {
-    /// Where the plants at `x` stand (picture px).
-    pub fn root(&self, x: f32) -> f32 {
-        let last = self.roots.len().saturating_sub(1);
-        let u = (x / ROOT_STEP).clamp(0., last as f32);
-        let i = u.floor() as usize;
-        let (a, b) = (self.roots[i], self.roots[(i + 1).min(last)]);
-        a + (b - a) * (u - i as f32)
-    }
-
     pub fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
         [&self.water, &self.front].into_iter().chain(&self.sway).chain(&self.ground).map(|p| &p.pic)
     }
@@ -205,8 +176,6 @@ pub(super) struct Px {
     front: (image::RgbaImage, Rect),
     sway: Option<(image::RgbaImage, Rect, (i32, i32))>,
     ground: Option<(image::RgbaImage, Rect)>,
-    tiles: Vec<Rect>,
-    roots: Vec<f32>,
 }
 
 impl Raw {
@@ -266,14 +235,7 @@ impl Raw {
                 image::Rgba([q[0], q[1], q[2], a])
             })
         };
-        // The grass: its own colours, straight, veiled, with its tiles and where its plants stand.
-        let (sway, tiles, roots) = match &self.sway {
-            Some(g) => {
-                let (img, tiles, roots) = self.grass(g, &veiled);
-                (Some((img, self.rect(g), (g.at.0, g.at.1))), tiles, roots)
-            }
-            None => (None, Vec::new(), Vec::new()),
-        };
+        let sway = self.sway.as_ref().map(|g| (Self::grass(g, &veiled), self.rect(g), (g.at.0, g.at.1)));
         Px {
             water: (water, self.rect(&self.water)),
             swell: self.swell,
@@ -281,64 +243,15 @@ impl Raw {
             front: (lifted(&self.front), self.rect(&self.front)),
             sway,
             ground: self.ground.as_ref().map(|g| (lifted(g), self.rect(g))),
-            tiles,
-            roots,
         }
     }
-    /// The grass `g` in the window's colours, its tiles with something in them, and its ground's edge (`Layers`).
-    fn grass(&self, g: &Cut, veiled: &dyn Fn([f32; 3]) -> [f32; 3]) -> (image::RgbaImage, Vec<Rect>, Vec<f32>) {
+    /// The grass `g` in the window's colours: its own, straight, veiled.
+    fn grass(g: &Cut, veiled: &dyn Fn([f32; 3]) -> [f32; 3]) -> image::RgbaImage {
         let bgra = |c: [f32; 3], a: u8| image::Rgba([c[2].round() as u8, c[1].round() as u8, c[0].round() as u8, a]);
-        let sway = image::RgbaImage::from_fn(g.px.width(), g.px.height(), |x, y| {
+        image::RgbaImage::from_fn(g.px.width(), g.px.height(), |x, y| {
             let p = g.px.pixel(x, y).map(|p| p.demultiply()).unwrap_or(resvg::tiny_skia::ColorU8::from_rgba(0, 0, 0, 0));
             bgra(veiled([p.red() as f32, p.green() as f32, p.blue() as f32]), p.alpha())
-        });
-        let sway_at = self.rect(g);
-        // Where the ground's edge is: its first solid pixel down each column; past it, the grass's foot.
-        let foot = sway_at[1] + sway_at[3];
-        let roots: Vec<f32> = (0..=(1600. / ROOT_STEP) as usize)
-            .map(|i| {
-                let Some(gr) = &self.ground else { return foot };
-                let x = ((i as f32 * ROOT_STEP * self.s + self.dx).round() as i32 - gr.at.0).clamp(0, gr.px.width() as i32 - 1) as u32;
-                (0..gr.px.height()).find(|&y| gr.px.pixel(x, y).is_some_and(|p| p.alpha() > 128)).map_or(foot, |y| (gr.at.1 as f32 + y as f32 - self.dy) / self.s)
-            })
-            .collect();
-        let root = |x: f32| roots[((x / ROOT_STEP).round() as usize).min(roots.len() - 1)];
-        // The rows of each column with grass in them.
-        let (cols, rows) = (((sway_at[0] + sway_at[2]) / TILE.0).ceil() as usize + 1, ((sway_at[1] + sway_at[3]) / TILE.1).ceil() as usize + 1);
-        let mut full = vec![false; cols * rows];
-        for (x, y, p) in sway.enumerate_pixels() {
-            if p[3] > 6 {
-                let px = ((g.at.0 + x as i32) as f32 + 0.5 - self.dx) / self.s;
-                let py = ((g.at.1 + y as i32) as f32 + 0.5 - self.dy) / self.s;
-                let (c, r) = ((px / TILE.0).max(0.) as usize, (py / TILE.1).max(0.) as usize);
-                if c < cols && r < rows {
-                    full[r * cols + c] = true;
-                }
-            }
-        }
-        // Each column's rows laid together, top down, while the wind bends their top and foot alike (to SAME window
-        // pixels): low tiles where the plants swing most, few near the ground.
-        let mut tiles = Vec::new();
-        for c in 0..cols {
-            let (x0, x1) = ((c as f32 * TILE.0).max(sway_at[0]), ((c + 1) as f32 * TILE.0).min(sway_at[0] + sway_at[2]));
-            let ground = root((x0 + x1) / 2.);
-            let Some(first) = (0..rows).find(|&r| full[r * cols + c]) else { continue };
-            let last = (0..rows).rev().find(|&r| full[r * cols + c]).unwrap_or(first);
-            let mut r = first;
-            while r <= last {
-                let top = (r as f32 * TILE.1).max(sway_at[1]);
-                let mut end = r + 1;
-                while end <= last && (tall(ground - top) - tall(ground - (end + 1) as f32 * TILE.1)) * REACH * self.s < SAME {
-                    end += 1;
-                }
-                let bottom = (end as f32 * TILE.1).min(sway_at[1] + sway_at[3]);
-                if x1 > x0 && bottom > top && (r..end).any(|r| full[r * cols + c]) {
-                    tiles.push([x0, top, x1 - x0, bottom - top]);
-                }
-                r = end;
-            }
-        }
-        (sway, tiles, roots)
+        })
     }
 }
 
@@ -369,8 +282,6 @@ impl Px {
             front: Part { pic: make(self.front.0, "theme front"), at: self.front.1 },
             sway: self.sway.map(|(p, at, _)| Part { pic: make(p, "theme grass"), at }),
             ground: self.ground.map(|(p, at)| Part { pic: make(p, "theme ground"), at }),
-            tiles: self.tiles,
-            roots: self.roots,
         }
     }
 }
@@ -378,7 +289,7 @@ impl Px {
 #[cfg(test)]
 mod tests {
     /// Each picture with water drawn split as for a 1600 × 1000 window, its parts laid together as the moving layer lays
-    /// them at a few moments (water rows slid, grass tiles bent), saved as PNGs in BLOXKEEP_PARTS_OUT (only the files
+    /// them at a few moments (water rows slid), saved as PNGs in BLOXKEEP_PARTS_OUT (only the files
     /// named in BLOXKEEP_PARTS_ONLY, comma-separated, when set). Says how long the split drawing took. Run with
     /// --nocapture --ignored.
     #[test]
@@ -399,30 +310,21 @@ mod tests {
             let (pic, split) = super::super::draw(&bytes, water.file, true, w, h, 0, under, None).unwrap();
             let ms = started.elapsed().as_millis();
             let p = split.unwrap_or_else(|| panic!("{name}: not split"));
-            println!("{name}: split in {ms} ms, grass tiles {}, water {:?}", p.tiles.len(), p.water.1);
+            println!("{name}: split in {ms} ms, water {:?}", p.water.1);
             let rgba = |i: &image::RgbaImage| image::RgbaImage::from_fn(i.width(), i.height(), |x, y| {
                 let q = i.get_pixel(x, y);
                 image::Rgba([q[2], q[1], q[0], q[3]])
             });
             let at = |r: &super::Rect| ((r[0] * s).round() as i32, (r[1] * s).round() as i32);
-            let blend = |dst: &mut image::RgbaImage, src: &image::RgbaImage, ox: i32, oy: i32, clip: Option<(i32, i32, i32, i32)>| {
+            let blend = |dst: &mut image::RgbaImage, src: &image::RgbaImage, ox: i32, oy: i32| {
                 for (x, y, q) in src.enumerate_pixels() {
                     let (dx, dy) = (ox + x as i32, oy + y as i32);
-                    if let Some((x0, y0, x1, y1)) = clip {
-                        if dx < x0 || dx >= x1 || dy < y0 || dy >= y1 {
-                            continue;
-                        }
-                    }
                     let Some(d) = dst.get_pixel_mut_checked(dx as u32, dy as u32) else { continue };
                     let a = q[3] as u32;
                     for c in 0..3 {
                         d[c] = ((q[c] as u32 * a + d[c] as u32 * (255 - a) + 127) / 255) as u8;
                     }
                 }
-            };
-            let root = |x: f32| -> f32 {
-                let u = (x / super::ROOT_STEP).clamp(0., p.roots.len().saturating_sub(1) as f32);
-                p.roots.get(u.round() as usize).copied().unwrap_or(0.)
             };
             for (n, t) in [0.0f32, 1.3, 2.9].into_iter().enumerate() {
                 let mut f = pic.clone();
@@ -438,19 +340,14 @@ mod tests {
                     }
                 }
                 let (fx, fy) = at(&p.front.1);
-                blend(&mut f, &p.front.0, fx, fy, None);
+                blend(&mut f, &p.front.0, fx, fy);
                 if let Some((g, gat, _)) = &p.sway {
                     let (gx, gy) = at(gat);
-                    for r in &p.tiles {
-                        let (x, y) = (r[0] + r[2] / 2., r[1] + r[3] / 2.);
-                        let d = (crate::live::water::bend(x, root(x) - y, t) * s).round() as i32;
-                        let clip = ((r[0] * s).round() as i32, (r[1] * s).round() as i32, ((r[0] + r[2]) * s).round() as i32, ((r[1] + r[3]) * s).round() as i32);
-                        blend(&mut f, g, gx + d, gy, Some(clip));
-                    }
+                    blend(&mut f, g, gx, gy);
                 }
                 if let Some((g, r)) = &p.ground {
                     let (x, y) = at(r);
-                    blend(&mut f, g, x, y, None);
+                    blend(&mut f, g, x, y);
                 }
                 rgba(&f).save(out.join(format!("{name}-{n}.png"))).unwrap();
             }

@@ -24,7 +24,7 @@ use crate::{
     effect::{Sprite, between},
     threads::Hold as _,
 };
-use brain::{Cat, Company, Ground, Hold, Look, Way};
+use brain::{Cat, Company, Found, Ground, Hold, Look, Way, World};
 
 const ON: &str = "pet";
 const OUT: &str = "petsOut";
@@ -632,7 +632,7 @@ fn pace(c: &Cat) -> Duration {
 pub struct Pet {
     pub cats: Vec<Cat>,
     company: Company,
-    pub ground: Ground,
+    pub world: World,
     last: Option<Instant>,
     /// (And whose it is.)
     pub press: Option<(usize, Press)>,
@@ -651,8 +651,8 @@ impl Pet {
         if self.press.is_some_and(|p| !out.contains(&p.0)) {
             self.press = None;
         }
-        if self.ground != ground {
-            self.cats.iter_mut().for_each(|c| c.settle(&ground));
+        if self.world.base != ground {
+            self.cats.iter_mut().filter(|c| c.on.is_none()).for_each(|c| c.settle(&ground));
         }
         for (i, kind) in out.iter().enumerate() {
             if self.cat(*kind).is_none() {
@@ -663,7 +663,18 @@ impl Pet {
                 self.cats.push(c);
             }
         }
-        self.ground = ground;
+        self.world.base = ground;
+    }
+
+    /// The page as it is painted now: what of it they can stand on.
+    pub fn sees(&mut self, found: Vec<Found>, free: Vec<(f32, f32)>) {
+        self.world.free = free;
+        self.world.see(found, &mut self.cats);
+    }
+
+    /// Nothing moves for now: none is left in the air.
+    pub fn set_down(&mut self) {
+        self.cats.iter_mut().for_each(|c| c.set_down(&self.world));
     }
 
     pub fn cat(&mut self, kind: usize) -> Option<&mut Cat> {
@@ -683,8 +694,9 @@ impl Pet {
         let mut left = self.last.replace(now).map_or(0., |t| now.duration_since(t).as_secs_f32()).min(0.25);
         while left > 0. {
             let dt = left.min(1. / 60.);
-            self.cats.iter_mut().for_each(|c| c.tick(dt, &self.ground));
-            self.company.tick(&mut self.cats, dt, &self.ground);
+            self.world.grow(dt);
+            self.cats.iter_mut().for_each(|c| c.live(dt, &self.world));
+            self.company.tick(&mut self.cats, dt, &self.world);
             left -= 1. / 60.;
         }
         let easing = |c: &Cat| STAGES.with(|s| s.borrow().get(&c.kind).is_some_and(|s| s.ease.is_some() || s.look.is_none_or(|l| l.strip != c.look().strip)));
@@ -906,7 +918,8 @@ mod tests {
 
     /// The pets left to themselves and played with, sixty times a second for `secs`.
     fn lives(secs: u32, mut seen: impl FnMut(f32, &[Cat])) {
-        let ground = Ground { x0: 60., x1: 1240., foot: 740., pills: vec![brain::Ledge { x0: 500., x1: 640., y: 706. }] };
+        let ground = Ground { x0: 60., x1: 1240., foot: 740., pills: vec![brain::Ledge { x0: 500., x1: 640., y: 706. }], rests: Vec::new() };
+        let world = World::flat(&ground);
         let mut cats: Vec<Cat> = (0..3).map(|k| Cat::new(300. * (k + 1) as f32, &ground, 77 * (k as u32 + 1), lasts)).collect();
         cats.iter_mut().enumerate().for_each(|(k, c)| c.kind = k);
         let mut company = Company::default();
@@ -932,8 +945,8 @@ mod tests {
             if f % (60 * 23) == 60 * 22 {
                 cats.iter_mut().filter(|c| c.held.is_some()).for_each(|c| c.let_go((100., 0.)));
             }
-            cats.iter_mut().for_each(|c| c.tick(1. / 60., &ground));
-            company.tick(&mut cats, 1. / 60., &ground);
+            cats.iter_mut().for_each(|c| c.live(1. / 60., &world));
+            company.tick(&mut cats, 1. / 60., &world);
             seen(f as f32 / 60., &cats);
         }
     }

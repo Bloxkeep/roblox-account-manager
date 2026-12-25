@@ -19,6 +19,7 @@ pub mod capsule;
 pub mod fly;
 mod pet;
 mod launch_form;
+mod song_words;
 pub mod parts;
 mod top_form;
 
@@ -310,6 +311,8 @@ pub struct Root {
     pub badges: pages::badges::Data,
     /// The lock screen (pages/lock.rs), and its two password boxes (the second only when a vault is set up).
     pub lock: pages::lock::Data,
+    /// The lock card on its way out, over what comes in its place.
+    pub card_leaving: pages::lock::Leaving,
     pub first: pages::first::Data,
     pub lock_pw: Entity<InputState>,
     pub lock_pw2: Entity<InputState>,
@@ -946,6 +949,7 @@ impl Root {
             passes: Default::default(),
             badges: Default::default(),
             lock: Default::default(),
+            card_leaving: Default::default(),
             first: Default::default(),
             lock_pw,
             lock_pw2,
@@ -1513,7 +1517,7 @@ impl Root {
         // (start_veil); the parts come in once the core's state is in and the logo is whole and has hopped, and from
         // there the logo goes on as the lock screen's.
         // (Not in a hidden shot: its window gets no frames to play it on, so the parts never came in.)
-        if self.link.is_some() && self.opening_from.is_none() && !cfg!(feature = "shot") {
+        if self.link.is_some() && self.opening_from.is_none() && (!cfg!(feature = "shot") || std::env::var_os("BLOXKEEP_SHOT_OPENING").is_some()) {
             self.opening_from = Some(std::time::Instant::now());
         }
         if self.picture_at.is_none() && crate::scene::first_ready(cx) {
@@ -4545,7 +4549,7 @@ impl Root {
         let upd_words = self.tr("bar.update");
         capsule::note_ram(&m);
         // (The song's pill casts a faint shadow of its cover's colour, as Dynamic Island's does.)
-        let music_shade = song_shade(song.as_ref().and_then(|(s, _)| s.cover.as_deref()), cx);
+        let music_shade = self.music_shade(cx);
 
         // ── Measuring ─────────────────────────────────────────────────────────────────────────────────────────────
         // Each pill's width at each level, from its words' real widths (the font the bar draws them in).
@@ -4905,7 +4909,7 @@ impl Root {
                 .child({
                     let on = crate::widgets::on();
                     let tip = self.tr(if on { "widget.hide" } else { "widget.show" });
-                    no_pick(IconButton::new("sys-widgets", "grid").size(BAR_KEY).on(on).tip(tip).on_click(cx.listener(|r, _, _, cx| crate::widgets::toggle(r, cx))))
+                    no_pick(IconButton::new("sys-widgets", "grid").size(BAR_KEY).on(on).tip(tip).on_click(cx.listener(|r, _, window, cx| crate::widgets::toggle(r, window, cx))))
                 })
                 .child(
                     div()
@@ -5026,6 +5030,13 @@ impl Root {
             format!("Roblox {installed}")
         };
         Some((words, old, tip))
+    }
+
+    /// The colour of the shadow under the song's pill: its cover's, faint.
+    fn music_shade(&self, cx: &mut Context<Self>) -> Option<Hsla> {
+        let now = self.music(cx);
+        let (song, _) = bar_song(now.as_ref())?;
+        song_shade(song.cover.as_deref(), cx)
     }
 
     /// Spotify's back, play/pause and next for a place that shows its song (the status bar, the profile's song).
@@ -5380,7 +5391,6 @@ fn bar_line_moved(now: Option<&crate::media::Playing>) -> bool {
 /// (artifacts/mock/con-nhong.html).
 #[allow(clippy::too_many_arguments)]
 fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: f32, shade: Option<Hsla>, live: bool, inner: AnyElement) -> Stateful<Div> {
-    let light = crate::theme::light();
     let group = SharedString::from(format!("{id}-g"));
     let r = BAR_PILL_H / 2.;
     div()
@@ -5905,6 +5915,7 @@ impl Render for Root {
             .children((!crate::shot::scene_only()).then(|| self.frame(window, cx)))
             // (What moves inside it, drawn over it at every frame: motion.rs.)
             .child(crate::motion::layer())
+            .children(pages::lock::leaving(self, self.lost, window))
             .children(self.locked_buttons(window, cx))
             // (A theme coming in: the old look over everything, fading out.)
             .children(crate::scene::fade_layer(window, cx))
@@ -6252,7 +6263,7 @@ impl Root {
         } else {
             pages::lock::let_go(window);
             if page == Page::Home {
-                div().size_full().child(pages::home::home(self, main_w, cx))
+                div().size_full().child(pages::home::home(self, main_w, window, cx))
             } else if page == Page::Accounts {
                 div().size_full().child(pages::accounts::accounts(self, main_w, cx))
             } else if page == Page::Games {

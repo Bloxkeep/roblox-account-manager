@@ -127,6 +127,10 @@ struct CardClock {
     before: ID3D11Query,
     after: ID3D11Query,
     asked: bool,
+    /// Begun in the frame being drawn.
+    open: bool,
+    /// Asked to begin in the frame being drawn: what is not timed from its first draw is not timed at all.
+    met: bool,
 }
 
 impl CardClock {
@@ -136,7 +140,40 @@ impl CardClock {
             unsafe { device.CreateQuery(&D3D11_QUERY_DESC { Query: kind, MiscFlags: 0 }, Some(&mut q)) }.ok()?;
             q
         };
-        Some(CardClock { steady: query(D3D11_QUERY_TIMESTAMP_DISJOINT)?, before: query(D3D11_QUERY_TIMESTAMP)?, after: query(D3D11_QUERY_TIMESTAMP)?, asked: false })
+        Some(CardClock { steady: query(D3D11_QUERY_TIMESTAMP_DISJOINT)?, before: query(D3D11_QUERY_TIMESTAMP)?, after: query(D3D11_QUERY_TIMESTAMP)?, asked: false, open: false, met: false })
+    }
+
+    /// What is timed begins (if nothing timed before waits to be read): the first of a frame's draws that make one scene.
+    fn begin(&mut self, context: &ID3D11DeviceContext) {
+        if std::mem::replace(&mut self.met, true) {
+            return;
+        }
+        if let Some(took) = self.read(context) {
+            gpui::note_living_took(took);
+        }
+        if !self.asked && !self.open {
+            self.open = true;
+            unsafe {
+                context.Begin(&self.steady);
+                context.End(&self.before);
+            }
+        }
+    }
+
+    /// One of those draws is done; the last to say so is the end.
+    fn done(&self, context: &ID3D11DeviceContext) {
+        if self.open {
+            unsafe { context.End(&self.after) };
+        }
+    }
+
+    /// The frame is drawn.
+    fn close(&mut self, context: &ID3D11DeviceContext) {
+        self.met = false;
+        if std::mem::take(&mut self.open) {
+            unsafe { context.End(&self.steady) };
+            self.asked = true;
+        }
     }
 
     /// The last timed draw's microseconds, once the card has got to it (nothing waits for it).
@@ -228,6 +265,8 @@ struct MixInstance {
     to_cut: [f32; 4],
     along: f32,
     opacity: f32,
+    share: f32,
+    flush: u32,
     net_unit: [f32; 2],
     net_at: [f32; 4],
     net_size: [f32; 2],
@@ -504,6 +543,7 @@ impl D3D11Renderer {
             self.shared.clear();
             self.liquid = None;
             self.living = None;
+            self.living_clock = None;
             self.mix = None;
             self.mix_ways = None;
             self.drop = None;
@@ -1296,22 +1336,13 @@ impl D3D11Renderer {
         pipeline.state.update_buffer(&devices.device, &devices.device_context, slice::from_ref(&instance))?;
         // (Only the whole scene is timed, not its frosted cuts.)
         let context: &ID3D11DeviceContext = &devices.device_context;
-        let mut timed = false;
-        if look.soft < 0.5 {
+        let timed = look.soft < 0.5;
+        if timed {
             if self.living_clock.is_none() {
                 self.living_clock = CardClock::new(&devices.device);
             }
             if let Some(clock) = self.living_clock.as_mut() {
-                if let Some(took) = clock.read(context) {
-                    gpui::note_living_took(took);
-                }
-                if !clock.asked {
-                    timed = true;
-                    unsafe {
-                        context.Begin(&clock.steady);
-                        context.End(&clock.before);
-                    }
-                }
+                clock.begin(context);
             }
         }
         let drawn = pipeline.state.draw_range_with_texture(
@@ -1322,12 +1353,8 @@ impl D3D11Renderer {
             0,
             1,
         );
-        if let Some(clock) = self.living_clock.as_mut().filter(|_| timed) {
-            unsafe {
-                context.End(&clock.after);
-                context.End(&clock.steady);
-            }
-            clock.asked = true;
+        if let Some(clock) = self.living_clock.as_ref().filter(|_| timed) {
+            clock.done(context);
         }
         drawn
     }
@@ -1347,7 +1374,6 @@ impl D3D11Renderer {
         // (A picture whose texture is gone is drawn as nothing: the other goes on alone.)
         let there = |held: bool, cut: [f32; 4]| if held { cut } else { [0.; 4] };
         let shown = s.bounds.intersect(&s.content_mask.bounds);
-        let (sin, cos) = look.turn.sin_cos();
         let instances: Vec<MixInstance> = look
             .pieces
             .iter()
@@ -1363,9 +1389,11 @@ impl D3D11Renderer {
                 if x1 <= x0 {
                     return None;
                 }
-                if look.turn != 0. {
+                let (turn, pivot) = if p.turn != 0. { (p.turn, p.pivot) } else { (look.turn, look.pivot) };
+                let (sin, cos) = turn.sin_cos();
+                if turn != 0. {
                     // (The box round it, turned.)
-                    let [px, py] = look.pivot;
+                    let [px, py] = pivot;
                     let ends = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| (px + (x - px) * cos - (y - py) * sin, py + (x - px) * sin + (y - py) * cos));
                     let least = |f: fn(&(f32, f32)) -> f32| ends.iter().map(f).fold(f32::MAX, f32::min);
                     let most = |f: fn(&(f32, f32)) -> f32| ends.iter().map(f).fold(f32::MIN, f32::max);
@@ -1385,10 +1413,12 @@ impl D3D11Renderer {
                     to_cut,
                     along: look.along,
                     opacity: look.opacity,
+                    share: p.share.unwrap_or(look.along),
+                    flush: p.flush | if p.sharp { 16 } else { 0 },
                     net_unit: look.net.as_ref().map_or([0.; 2], |n| n.unit),
                     net_at: look.net.as_ref().map_or([0.; 4], |n| n.at),
                     net_size: look.net.as_ref().map_or([0.; 2], |n| [n.cols as f32, n.rows as f32]),
-                    pivot: look.pivot,
+                    pivot,
                     turn: [sin, cos],
                 })
             })
@@ -1485,6 +1515,9 @@ impl D3D11Renderer {
 
     /// (Bloxkeep) After a frame: shared textures it didn't paint are let go (their filler may have made new ones).
     fn finish_surfaces(&mut self) {
+        if let (Some(clock), Some(devices)) = (self.living_clock.as_mut(), self.devices.as_ref()) {
+            clock.close(&devices.device_context);
+        }
         if !self.liquid_pictures.is_empty() {
             self.liquid_pictures.retain(|_, t| std::mem::take(&mut t.used));
         }

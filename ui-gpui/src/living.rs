@@ -60,13 +60,13 @@ static SCENES: &[Scene] = &[
     Scene {
         id: "aurora",
         picture: include_bytes!("../scenes/water/aurora.webp"),
-        look: LivingLook { shore: 0.5475, level: 0.535, curtain: 1., bright: 1.4, reach: 1.5, glow: [0.35, 0.9, 0.62], light: [0.8, 0.1, 0.06, 0.], ..STILL },
+        look: LivingLook { shore: 0.544, level: 0.5315, curtain: 1., bright: 1.4, reach: 1.5, glow: [0.35, 0.9, 0.62], light: [0.8, 0.1, 0.06, 0.], ..STILL },
         instead: &["pulse.png", "pulse-water.png", "glint.png"],
     },
     Scene {
         id: "autumn",
         picture: include_bytes!("../scenes/water/autumn.webp"),
-        look: LivingLook { shore: 0.555, level: 0.49, scale: 5., drift: 0., flow: -0.35, height: 0.6, mirror: 0.6, painted: 0.75, blur: 1.6, deep: [0.25, 0.17, 0.25], glow: [1., 0.85, 0.6], light: [0.296, 0.347, 0.07, 0.5], ..STILL },
+        look: LivingLook { shore: 0.544, level: 0.49, scale: 5., drift: 0., flow: -0.35, height: 0.4, mirror: 0.35, painted: 0.95, blur: 1.6, deep: [0.25, 0.17, 0.25], glow: [1., 0.85, 0.6], light: [0.296, 0.347, 0.07, 0.5], ..STILL },
         instead: &["glit.png"],
     },
     Scene {
@@ -84,19 +84,19 @@ static SCENES: &[Scene] = &[
     Scene {
         id: "city",
         picture: include_bytes!("../scenes/water/city.webp"),
-        look: LivingLook { shore: 0.635, level: 0.615, mirror: 0.75, painted: 0.9, blur: 3., bright: 1.4, reach: 2., deep: [0.03, 0.03, 0.1], glow: [0.85, 0.85, 1.], light: [0.663, 0.205, 0.045, 0.9], ..STILL },
-        instead: &["road.png", "quay.png"],
+        look: LivingLook { shore: 0.6365, level: 0.622, mirror: 0.55, painted: 0.92, blur: 2.6, bright: 1., reach: 1., scale: 9., height: 0.6, deep: [0.05, 0.05, 0.14], glow: [0.9, 0.55, 0.3], light: [0.13, 0.58, 0.05, 0.4], ..STILL },
+        instead: &[],
     },
     Scene {
         id: "dalat",
         picture: include_bytes!("../scenes/water/dalat.webp"),
-        look: LivingLook { shore: 0.595, level: 0.58, height: 0.5, mirror: 0.85, painted: 0.6, reach: 1.2, deep: [0.25, 0.48, 0.48], glow: [1., 0.98, 0.85], light: [0.27, 0.22, 0.05, 0.4], ..STILL },
+        look: LivingLook { shore: 0.595, level: 0.58, height: 0.4, mirror: 0.68, painted: 0.8, reach: 1.2, deep: [0.25, 0.48, 0.48], glow: [1., 0.98, 0.85], light: [0.27, 0.22, 0.09, 0.05], ..STILL },
         instead: &["glitter.png"],
     },
     Scene {
         id: "fireflies",
         picture: include_bytes!("../scenes/water/fireflies.webp"),
-        look: LivingLook { shore: 0.625, level: 0.55, scale: 5., drift: 0., flow: -0.35, height: 0.6, mirror: 0.4, painted: 0.88, blur: 1.6, deep: [0.02, 0.12, 0.11], glow: [0.5, 0.95, 0.8], ..STILL },
+        look: LivingLook { shore: 0.644, level: 0.55, scale: 5., drift: 0., flow: -0.35, height: 0.6, mirror: 0.4, painted: 0.88, blur: 1.6, deep: [0.02, 0.12, 0.11], glow: [0.5, 0.95, 0.8], ..STILL },
         instead: &["glint.png"],
     },
     Scene {
@@ -108,8 +108,8 @@ static SCENES: &[Scene] = &[
     Scene {
         id: "halong",
         picture: include_bytes!("../scenes/water/halong.webp"),
-        look: LivingLook { shore: 0.575, level: 0.56, painted: 0.5, deep: [0.05, 0.25, 0.25], glow: [1., 0.9, 0.65], light: [0.586, 0.35, 0.05, 0.8], ..STILL },
-        instead: &["sunpath.png", "shimmer.png"],
+        look: LivingLook { shore: 0.6785, level: 0.6765, mirror: 0.35, painted: 0.88, deep: [0.05, 0.25, 0.25], glow: [1., 0.9, 0.65], light: [0.184, 0.59, 0.05, 0.6], ..STILL },
+        instead: &["sunpath.png"],
     },
     Scene {
         id: "hoian",
@@ -120,61 +120,61 @@ static SCENES: &[Scene] = &[
     Scene {
         id: "jungle",
         picture: include_bytes!("../scenes/water/jungle.webp"),
-        look: LivingLook { shore: 0.655, level: 0.61, height: 0.8, mirror: 0.6, painted: 0.75, blur: 3., deep: [0.04, 0.16, 0.13], glow: [0.9, 1., 0.85], ..STILL },
-        instead: &["glint.png"],
+        look: LivingLook { shore: 0.653, level: 0.61, height: 0.6, mirror: 0.45, painted: 0.88, blur: 2.5, deep: [0.04, 0.16, 0.13], glow: [1., 1., 0.85], light: [0.26, 0.42, 0.07, 0.12], ..STILL },
+        instead: &[],
     },
     Scene {
         id: "koipond",
         picture: include_bytes!("../scenes/water/koipond.webp"),
         look: LivingLook { flow: 0.03, blur: 1., above: 1., glow: [0.55, 0.95, 0.95], ..STILL },
-        instead: &["net.png", "glint.png"],
+        instead: &[],
     },
     Scene {
         id: "meadow",
         picture: include_bytes!("../scenes/water/meadow.webp"),
-        look: LivingLook { shore: 0.565, level: 0.49, scale: 5., drift: 0., flow: -0.35, height: 0.6, mirror: 0.5, painted: 0.8, blur: 1.6, deep: [0.08, 0.25, 0.45], ..STILL },
+        look: LivingLook { shore: 0.545, level: 0.49, scale: 5., drift: 0., flow: -0.35, height: 0.6, mirror: 0.5, painted: 0.8, blur: 1.6, deep: [0.08, 0.25, 0.45], ..STILL },
         instead: &["glit.png"],
     },
     Scene {
         id: "midautumn",
         picture: include_bytes!("../scenes/water/midautumn.webp"),
-        look: LivingLook { shore: 0.543, level: 0.53, height: 0.7, mirror: 0.8, painted: 0.8, blur: 2.5, reach: 3.6, deep: [0.05, 0.05, 0.16], glow: [1., 0.9, 0.6], light: [0.64, 0.25, 0.05, 0.7], ..STILL },
+        look: LivingLook { shore: 0.5675, level: 0.5625, height: 0.55, mirror: 0.4, painted: 0.9, blur: 3.5, scale: 14., reach: 1., deep: [0.05, 0.05, 0.16], glow: [0.88, 0.9, 1.], light: [0.609, 0.206, 0.05, 0.6], ..STILL },
         instead: &["moonglit.png"],
     },
     Scene {
         id: "mist",
         picture: include_bytes!("../scenes/water/mist.webp"),
-        look: LivingLook { shore: 0.68, level: 0.59, scale: 5., drift: 0., flow: -0.35, height: 0.5, mirror: 0.4, painted: 0.88, blur: 1.6, deep: [0.3, 0.42, 0.4], ..STILL },
+        look: LivingLook { shore: 0.69, level: 0.59, scale: 5., drift: 0., flow: -0.35, height: 0.5, mirror: 0.4, painted: 0.88, blur: 1.6, deep: [0.46, 0.6, 0.55], ..STILL },
         instead: &["stream.png"],
     },
     Scene {
         id: "newyear",
         picture: include_bytes!("../scenes/water/newyear.webp"),
-        look: LivingLook { shore: 0.648, level: 0.63, mirror: 0.55, painted: 1., blur: 2.5, bright: 1.5, reach: 2.6, deep: [0.05, 0.03, 0.12], ..STILL },
-        instead: &["water.png"],
+        look: LivingLook { shore: 0.645, level: 0.63, mirror: 0.55, painted: 1., blur: 2.5, bright: 1.5, reach: 2.6, deep: [0.05, 0.03, 0.12], ..STILL },
+        instead: &["road.png", "boatlight.png"],
     },
     Scene {
         id: "nightbeach",
         picture: include_bytes!("../scenes/water/nightbeach.webp"),
-        look: LivingLook { shore: 0.552, level: 0.538, painted: 0.5, reach: 1.6, deep: [0.05, 0.05, 0.16], glow: [0.8, 0.8, 1.], light: [0.671, 0.293, 0.07, 0.9], ..STILL },
+        look: LivingLook { shore: 0.552, level: 0.538, painted: 0.5, reach: 1.6, deep: [0.05, 0.05, 0.16], glow: [0.8, 0.8, 1.], light: [0.641, 0.2325, 0.07, 0.9], ..STILL },
         instead: &["moonpath.png"],
     },
     Scene {
         id: "peachfall",
         picture: include_bytes!("../scenes/water/peachfall.webp"),
-        look: LivingLook { shore: 0.78, level: 0.765, height: 0.4, painted: 0.65, reach: 2.4, deep: [0.5, 0.32, 0.45], glow: [1., 0.97, 0.85], light: [0.777, 0.24, 0.07, 0.35], ..STILL },
-        instead: &["glit.png"],
+        look: LivingLook { shore: 0.6, level: 0.585, height: 0.35, mirror: 0.5, painted: 0.85, blur: 2.5, reach: 0.8, deep: [0.55, 0.42, 0.6], glow: [1., 0.95, 0.8], light: [0.287, 0.432, 0.05, 0.4], ..STILL },
+        instead: &["path.png"],
     },
     Scene {
         id: "phongnha",
         picture: include_bytes!("../scenes/water/phongnha.webp"),
-        look: LivingLook { shore: 0.64, level: 0.625, height: 0.6, painted: 0.6, deep: [0.03, 0.14, 0.13], glow: [0.9, 1., 0.85], light: [0.5, 0.3, 0.12, 0.15], ..STILL },
-        instead: &["glint.png", "lap.png"],
+        look: LivingLook { shore: 0.636, level: 0.618, height: 0.45, mirror: 0.75, painted: 0.85, blur: 3.2, deep: [0.05, 0.2, 0.2], glow: [1., 0.98, 0.85], light: [0.34, 0.4, 0.12, 0.12], ..STILL },
+        instead: &[],
     },
     Scene {
         id: "savanna",
         picture: include_bytes!("../scenes/water/savanna.webp"),
-        look: LivingLook { shore: 0.675, level: 0.62, height: 0.45, mirror: 0.6, painted: 0.85, blur: 2., deep: [0.5, 0.3, 0.15], glow: [1., 0.9, 0.55], light: [0.67, 0.515, 0.05, 0.6], ..STILL },
+        look: LivingLook { shore: 0.8035, level: 0.66, height: 0.35, mirror: 0.35, painted: 0.88, blur: 1.5, deep: [0.5, 0.3, 0.15], glow: [1., 0.9, 0.55], light: [0.89, 0.72, 0.07, 0.3], ..STILL },
         instead: &["glint.png"],
     },
     Scene {
@@ -186,19 +186,19 @@ static SCENES: &[Scene] = &[
     Scene {
         id: "skylanterns",
         picture: include_bytes!("../scenes/water/skylanterns.webp"),
-        look: LivingLook { shore: 0.625, level: 0.61, height: 0.5, painted: 0.75, blur: 3., deep: [0.05, 0.05, 0.16], glow: [1., 0.7, 0.45], ..STILL },
+        look: LivingLook { shore: 0.6295, level: 0.6155, scale: 6., drift: 0.05, height: 0.5, mirror: 0.85, painted: 0.8, blur: 2., reach: 1.33, deep: [0.05, 0.05, 0.16], glow: [1., 0.7, 0.45], light: [0.432, 0.53, 0.06, 0.5], ..STILL },
         instead: &[],
     },
     Scene {
         id: "snow",
         picture: include_bytes!("../scenes/water/snow.webp"),
-        look: LivingLook { shore: 0.59, level: 0.49, scale: 5., drift: 0., flow: -0.35, height: 0.6, mirror: 0.4, painted: 0.88, blur: 1.6, deep: [0.05, 0.15, 0.28], ..STILL },
+        look: LivingLook { shore: 0.59, level: 0.5875, scale: 5., drift: 0., flow: -0.35, height: 0.6, mirror: 0.4, painted: 0.88, blur: 1.6, deep: [0.05, 0.15, 0.28], ..STILL },
         instead: &["glint.png"],
     },
     Scene {
         id: "summer",
         picture: include_bytes!("../scenes/water/summer.webp"),
-        look: LivingLook { shore: 0.503, level: 0.488, mirror: 0.8, painted: 0.85, deep: [0.03, 0.35, 0.45], glow: [1., 1., 0.92], light: [0.735, 0.155, 0.05, 0.7], ..STILL },
+        look: LivingLook { shore: 0.503, level: 0.488, height: 0.4, mirror: 0.35, painted: 0.95, deep: [0.03, 0.35, 0.45], glow: [1., 1., 0.92], light: [0.735, 0.155, 0.05, 0.7], ..STILL },
         instead: &["sunpath.png", "shallows.png"],
     },
     Scene {
@@ -210,7 +210,7 @@ static SCENES: &[Scene] = &[
     Scene {
         id: "valentine",
         picture: include_bytes!("../scenes/water/valentine.webp"),
-        look: LivingLook { shore: 0.617, level: 0.602, deep: [0.2, 0.06, 0.2], glow: [1., 0.8, 0.55], light: [0.343, 0.59, 0.08, 0.8], ..STILL },
+        look: LivingLook { shore: 0.51, level: 0.497, height: 0.4, mirror: 0.8, painted: 0.7, blur: 3., deep: [0.2, 0.06, 0.2], glow: [1., 0.8, 0.55], light: [0.8516, 0.4975, 0.05, 0.5], ..STILL },
         instead: &["glint.png"],
     },
     Scene {
@@ -245,7 +245,16 @@ thread_local! {
     /// The scenes' pictures, and when each was last painted (`sweep`).
     static PICTURES: RefCell<HashMap<&'static str, (Read, Instant)>> = RefCell::new(HashMap::new());
     /// The themes' own time: it stands while the window rests, and goes on from there.
-    static TIME: Cell<(f32, Option<Instant>)> = const { Cell::new((1., None)) };
+    static TIME: Cell<(f32, Option<Instant>)> = Cell::new((begins(), None));
+}
+
+/// Where the themes' time starts (a shot may start later, to see what comes on once in a while).
+fn begins() -> f32 {
+    #[cfg(feature = "shot")]
+    if let Some(t) = std::env::var("BLOXKEEP_SHOT_TIME").ok().and_then(|t| t.parse().ok()) {
+        return t;
+    }
+    1.
 }
 
 /// The themes' time now, in seconds, going on while `moves`. (The shared clock runs on while the window is behind: with
@@ -419,6 +428,12 @@ fn weigh() {
 /// How often a living scene is drawn.
 pub fn step() -> Duration {
     Duration::from_secs_f32(1. / rate(PACE.get(), crate::motion::fps() as u32, TOOK.get()) as f32)
+}
+
+/// Whether the card is quick enough for a painting's plants to move in the wind.
+pub fn winds() -> bool {
+    weigh();
+    PACE.get() != Pace::Still
 }
 
 /// Paints theme `id`'s living scene over `whole` (where its picture lies), as it is at `time`; whether there is one.

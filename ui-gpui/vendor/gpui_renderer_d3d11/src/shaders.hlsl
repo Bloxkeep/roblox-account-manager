@@ -1755,6 +1755,8 @@ struct Drop {
     float lip; float strand_x; float2 strand_end;
     float strand_half; float strand_round; float2 joins;
     float4 left_at; float4 left_tint; float4 right_at; float4 right_tint;
+    // How much of all of it is there, its shadow too.
+    float seen;
     // What is behind it (t_sprite): its corner in the window, how much of the texture it fills, the texture's size.
     float2 behind_at; float2 behind_size; float2 behind_texture; float2 behind_pad;
 };
@@ -1901,7 +1903,7 @@ float3 drop_lens(Drop l, float2 m, float d, float2 n) {
 float4 drop_fragment(LiquidVertexOutput input): SV_Target {
     Drop l = drops[input.liquid_id];
     float2 m = input.position.xy * l.unit;
-    float fade = mask_fade(input.position.y, l.content_mask.fade);
+    float fade = mask_fade(input.position.y, l.content_mask.fade) * l.seen;
     bool hangs = drop_hangs(l);
     // (Hung beside others: each draws its own part of the shape they make, and their colours run into each other there.)
     if (l.left_at.y > .5) {
@@ -2287,6 +2289,10 @@ struct Mix {
     float4 to_cut;
     float along;
     float opacity;
+    // How much of the second is mixed in; the sides another picture goes on at (1 left, 2 right, 4 top, 8 foot);
+    // 16: the first alone, read sharp.
+    float share;
+    uint flush;
     // Its net of ways: how long one is, the box it lies over, how many corners it has either way (none: 0).
     float2 net_unit;
     float4 net_at;
@@ -2324,10 +2330,13 @@ LivingVertexOutput mix_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_
     return output;
 }
 
-// One of the two at this pixel, its colour times its alpha; nothing outside its box.
-float4 mix_part(Texture2D<float4> t, float2 at, float4 box, float4 cut) {
+// One of the two at this pixel, which shows what is at `at` of it, its colour times its alpha; nothing outside its box.
+float4 mix_part(Texture2D<float4> t, float2 pixel, float2 at, float4 box, float4 cut, uint flush) {
     float2 u = (at - box.xy) / max(box.zw, float2(.001, .001));
-    if (cut.z <= 0. || u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return float4(0., 0., 0., 0.);
+    // (On a side it goes on at, the pixel must be in the box, not what it shows.)
+    float2 v = (pixel - box.xy) / max(box.zw, float2(.001, .001));
+    float4 past = float4((flush & 1u) ? v.x : u.x, (flush & 4u) ? v.y : u.y, 1. - ((flush & 2u) ? v.x : u.x), 1. - ((flush & 8u) ? v.y : u.y));
+    if (cut.z <= 0. || any(past < 0.)) return float4(0., 0., 0., 0.);
     float2 whole;
     t.GetDimensions(whole.x, whole.y);
     float2 dot_at = clamp(cut.xy + u * cut.zw, cut.xy + .5, cut.xy + cut.zw - .5);
@@ -2335,14 +2344,43 @@ float4 mix_part(Texture2D<float4> t, float2 at, float4 box, float4 cut) {
     return float4(c.rgb * c.a, c.a);
 }
 
+// The first at this pixel, read between its pixels without going soft (Catmull and Rom's curve, in nine readings): what
+// moves by parts of a pixel would blur each time it is between two.
+float4 mix_sharp(float2 at, float4 box, float4 cut) {
+    float2 u = (at - box.xy) / max(box.zw, float2(.001, .001));
+    if (u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return float4(0., 0., 0., 0.);
+    float2 whole;
+    t_sprite.GetDimensions(whole.x, whole.y);
+    float2 d = cut.xy + u * cut.zw, c = floor(d - .5) + .5, f = d - c;
+    float2 w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f);
+    float2 w12 = w1 + w2, least = cut.xy + .5, most = cut.xy + cut.zw - .5;
+    float2 x[3] = { clamp(c - 1., least, most) / whole, clamp(c + w2 / w12, least, most) / whole, clamp(c + 2., least, most) / whole };
+    float2 k[3] = { w0, w12, w3 };
+    float4 sum = 0.;
+    [unroll] for (int i = 0; i < 3; i++) {
+        [unroll] for (int j = 0; j < 3; j++) {
+            float4 s = t_sprite.SampleLevel(s_sprite, float2(x[i].x, x[j].y), 0.);
+            sum += float4(s.rgb * s.a, s.a) * k[i].x * k[j].y;
+        }
+    }
+    sum.a = saturate(sum.a);
+    return float4(clamp(sum.rgb, 0., sum.a), sum.a);
+}
+
 float4 mix_fragment(LivingVertexOutput input): SV_Target {
     Mix m = mixes[input.living_id];
     float2 off = input.position.xy - m.pivot;
     float2 at = m.turn.x == 0. ? input.position.xy : m.pivot + float2(off.x * m.turn.y + off.y * m.turn.x, off.y * m.turn.y - off.x * m.turn.x);
+    // (One that is turned by a little, now one way, now the other.)
+    if (m.flush & 16u) {
+        float4 s = mix_sharp(at, m.from_at, m.from_cut);
+        if (s.a <= .0005) return float4(0., 0., 0., 0.);
+        return float4(s.rgb / s.a, s.a * m.opacity * mask_fade(input.position.y, m.content_mask.fade));
+    }
     float2 way = mix_way(at, m);
-    float4 a = mix_part(t_sprite, at - way * m.along, m.from_at, m.from_cut);
-    float4 b = mix_part(t_to, at + way * (1. - m.along), m.to_at, m.to_cut);
-    float4 c = lerp(a, b, m.along);
+    float4 a = mix_part(t_sprite, at, at - way * m.along, m.from_at, m.from_cut, m.flush);
+    float4 b = mix_part(t_to, at, at + way * (1. - m.along), m.to_at, m.to_cut, m.flush);
+    float4 c = lerp(a, b, m.share);
     if (c.a <= .0005) return float4(0., 0., 0., 0.);
     return float4(c.rgb / c.a, c.a * m.opacity * mask_fade(input.position.y, m.content_mask.fade));
 }

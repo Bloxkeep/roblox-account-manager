@@ -23,8 +23,16 @@ pub enum Between {
 }
 
 /// Where a thing is in the one frame and in the other (it comes or goes where it has only one place), and the way it goes
-/// between them.
-pub type Thing = (Option<Box4>, Option<Box4>, (f32, f32));
+/// between them; and whether it is drawn so differently in the two (a wing up, a wing down) that both seen at once would be
+/// two of it.
+pub type Thing = (Option<Box4>, Option<Box4>, (f32, f32), bool);
+
+/// How unlike the two drawings of a thing are, a pixel drawn, from where on they are never seen at once.
+const TWO: f32 = 0.55;
+/// Things smaller than this (pixels across) fade, whatever they look like; so do all in a strip slower than `QUICK` frames a
+/// second: there a change in a moment is seen as a jump.
+const SEEN: f32 = 20.;
+const QUICK: f32 = 5.;
 
 /// Of frame `i`: whether the pixel at `x`, `y` of the whole frame is drawn, 0 to 255.
 fn alpha(s: &Sprite, i: usize, x: u32, y: u32) -> u8 {
@@ -179,6 +187,19 @@ fn things(s: &Sprite, i: usize) -> Option<Vec<Box4>> {
     )
 }
 
+/// The middle of what is drawn of thing `b` of frame `i`, each pixel by how much of it is drawn. Its box goes by whole
+/// squares: by that, a snowflake of two pixels went up to a square too far or too short, and was seen twice.
+fn heart(s: &Sprite, i: usize, b: Box4) -> (f32, f32) {
+    let (mut x, mut y, mut all) = (0f32, 0f32, 0f32);
+    for py in b[1] as u32..(b[1] + b[3]) as u32 {
+        for px in b[0] as u32..(b[0] + b[2]) as u32 {
+            let a = alpha(s, i, px, py) as f32;
+            (x, y, all) = (x + a * (px as f32 + 0.5), y + a * (py as f32 + 0.5), all + a);
+        }
+    }
+    if all > 0. { (x / all, y / all) } else { middle(b) }
+}
+
 fn middle(b: Box4) -> (f32, f32) {
     (b[0] + b[2] / 2., b[1] + b[3] / 2.)
 }
@@ -241,14 +262,12 @@ const DRAWN: f32 = 40.;
 
 /// The way thing `p` of frame `i` goes to be thing `q` of frame `j`: from middle to middle; or, of one that comes up from
 /// behind something or stretches, the way that lays an edge on the same edge, when they match better so. Laid middle on
-/// middle, a head coming up would be seen twice, one above the other.
-fn way_over(s: &Sprite, (i, p): (usize, Box4), (j, q): (usize, Box4)) -> (f32, f32) {
+/// middle, a head coming up would be seen twice, one above the other. And how unlike they are then.
+fn way_over(s: &Sprite, (i, p): (usize, Box4), (j, q): (usize, Box4)) -> ((f32, f32), f32) {
     const SPOTS: usize = 28;
-    let ((ax, ay), (bx, by)) = (middle(p), middle(q));
+    let small = size(p).max(size(q)) < SEEN;
+    let ((ax, ay), (bx, by)) = if small { (heart(s, i, p), heart(s, j, q)) } else { (middle(p), middle(q)) };
     let mid = (bx - ax, by - ay);
-    if size(p).min(size(q)) < DRAWN || ((p[2] - q[2]).abs() < 4. && (p[3] - q[3]).abs() < 4.) {
-        return mid;
-    }
     let pixel = |i: usize, b: Box4, x: f32, y: f32| -> [f32; 4] {
         let c = &s.frames[i];
         if x < b[0] || y < b[1] || x >= b[0] + b[2] || y >= b[1] + b[3] {
@@ -276,9 +295,13 @@ fn way_over(s: &Sprite, (i, p): (usize, Box4), (j, q): (usize, Box4)) -> (f32, f
         }
         off / drawn.max(1.)
     };
+    if size(p).min(size(q)) < DRAWN || ((p[2] - q[2]).abs() < 4. && (p[3] - q[3]).abs() < 4.) {
+        return (mid, unlike(mid));
+    }
     let (dx, dy) = ([mid.0, q[0] - p[0], q[0] + q[2] - p[0] - p[2]], [mid.1, q[1] - p[1], q[1] + q[3] - p[1] - p[3]]);
     let best = dx.iter().flat_map(|x| dy.map(|y| (unlike((*x, y)), (*x, y)))).min_by(|a, b| a.0.total_cmp(&b.0));
-    best.filter(|b| b.0 < unlike(mid) * 0.85).map_or(mid, |b| b.1)
+    let own = unlike(mid);
+    best.filter(|b| b.0 < own * 0.85).map_or((mid, own), |b| (b.1, b.0))
 }
 
 /// What goes on after each frame of `s`, the last going on into the first.
@@ -306,8 +329,19 @@ pub fn of(s: &Sprite) -> Vec<Between> {
                 return Between::Whole(None);
             };
             let to = follow(a, b, &went);
-            let mut list: Vec<_> = a.iter().zip(&to).map(|(p, q)| (Some(*p), q.map(|q| b[q]), q.map_or((0., 0.), |q| way_over(s, (i, *p), (j, b[q]))))).collect();
-            list.extend(b.iter().enumerate().filter(|(j, _)| !to.contains(&Some(*j))).map(|(_, q)| (None, Some(*q), (0., 0.))));
+            let shown = |b: Box4| s.fps >= QUICK && size(b) >= SEEN;
+            let mut list: Vec<Thing> = a
+                .iter()
+                .zip(&to)
+                .map(|(p, q)| match q.map(|q| b[q]) {
+                    Some(q) => {
+                        let (way, unlike) = way_over(s, (i, *p), (j, q));
+                        (Some(*p), Some(q), way, unlike > TWO && shown(*p))
+                    }
+                    None => (Some(*p), None, (0., 0.), shown(*p)),
+                })
+                .collect();
+            list.extend(b.iter().enumerate().filter(|(j, _)| !to.contains(&Some(*j))).map(|(_, q)| (None, Some(*q), (0., 0.), shown(*q))));
             // (By the next frame's own order, for the step after this one.)
             went = vec![None; b.len()];
             for (p, q) in a.iter().zip(&to) {
@@ -511,9 +545,22 @@ mod tests {
         // Two that go right by 24 together, closer to each other's old places than to their own.
         let s = strip(&[&[(0, 40), (32, 40)], &[(24, 40), (56, 40)], &[(48, 40), (80, 40)]], 8);
         let Between::Things(list) = &of(&s)[1] else { panic!("mixed whole") };
-        let mut ways: Vec<f32> = list.iter().filter_map(|(a, b, _)| Some(b.as_ref()?[0] - a.as_ref()?[0])).collect();
+        let mut ways: Vec<f32> = list.iter().filter_map(|(a, b, ..)| Some(b.as_ref()?[0] - a.as_ref()?[0])).collect();
         ways.sort_by(f32::total_cmp);
         assert_eq!(ways, [24., 24.]);
+    }
+
+    #[test]
+    fn a_snowflake_goes_its_own_small_way() {
+        // Flakes of two pixels, 1 to the right and 3 down a frame, wherever they lie in the squares.
+        let at = |k: u32| (0..9).map(|i| (10 + i * 19 + k, 5 + i * 9 + k * 3)).collect::<Vec<_>>();
+        let (a, b, c) = (at(0), at(1), at(2));
+        let s = strip(&[&a, &b, &c], 2);
+        for i in 0..2 {
+            let Between::Things(list) = &of(&s)[i] else { panic!("mixed whole") };
+            assert_eq!(list.len(), 9);
+            assert!(list.iter().all(|t| (t.2.0 - 1.).abs() < 0.1 && (t.2.1 - 3.).abs() < 0.1), "{:?}", list.iter().map(|t| t.2).collect::<Vec<_>>());
+        }
     }
 
     #[test]
@@ -543,7 +590,7 @@ mod tests {
     fn what_comes_and_goes_has_one_place() {
         let s = strip(&[&[(10, 10)], &[(180, 80)]], 8);
         let Between::Things(list) = &of(&s)[0] else { panic!("mixed whole") };
-        assert_eq!(list.iter().filter(|(a, b, _)| a.is_some() && b.is_some()).count(), 0);
+        assert_eq!(list.iter().filter(|(a, b, ..)| a.is_some() && b.is_some()).count(), 0);
         assert_eq!(list.len(), 2);
     }
 }

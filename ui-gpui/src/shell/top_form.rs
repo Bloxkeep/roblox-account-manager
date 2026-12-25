@@ -17,9 +17,8 @@ const STAGE_H: f32 = 190.;
 const SONG: (f32, f32) = (560., 214.);
 const STRIPS: (f32, f32) = (700., 188.);
 const STRIP_H: f32 = 150.;
-/// How much lower a strip hangs that is on, and one the mouse is on.
+/// How much lower a strip hangs that is on.
 const ON_BY: f32 = 16.;
-const PULLED_BY: f32 = 7.;
 /// The accounts on the stage: as far apart as they stand at most and at least.
 const APART: (f32, f32) = (144., 80.);
 const ICON: f32 = 24.;
@@ -137,15 +136,15 @@ impl Root {
     }
 
     /// One face, `size` large. `body`: how far in it its left end is, and how large the body is now with its corner;
-    /// `opened`: how open that is; `much`: how much of this face shows.
+    /// `glass`: how far that is from the pixel it is laid out on; `opened`: how open it is; `much`: how much of this face shows.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn top_face(&mut self, p: Pill, face: Face, size: (f32, f32), body: (f32, f32, f32, f32), opened: f32, much: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn top_face(&mut self, p: Pill, face: Face, size: (f32, f32), body: (f32, f32, f32, f32), glass: f32, opened: f32, much: f32, scale: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match p {
             Pill::Left => match self.fly.launch_shown() {
                 Some(l) => match face {
                     Face::Open => {
                         let (at, w, h, r) = body;
-                        let show = Show { q: opened, gone: !self.fly.shows(p), inset: (at, 0.), small: (at + 8., 4.), scale, flat: true };
+                        let show = Show { q: opened, gone: !self.fly.shows(p), inset: (at, 0.), small: (at + 8., 4.), glass: (glass, 0.), small_at: (at + 8., 4.), inset_at: (at, 0.), scale, flat: true };
                         let (picture, content, _) = self.launch_form(&l, &show, (w, h, r), size, 1., window, cx);
                         div().relative().size_full().children(picture.map(|p| div().absolute().left(px(-at)).top_0().w(px(w)).h(px(h)).child(p))).child(content).into_any_element()
                     }
@@ -418,7 +417,7 @@ impl Root {
         let tone = s.cover.as_deref().and_then(|p| images::tone(p, cx)).map_or(c(OK), |t| lift(c(t)));
         let cover = |side: f32, round: Corners<Pixels>, cx: &mut App| {
             let d = div().size(px(side)).flex_none();
-            let d = match s.cover.as_deref().and_then(|p| images::pic(p, cx)) {
+            let d = match s.cover.as_deref().and_then(|p| images::pic_sq(p, side, cx)) {
                 Some(p) => {
                     let mut el = img(p).size_full().object_fit(ObjectFit::Cover);
                     el.style().corner_radii = CornersRefinement { top_left: Some(round.top_left.into()), top_right: Some(round.top_right.into()), bottom_left: Some(round.bottom_left.into()), bottom_right: Some(round.bottom_right.into()) };
@@ -544,7 +543,7 @@ impl Root {
                     )
                     .child(no_pick(key("top-multi", "layers", multi && !warn, self.tr("multi.title")).on_click(cx.listener(|r, _, window, cx| r.multi_pressed(window, cx)))))
                     .child(no_pick(key("top-mini", "screens", mini, self.tr("sys.mini")).on_click(cx.listener(|r, _, _, _| r.send(Cmd::ToggleMini)))))
-                    .child(no_pick(key("top-widgets", "grid", widgets, self.tr("pill.widgets")).on_click(cx.listener(|r, _, _, cx| r.widgets_pressed(cx)))))
+                    .child(no_pick(key("top-widgets", "grid", widgets, self.tr("pill.widgets")).on_click(cx.listener(|r, _, window, cx| r.widgets_pressed(window, cx)))))
                     .into_any_element()
             }
             Face::Open => {
@@ -564,7 +563,7 @@ impl Root {
                     let by = self.fly.strips[i];
                     // (It hangs lower while it is on: pressed, it drops or is drawn up.)
                     let low = if on { ON_BY } else { 0. };
-                    if by.to != low && by.to != low + PULLED_BY {
+                    if by.to != low {
                         self.fly.strips[i].to = low;
                         self.over_changed(cx);
                     }
@@ -592,16 +591,12 @@ impl Root {
                             })
                             .child(div().mt(px(26.)).truncate().text_size(px(letters)).line_height(px(19.)).font_weight(FontWeight::BOLD).text_color(if bad { c(WARN) } else { ink }).child(name))
                             .child(div().truncate().text_size(px(12.)).line_height(px(17.)).text_color(if bad { c(WARN) } else { dim }).child(sub))
-                            .on_hover(cx.listener(move |r, over: &bool, _, cx| {
-                                r.fly.strips[i].to = low + if *over { PULLED_BY } else { 0. };
-                                r.over_changed(cx);
-                            }))
                             .on_click(cx.listener(move |r, _, window, cx| {
                                 match i {
                                     0 => r.version_pressed(cx),
                                     1 => r.multi_pressed(window, cx),
                                     2 => r.send(Cmd::ToggleMini),
-                                    3 => r.widgets_pressed(cx),
+                                    3 => r.widgets_pressed(window, cx),
                                     _ => r.app_pressed(cx),
                                 }
                             })),

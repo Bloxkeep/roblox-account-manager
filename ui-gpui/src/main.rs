@@ -50,6 +50,7 @@ mod icon_play;
 mod kit;
 mod link;
 mod media;
+mod lyrics;
 mod song_cover;
 mod wallpaper_engine;
 mod window_capture;

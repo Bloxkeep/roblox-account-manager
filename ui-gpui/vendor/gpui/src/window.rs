@@ -1578,8 +1578,12 @@ pub struct Window {
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     /// Bloxkeep: the rounded boxes with overflow hidden being painted, their masks and corners (`paint_image`).
     pub(crate) rounded_clip_stack: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
+    /// (Bloxkeep) How many times a cached view was painted anew, not kept as drawn.
+    pub(crate) views_painted: u64,
     /// Bloxkeep: how far the picture being painted is turned (paint_turned_image), in radians.
     image_turn: f32,
+    /// Bloxkeep: the box the picture being painted fills (paint_placed_image), between pixels, and its corners.
+    image_box: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     /// Bloxkeep: the soft edges being painted under now (`with_mask_fade`), innermost last.
     pub(crate) mask_fade_stack: Vec<MaskFade<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -3222,7 +3226,9 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             rounded_clip_stack: Vec::new(),
+            views_painted: 0,
             image_turn: 0.,
+            image_box: None,
             mask_fade_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
@@ -5616,6 +5622,19 @@ impl Window {
         self.paint_live_again(live, cx);
     }
 
+    /// (Bloxkeep) What this frame has painted so far, from the back to the front: the views kept as drawn too, not what
+    /// live paints painted. For a live paint that goes by what lies under it.
+    ///
+    /// What cached views show in it is the same as last time for as long as `views_painted` tells the same number.
+    pub fn painted_so_far(&self, each: impl FnMut(crate::Painted)) {
+        self.next_frame.scene.see(each);
+    }
+
+    /// (Bloxkeep) How many times a cached view was painted anew in this window so far.
+    pub fn views_painted(&self) -> u64 {
+        self.views_painted
+    }
+
     fn paint_live_again(&mut self, live: std::rc::Rc<crate::scene::LivePaint>, cx: &mut App) {
         let from = self.paint_index();
         self.next_frame.scene.start_live(live.clone(), from);
@@ -6845,10 +6864,21 @@ impl Window {
             [x0, y0, x1 - x0, y1 - y0]
         };
 
-        let content_mask = self.snapped_content_mask();
-        let corner_radii = corner_radii
+        let mut content_mask = self.snapped_content_mask();
+        let mut corner_radii = corner_radii
             .clamp_radii_for_quad_size(if turned { self.content_mask().bounds.size } else { visible_bounds.size })
             .scale(self.scale_factor());
+        let (mut visible_bounds_snapped, mut cut) = (visible_bounds_snapped, cut);
+        // (Bloxkeep: one in a box between pixels is cut by that box in the shader, its edges as soft as the box's place
+        // asks. A pixel more of it is laid out all round, its own edge gone on, for the half pixels those reach over.)
+        if let Some((own, radii)) = self.image_box {
+            let sf = self.scale_factor();
+            content_mask.bounds = own.scale(sf);
+            corner_radii = radii.clamp_radii_for_quad_size(own.size).scale(sf);
+            let (across, down) = (tile_width / visible_bounds_snapped.size.width.0, tile_height / visible_bounds_snapped.size.height.0);
+            visible_bounds_snapped = visible_bounds_snapped.dilate(ScaledPixels(1.));
+            cut = [-across, -down, tile_width + 2. * across, tile_height + 2. * down];
+        }
         let opacity = self.element_opacity();
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
@@ -6874,6 +6904,24 @@ impl Window {
         self.image_turn = turn;
         let painted = self.paint_image(bounds, bounds, Corners::default(), data, frame_index, false);
         self.image_turn = 0.;
+        painted
+    }
+
+    /// Bloxkeep: paints a picture filling `bounds` (its middle, what doesn't fit cut off) just where they are, between
+    /// pixels too: for one that moves or grows. `paint_image` takes each edge to a whole pixel on its own, so there its
+    /// place and its size go by steps that don't fall together, and it shakes. It isn't cut to the content mask, only
+    /// left out when it is wholly outside it.
+    pub fn paint_placed_image(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, data: Arc<RenderImage>, frame_index: usize) -> Result<()> {
+        let own = data.size(frame_index);
+        let (w, h) = (own.width.0.max(1) as f32, own.height.0.max(1) as f32);
+        let fit = (f32::from(bounds.size.width) / w).max(f32::from(bounds.size.height) / h);
+        let whole = size(px(w * fit), px(h * fit));
+        let middle = bounds.center();
+        let whole = Bounds::new(point(middle.x - whole.width / 2., middle.y - whole.height / 2.), whole);
+        self.image_box = Some((bounds, corner_radii));
+        // (Turned by no angle that shows: such a one is cut by its box in the shader.)
+        let painted = self.paint_turned_image(whole, 1e-6, data, frame_index);
+        self.image_box = None;
         painted
     }
 
@@ -7011,7 +7059,10 @@ impl Window {
     fn paint_drop_in(&mut self, bounds: Bounds<Pixels>, mut look: crate::DropLook, content_mask: PaintMask) {
         self.invalidator.debug_assert_paint();
         look.unit = 1. / self.scale_factor();
-        look.tint[3] *= self.element_opacity();
+        look.seen = self.element_opacity();
+        if look.seen <= 0. {
+            return;
+        }
         let bounds = self.snap_bounds(bounds);
         self.next_frame.scene.insert_primitive(crate::PaintSurface {
             order: 0,
@@ -7056,6 +7107,31 @@ impl Window {
         });
     }
 
+    /// (Bloxkeep) A picture put in the atlas and noted as painted: its box in its texture, in pixels. None: its pixels
+    /// are gone (said, so the app makes it again).
+    #[cfg(target_os = "windows")]
+    fn in_atlas(&mut self, data: &Arc<RenderImage>) -> Result<Option<([f32; 4], crate::AtlasTextureId)>> {
+        let params = RenderImageParams { image_id: data.id, frame_index: 0 };
+        let frame_size = data.size(0);
+        let Some(tile) = self.sprite_atlas.get_or_insert_with(AtlasKey::from(params), &mut || {
+            Ok(data.bytes_for_upload(0).map(|bytes| (frame_size, Cow::Owned(bytes))))
+        })?
+        else {
+            crate::assets::note_lost_image(data.id);
+            return Ok(None);
+        };
+        let tile_bytes = (frame_size.width.0.max(0) as usize).saturating_mul(frame_size.height.0.max(0) as usize).saturating_mul(4);
+        let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
+            self.sprite_atlas.texture_bytes(tile.texture_id).max(tile_bytes)
+        } else {
+            tile_bytes
+        };
+        self.next_frame.painted_images.push(params);
+        self.image_atlas_cache.record_painted(data, 0, tile.texture_id, frame_bytes);
+        let b = tile.bounds;
+        Ok(Some(([b.origin.x.0 as f32, b.origin.y.0 as f32, b.size.width.0 as f32, b.size.height.0 as f32], tile.texture_id)))
+    }
+
     /// (Bloxkeep) Paints two pictures as one, `along` of the way (0 to 1) from the first into the second, in `pieces`:
     /// each says where its part of either picture lies in the window (logical pixels) and which part that is (left, top,
     /// width, height, in the picture's own pixels; no width: nothing of that one). Mixed as one, what both have keeps its
@@ -7083,35 +7159,19 @@ impl Window {
         for piece in &mut pieces {
             piece.from_at = piece.from_at.map(|v| v * scale);
             piece.to_at = piece.to_at.map(|v| v * scale);
+            piece.pivot = piece.pivot.map(|v| v * scale);
         }
         for (data, first) in [(from, true), (to, false)] {
             let Some(data) = data else { continue };
-            let params = RenderImageParams { image_id: data.id, frame_index: 0 };
-            let frame_size = data.size(0);
-            let Some(tile) = self.sprite_atlas.get_or_insert_with(AtlasKey::from(params), &mut || {
-                Ok(data.bytes_for_upload(0).map(|bytes| (frame_size, Cow::Owned(bytes))))
-            })?
-            else {
-                crate::assets::note_lost_image(data.id);
-                return Ok(());
-            };
-            let tile_bytes = (frame_size.width.0.max(0) as usize).saturating_mul(frame_size.height.0.max(0) as usize).saturating_mul(4);
-            let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
-                self.sprite_atlas.texture_bytes(tile.texture_id).max(tile_bytes)
-            } else {
-                tile_bytes
-            };
-            self.next_frame.painted_images.push(params);
-            self.image_atlas_cache.record_painted(data, 0, tile.texture_id, frame_bytes);
-            let (x, y) = (tile.bounds.origin.x.0 as f32, tile.bounds.origin.y.0 as f32);
+            let Some(([x, y, ..], texture)) = self.in_atlas(data)? else { return Ok(()) };
             for piece in &mut pieces {
                 let cut = if first { &mut piece.from_cut } else { &mut piece.to_cut };
                 (cut[0], cut[1]) = (cut[0] + x, cut[1] + y);
             }
             if first {
-                look.from = Some(tile.texture_id);
+                look.from = Some(texture);
             } else {
-                look.to = Some(tile.texture_id);
+                look.to = Some(texture);
             }
         }
         look.pieces = pieces;

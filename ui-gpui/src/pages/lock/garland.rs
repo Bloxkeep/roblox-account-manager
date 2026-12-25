@@ -22,6 +22,7 @@ fn lights(event: &'static str, progress: f32) -> AnyElement {
         |_, _, _| (),
         move |b, _, window, cx| {
             let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            let progress = progress.min(super::season_card::coming(event, window, cx));
             if progress <= 0. || w < 90. || h < 90. {
                 return;
             }

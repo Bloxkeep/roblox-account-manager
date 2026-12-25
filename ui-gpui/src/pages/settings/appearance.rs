@@ -437,7 +437,7 @@ pub fn appearance(root: &Root, wide: bool, room: f32, cx: &mut Context<Root>) ->
         crate::theme::dress(cx);
         cx.notify();
     })));
-    effects.push(setting(root, "set.motionFps", "set.motionFpsDesc", chips(root, cx, "motion-fps",
+    more.push(setting(root, "set.motionFps", "set.motionFpsDesc", chips(root, cx, "motion-fps",
         crate::motion::FPS_CHOICES.iter().map(|&n| (n, format!("{n} FPS"), false)).collect(),
         &crate::motion::fps_chosen(), |_, n, cx| {
             crate::motion::choose_fps(n);

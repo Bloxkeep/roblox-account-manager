@@ -28,6 +28,7 @@ use serde_json::Value;
 
 pub(crate) mod between;
 mod flow;
+mod hung;
 mod room;
 mod turns;
 #[cfg(all(test, feature = "shot"))]
@@ -103,6 +104,12 @@ pub fn still(id: &str) -> Option<&'static [u8]> {
 
 /// A painting's still picture, whole, from this PC: the one the app knows, else an older drawing of it. Reads the disk.
 pub fn whole_still(id: &str) -> Option<Vec<u8>> {
+    #[cfg(feature = "shot")]
+    if let Some(d) = std::env::var_os("BLOXKEEP_SHOT_ART")
+        && let Ok(b) = std::fs::read(std::path::PathBuf::from(d).join(id).join("back.webp"))
+    {
+        return Some(b);
+    }
     let e = fx(id)?;
     let back = |pack: Vec<u8>| packs::files(&pack)?.into_iter().find(|f| f.0 == "back.webp").map(|f| f.1.to_vec());
     // (The theme a new PC opens with has its picture in the app: its pack is still on its way then.)
@@ -471,6 +478,10 @@ fn loaded(id: &str, cx: &mut App) -> Option<Arc<Drawn>> {
         _ => None,
     };
     let task = cx.background_executor().spawn(async move {
+        #[cfg(feature = "shot")]
+        if let Some(d) = drawn_at_hand(e.id) {
+            return (Some(Arc::new(d)), true);
+        }
         let bytes = if here { packs::read(&e.pack) } else { None };
         let whole = bytes.is_some();
         (bytes.and_then(|b| read(e.id, &b)).or_else(|| packs::older(e.id, &e.pack).and_then(|b| read(e.id, &b))).map(Arc::new), whole)
@@ -485,6 +496,16 @@ fn loaded(id: &str, cx: &mut App) -> Option<Arc<Drawn>> {
     })
     .detach();
     standing
+}
+
+/// BLOXKEEP_SHOT_ART=<folder>: a hidden shot's drawings straight from their folder, before they are packed.
+#[cfg(feature = "shot")]
+fn drawn_at_hand(id: &str) -> Option<Drawn> {
+    let dir = std::path::PathBuf::from(std::env::var_os("BLOXKEEP_SHOT_ART")?).join(id);
+    let files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| Some((f.file_name().into_string().ok()?, std::fs::read(f.path()).ok()?))).collect();
+    let files: Vec<(String, &[u8])> = files.iter().map(|(n, b)| (n.clone(), b.as_slice())).collect();
+    let id = id.strip_prefix("theme").unwrap_or("");
+    if files.iter().any(|f| f.0 == "room.json" || f.0 == "theme.json") { room::Room::read(id, &files).map(Drawn::Room) } else { read_effect(id, &files).map(Drawn::Effect) }
 }
 
 /// The effect can play now: its drawings, or an older drawing of it, are read.
@@ -723,7 +744,7 @@ impl Sprite {
         });
         let (from, to) = (a.0.picture(a.1, a.2, window), b.0.picture(b.1, b.2, window));
         let clip = window.content_mask().bounds;
-        let _ = window.paint_mixed(clip, from.as_ref(), to.as_ref(), vec![MixPiece { from_at, to_at, from_cut, to_cut }], mixed, net, None);
+        let _ = window.paint_mixed(clip, from.as_ref(), to.as_ref(), vec![MixPiece { from_at, to_at, from_cut, to_cut, ..Default::default() }], mixed, net, None);
     }
 
     /// What `pour` paints, worked out here as the shader does it (vendor/gpui_renderer_d3d11, `mix_fragment`), for looking
@@ -776,21 +797,36 @@ impl Sprite {
             [c.x as f32, c.y as f32, c.w as f32, c.h as f32]
         });
         let list: Vec<between::Thing> = match self.between.get(i) {
-            _ if last => vec![(whole(i), None, (0., 0.))],
+            _ if last => vec![(whole(i), None, (0., 0.), false)],
             Some(Between::Things(list)) => list.clone(),
-            _ => vec![(whole(i), whole(to), (0., 0.))],
+            _ => vec![(whole(i), whole(to), (0., 0.), false)],
         };
+        // (Drawn up to the frame's own side, it goes on there in the next part of a wide picture cut in parts.)
+        let one = last || matches!(self.between.get(i), Some(Between::Whole(_)) | None);
+        let (fw, fh) = (self.fw as f32, self.fh as f32);
+        let sides = |b: Option<between::Box4>| b.map(|b| [b[0] <= 0., b[0] + b[2] >= fw, b[1] <= 0., b[1] + b[3] >= fh]);
+        let ends = match (sides(whole(i)), sides(whole(to)).filter(|_| !last)) {
+            (Some(a), Some(b)) => std::array::from_fn(|k| a[k] && b[k]),
+            (Some(a), None) | (None, Some(a)) => a,
+            _ => [false; 4],
+        };
+        let ends = ends.map(|e| e && one);
         // (A clear pixel round each, so its edge stays soft.)
         let placed = |b: between::Box4, i: usize, (dx, dy): (f32, f32)| {
             let (left, top, ..) = self.area(i, flip);
             let x = if flip { self.fw as f32 - b[0] - b[2] } else { b[0] };
-            let (x, y, w, h) = (x - 1., b[1] - 1., b[2] + 2., b[3] + 2.);
+            let [l, r, t, f] = ends.map(|e| if e { 0. } else { 1. });
+            let (l, r) = if flip { (r, l) } else { (l, r) };
+            let (x, y, w, h) = (x - l, b[1] - t, b[2] + l + r, b[3] + t + f);
             let dx = if flip { -dx } else { dx };
             ([lie.x + (x + dx) * lie.k, lie.y + (y + dy) * lie.k, w * lie.k, h * lie.k], [x - left as f32, y - top as f32, w, h])
         };
         let mut pieces = Vec::with_capacity(list.len());
-        for (a, b, way) in list {
-            let mut piece = MixPiece::default();
+        let flush = ends.iter().zip(if flip { [2, 1, 4, 8] } else { [1, 2, 4, 8] }).map(|(e, k)| *e as u32 * k).sum();
+        // (One drawing gives way to the other about the middle, quicker than an eye finds both.)
+        let turned = ((along - 0.4) / 0.2).clamp(0., 1.);
+        for (a, b, way, two) in list {
+            let mut piece = MixPiece { flush, share: two.then_some(turned), ..Default::default() };
             let (mut da, mut db) = ((0., 0.), (0., 0.));
             if a.is_some() && b.is_some() {
                 da = (way.0 * along, way.1 * along);
@@ -848,7 +884,7 @@ impl Sprite {
         let ((from_at, from_cut), (to_at, to_cut)) = (placed(i), placed(j));
         let net = self.pairs.get(&(i, j)).map(|(b, flow)| gpui::MixNet { at: on(b[0], b[1], b[2], b[3]), unit: [k, k], cols: flow.cols as u32, rows: flow.rows as u32, ways: flow.ways.clone() });
         let (from, to) = (self.picture(i, false, window), self.picture(j, false, window));
-        let _ = window.paint_mixed(clip, from.as_ref(), to.as_ref(), vec![MixPiece { from_at, to_at, from_cut, to_cut }], along, net, Some((turn, mid)));
+        let _ = window.paint_mixed(clip, from.as_ref(), to.as_ref(), vec![MixPiece { from_at, to_at, from_cut, to_cut, ..Default::default() }], along, net, Some((turn, mid)));
     }
 
     /// Paints the moment `along` of the way from this one's first frame into `to`'s, each drawn in a file of its own:
@@ -889,7 +925,7 @@ impl Sprite {
             .map(|first| {
                 let (from_at, from_cut) = part(a, a_cut, way * along, lie.k, first);
                 let (to_at, to_cut) = part(b, b_cut, way * (along - 1.), to_lie.k, first);
-                MixPiece { from_at, to_at, from_cut, to_cut }
+                MixPiece { from_at, to_at, from_cut, to_cut, ..Default::default() }
             })
             .collect();
         let (from, next) = (self.picture(0, false, window), to.picture(0, false, window));
@@ -1156,7 +1192,7 @@ fn hand_on(window: &mut Window, a: between::Seen, (ca, ha): ((f32, f32), f32), b
     }
     let (mixed, longer) = how.at(along);
     let mut net = how.ways.as_ref().map(|(b, flow)| gpui::MixNet { at: [x + b[0] * k, y + b[1] * k, b[2] * k, b[3] * k], unit: [k * longer, k * longer], cols: flow.cols as u32, rows: flow.rows as u32, ways: flow.ways.clone() });
-    let mut pieces = vec![MixPiece { from_at, to_at, from_cut, to_cut }];
+    let mut pieces = vec![MixPiece { from_at, to_at, from_cut, to_cut, ..Default::default() }];
     dancing(&mut pieces, &mut net);
     let own = |(s, i, flip): between::Seen, window: &Window| (s.frames[i].w > 0).then(|| s.picture(i, flip, window)).flatten();
     let (from, to) = (own(a, window), own(b, window));

@@ -1,6 +1,6 @@
 //! The app's opening, from the window's first frame (the core's start cover is only the ground before it): bricks fall
 //! and stack into the logo, the dark tile first in a wave from the left, then the slate block, then the yellow face;
-//! the gaps close, the face is drawn in, and the finished logo squashes and hops once. From there it stands still at
+//! the gaps close, the face is drawn in, and the finished logo rises and comes to rest once. From there it stands still at
 //! BIG in the middle of the page (where the lock screen's logo takes over, lock.rs `opening`), or fades out as the
 //! other pages come in (shell.rs `start_layer`).
 //!
@@ -18,7 +18,6 @@ pub const ASSEMBLED_MS: f32 = 2000.;
 
 const U: f32 = BIG / 64.;
 const FALL: f32 = 360.;
-const BOUNCE: f32 = 140.;
 /// The height a brick falls from, in px.
 const DROP: f32 = 260.;
 const MERGE_FROM: f32 = 1150.;
@@ -30,6 +29,7 @@ const PICTURE_FROM: f32 = MERGE_FROM + MERGE_MS;
 const PICTURE_MS: f32 = 250.;
 const HOP_FROM: f32 = 1380.;
 const HOP_MS: f32 = 620.;
+const HOP: f32 = 16.;
 const TILT: f32 = -8.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -78,37 +78,17 @@ fn in_out_cubic(t: f32) -> f32 {
     if t < 0.5 { 4. * t * t * t } else { 1. - (-2. * t + 2.).powi(3) / 2. }
 }
 
-/// A brick at `t`: how far above its place (px), its width and height scale (a squash as it lands), how seen.
-fn fall(at: f32, t: f32) -> Option<(f32, f32, f32, f32)> {
+/// A brick at `t`: how far above its place (px), how seen. It falls faster and faster and stands where it lands: a brick
+/// is hard, so it neither gives nor bounces.
+fn fall(at: f32, t: f32) -> Option<(f32, f32)> {
     let k = (t - at) / FALL;
-    if k < 0. {
-        return None;
-    }
-    if k < 1. {
-        return Some((-DROP * (1. - k * k), 1., 1., clamp01(k * 3.)));
-    }
-    let j = (t - at - FALL) / BOUNCE;
-    if j < 1. {
-        // A squash as it lands, then a small bounce.
-        if j < 0.2 {
-            return Some((0., 1. + 0.14 * (1. - j), 1. - 0.14 * (1. - j), 1.));
-        }
-        return Some((-6. * (j * std::f32::consts::PI).sin(), 1., 1., 1.));
-    }
-    Some((0., 1., 1., 1.))
+    (k >= 0.).then(|| (-DROP * (1. - clamp01(k).powi(2)), clamp01(k * 3.)))
 }
 
-/// The finished logo's hop at `t`: lift (px), width and height scale, standing on its bottom edge.
-fn hop(t: f32) -> (f32, f32, f32) {
+/// How high the finished logo is lifted at `t` (px): once up and down, slow at both ends. Its shape is never touched.
+fn hop(t: f32) -> f32 {
     let k = clamp01((t - HOP_FROM) / HOP_MS);
-    if k <= 0. || k >= 1. {
-        return (0., 1., 1.);
-    }
-    const K: [(f32, f32, f32, f32); 6] = [(0., 0., 1., 1.), (0.15, 0., 1.12, 0.86), (0.45, 34., 0.94, 1.08), (0.7, 0., 1.1, 0.88), (0.85, 6., 0.98, 1.02), (1., 0., 1., 1.)];
-    let i = K.iter().rposition(|q| q.0 <= k).unwrap_or(0).min(K.len() - 2);
-    let (a, b) = (K[i], K[i + 1]);
-    let u = in_out_cubic((k - a.0) / (b.0 - a.0));
-    (lerp(a.1, b.1, u), lerp(a.2, b.2, u), lerp(a.3, b.3, u))
+    HOP * (k * std::f32::consts::PI).sin().powi(2)
 }
 
 fn colour(hex: u32, a: f32) -> Hsla {
@@ -138,14 +118,12 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: [f32; 4]) -> Vec<(f32, f32)> {
     pts
 }
 
-/// The logo's place on screen: its middle, and its hop (lift, width and height scale) around its bottom edge.
+/// The logo's place on screen: its middle, and how high it is lifted.
 #[derive(Clone, Copy)]
 struct Place {
     cx: f32,
     cy: f32,
     lift: f32,
-    sx: f32,
-    sy: f32,
 }
 
 impl Place {
@@ -158,8 +136,8 @@ impl Place {
         } else {
             (ux, uy)
         };
-        let x = (ux - 32.) * U * self.sx;
-        let y = (uy - 64.) * U * self.sy;
+        let x = (ux - 32.) * U;
+        let y = (uy - 64.) * U;
         point(px(self.cx + x), px(self.cy + 32. * U - self.lift + y))
     }
 }
@@ -183,7 +161,7 @@ fn paint_bricks(window: &mut Window, place: Place, t: f32, alpha: f32, december:
     let tile_colour = if december { 0x13233b } else { 0x15181e };
     let slate_colour = if december { 0x2e8a57 } else { 0x3b4250 };
     for b in bricks() {
-        let Some((dy, sx, sy, a)) = fall(b.at, t) else { continue };
+        let Some((dy, a)) = fall(b.at, t) else { continue };
         let (hex, block_radius, tilted) = match b.block {
             Block::Tile => (tile_colour, 15., false),
             Block::Slate => (slate_colour, 6., true),
@@ -198,14 +176,13 @@ fn paint_bricks(window: &mut Window, place: Place, t: f32, alpha: f32, december:
         let radii = [corner(b.c == 0 && b.r == 0), corner(b.c == last && b.r == 0), corner(b.c == last && b.r == last), corner(b.c == 0 && b.r == last)];
         let (bw, bh) = (b.side - gap, b.side - gap);
         let (bx, by) = (b.x + gap / 2., b.y + gap / 2.);
-        // Squashed about its bottom middle, lifted by its fall (in the block's tilted frame, as it falls).
-        let (mx, bottom) = (bx + bw / 2., by + bh + dy / U);
-        let squash = |pts: Vec<(f32, f32)>| -> Vec<(f32, f32)> { pts.into_iter().map(|(x, y)| (mx + (x - mx) * sx, bottom + (y - (by + bh)) * sy)).collect() };
-        fill(window, &place, &squash(rounded(bx, by, bw, bh, radii)), tilted, colour(hex, a * alpha));
+        // Lifted by its fall, in the block's tilted frame.
+        let by = by + dy / U;
+        fill(window, &place, &rounded(bx, by, bw, bh, radii), tilted, colour(hex, a * alpha));
         // A lighter top edge: a brick, not a flat square; gone as they join.
         let shine = 0.14 * (1. - merged);
         if shine > 0.01 {
-            fill(window, &place, &squash(rounded(bx, by, bw, 1.6, [1.; 4])), tilted, colour(0xffffff, shine * a * alpha));
+            fill(window, &place, &rounded(bx, by, bw, 1.6, [1.; 4]), tilted, colour(0xffffff, shine * a * alpha));
         }
     }
     // The face, drawn in as the yellow bricks join: the eyes grow up from their bottoms, the smile from its left end.
@@ -225,7 +202,7 @@ fn paint_bricks(window: &mut Window, place: Place, t: f32, alpha: f32, december:
             })
             .collect();
         if smile.len() >= 2 {
-            let mut b = PathBuilder::stroke(px(2.6 * U * place.sx));
+            let mut b = PathBuilder::stroke(px(2.6 * U));
             b.add_polygon(&smile, false);
             if let Ok(path) = b.build() {
                 window.paint_path(path, ink);
@@ -241,7 +218,7 @@ pub fn layer(t: f32, alpha: f32, window: &mut Window) -> AnyElement {
         window.request_animation_frame();
     }
     let december = crate::crisp::in_december();
-    let (lift, sx, sy) = hop(t);
+    let lift = hop(t);
     let picture = clamp01((t - PICTURE_FROM) / PICTURE_MS);
     let view = window.viewport_size();
     let (vw, vh) = (f32::from(view.width), f32::from(view.height));
@@ -250,16 +227,14 @@ pub fn layer(t: f32, alpha: f32, window: &mut Window) -> AnyElement {
     let bricks = (picture < 1.).then(|| {
         canvas(|_, _, _| (), move |bounds, _, window, _| {
             let o = bounds.origin;
-            let place = Place { cx: f32::from(o.x) + cx, cy: f32::from(o.y) + cy, lift, sx, sy };
+            let place = Place { cx: f32::from(o.x) + cx, cy: f32::from(o.y) + cy, lift };
             paint_bricks(window, place, t, alpha, december);
         })
         .absolute()
         .inset_0()
     });
     let logo = (picture > 0.).then(|| {
-        let (w, h) = (BIG * sx, BIG * sy);
-        let bottom = cy + BIG / 2. - lift;
-        img(crate::crisp::logo(BIG * 1.2, window)).absolute().left(px(cx - w / 2.)).top(px(bottom - h)).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill).opacity(picture * alpha)
+        img(crate::crisp::logo(BIG, window)).absolute().left(px(cx - BIG / 2.)).top(px(cy - BIG / 2. - lift)).size(px(BIG)).opacity(picture * alpha)
     });
     div().absolute().inset_0().children(bricks).children(logo).into_any_element()
 }
@@ -268,7 +243,7 @@ pub fn layer(t: f32, alpha: f32, window: &mut Window) -> AnyElement {
 pub const LEAVE_MS: f32 = 700.;
 
 /// The finished logo going from the page's middle to `to` (its middle and size: the rail's logo) as the pages come in,
-/// `k` of the way (0–1): up and smaller, a little past and back, then it gives way to the rail's own mark. With no
+/// `k` of the way (0–1): up and smaller, slowing as it gets there, then it gives way to the rail's own mark. With no
 /// place to go (no rail) it fades where it stands.
 pub fn leave(k: f32, to: Option<(f32, f32, f32)>, window: &mut Window) -> AnyElement {
     window.request_animation_frame();
@@ -278,8 +253,8 @@ pub fn leave(k: f32, to: Option<(f32, f32, f32)>, window: &mut Window) -> AnyEle
     let k = clamp01(k);
     let (x, y, side, a) = match to {
         Some((tx, ty, ts)) => {
-            let p = 1. + 2.7 * (k - 1.).powi(3) + 1.7 * (k - 1.).powi(2); // out-back: a little past, then back
-            let s = lerp(BIG, ts, clamp01(p));
+            let p = 1. + (k - 1.).powi(3);
+            let s = lerp(BIG, ts, p);
             (lerp(cx, tx, p), lerp(cy, ty, p), s, 1. - clamp01((k - 0.7) / 0.3))
         }
         None => (cx, cy, BIG, 1. - in_out_cubic(k)),

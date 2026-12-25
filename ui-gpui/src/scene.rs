@@ -11,7 +11,7 @@ use gpui_kit::{prelude::*, *};
 use crate::{shell::Root, theme::Backdrop};
 
 mod parts;
-pub use parts::{Layers, Look, Part, tall};
+pub use parts::{Layers, Look, Part};
 
 /// What a picture is drawn for: the file, its pixels, the blur (device px), the veil over it, and the frosted copy's blur
 /// (device px, 0: none) and saturate (%). `whole`: the window's backdrop, drawn in the picture's own shape to cover
@@ -207,6 +207,11 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
             .when_some(moving.filter(|id| !crate::live::part_of_picture(id)), |d, id| d.child(crate::live::layer(id, painting)))
             .into_any_element(),
     )
+}
+
+/// The theme's still picture as it shows.
+pub fn still(cx: &App) -> Option<Arc<RenderImage>> {
+    cx.try_global::<Scene>()?.shown.as_ref().map(|s| s.1.clone())
 }
 
 /// Pictures whose pixels went to the graphics card and are wanted again where they aren't (another window, or the card
