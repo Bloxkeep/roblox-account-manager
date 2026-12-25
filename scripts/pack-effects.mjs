@@ -39,7 +39,7 @@ let added = 0;
 const list = ids.map(id => {
   if (!/^[a-z0-9]+$/.test(id)) throw Error(`${id}: small letters and digits only`);
   const dir = path.join(art, id), main = sheet(id), room = main !== 'effect.json', theme = main === 'theme.json', json = JSON.parse(fs.readFileSync(path.join(dir, main), 'utf8'));
-  const names = [main, ...(room ? ['back.webp'] : []), ...new Set([...(room && fs.existsSync(path.join(dir, 'wind.png')) ? ['wind.png'] : []), ...(room ? json.parts : Object.values(json.sprites)).map(s => s.file)])];
+  const names = [main, ...(room ? ['back.webp'] : []), ...new Set([...(json.hung ? [json.hung.file] : []), ...(room ? json.parts : Object.values(json.sprites)).map(s => s.file)])];
   const body = Buffer.concat([Buffer.from('BKFX'), long(names.length), ...names.flatMap(n => {
     const name = Buffer.from(n), file = fs.readFileSync(path.join(dir, n));
     return [long(name.length), name, long(file.length), file];

@@ -698,7 +698,7 @@ impl Default for Fly {
             swap: None,
             song: None,
             stage: Vec::new(),
-            strips: [Sp::new(0., 0.4, 0.35); 5],
+            strips: [Sp::new(0., 0.32, 0.); 5],
             busts: Default::default(),
             busts_asked: Default::default(),
             resting: None,
@@ -847,11 +847,10 @@ impl Fly {
             b.seat = (x + w / 2.).round();
             x += w + UP_GAP;
             if b.mode == Mode::Up || b.pulled.is_some() {
-                let (dur, up) = if h > 41. { (0.44, 0.24) } else { (0.4, 0.26) };
+                let dur = if h > 41. { 0.44 } else { 0.4 };
                 if (b.w.to, b.h.to) != (w, h) {
-                    // (What is in it stands still at the middle of its top; only its edges swing.)
-                    b.w.go(w, dur, 0.18);
-                    b.h.go(h, dur, up);
+                    b.w.go(w, dur, 0.06);
+                    b.h.go(h, dur, 0.06);
                 }
                 if b.mode == Mode::Up && b.x.to != b.seat {
                     b.x.go(b.seat, 0.4, 0.);
@@ -910,7 +909,7 @@ impl Fly {
         self.stage.retain(|a| ids.contains(&a.id));
         for id in ids {
             if !self.stage.iter().any(|a| a.id == *id) {
-                self.stage.push(Actor { id: id.clone(), rise: Sp::new(0., 0.5, 0.28), grow: Sp::new(0., 0.3, 0.3) });
+                self.stage.push(Actor { id: id.clone(), rise: Sp::new(0., 0.5, 0.08), grow: Sp::new(0., 0.24, 0.) });
             }
         }
         self.stage.sort_by_key(|a| ids.iter().position(|i| *i == a.id));

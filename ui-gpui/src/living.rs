@@ -50,7 +50,6 @@ const STILL: LivingLook = LivingLook {
     glow: [1., 1., 1.],
     pad: 0.,
     light: [0.5, 0.1, 0.06, 0.],
-    wind: WindAt { at: [0.; 4], map: [0.; 4], size: [0.; 2], time: 0., strength: 0. },
 };
 
 /// The galaxy: seen from space, the whole window its own.
@@ -438,15 +437,14 @@ pub fn winds() -> bool {
 }
 
 /// Paints theme `id`'s living scene over `whole` (where its picture lies), as it is at `time`; whether there is one.
-/// `wind`: what moves what stands in its water.
-pub fn paint(id: &str, time: f32, whole: Bounds<Pixels>, clip: Bounds<Pixels>, wind: Option<&Wind>, window: &mut Window, cx: &mut App) -> bool {
+pub fn paint(id: &str, time: f32, whole: Bounds<Pixels>, clip: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
     let Some(s) = scene(id) else { return false };
     weigh();
     if PACE.get() == Pace::Still {
         return false;
     }
     let Some(pic) = picture(s, cx) else { return false };
-    window.paint_living(clip, whole, Corners::default(), pic, LivingLook { time, ..s.look }, wind);
+    window.paint_living(clip, whole, Corners::default(), pic, LivingLook { time, ..s.look });
     true
 }
 
@@ -466,7 +464,7 @@ pub fn behind(id: &'static str) -> AnyElement {
                 std::rc::Rc::new(move |window, cx| {
                     let moves = crate::live::running(window) && crate::motion::clock(cx).is_some();
                     // (Its picture still being read, or the card too slow for it: nothing moves to draw again for.)
-                    if paint(id, time(moves), cover(bounds), bounds, None, window, cx) && moves {
+                    if paint(id, time(moves), cover(bounds), bounds, window, cx) && moves {
                         crate::motion::ask_after(window, step(), cx);
                     }
                 }),
@@ -486,7 +484,7 @@ pub fn frosted(id: &'static str, bounds: Bounds<Pixels>, whole: Bounds<Pixels>, 
     let Some(s) = scene(id).filter(|_| PACE.get() != Pace::Still) else { return false };
     let Some(pic) = picture(s, cx) else { return false };
     let t = TIME.with(|c| c.get().0);
-    window.paint_living(bounds, whole, radii, pic, LivingLook { time: t, soft: 1., ..s.look }, None);
+    window.paint_living(bounds, whole, radii, pic, LivingLook { time: t, soft: 1., ..s.look });
     true
 }
 

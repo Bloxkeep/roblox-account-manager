@@ -272,7 +272,6 @@ struct MixInstance {
     net_size: [f32; 2],
     pivot: [f32; 2],
     turn: [f32; 2],
-    wind: gpui::WindAt,
 }
 
 /// Direct3D objects
@@ -1182,8 +1181,8 @@ impl D3D11Renderer {
                     self.draw_drop(s, look)?;
                     continue;
                 }
-                Some(PaintOwn::Living { picture, look, map }) => {
-                    self.draw_living(s, picture, look, *map)?;
+                Some(PaintOwn::Living { picture, look }) => {
+                    self.draw_living(s, picture, look)?;
                     continue;
                 }
                 Some(PaintOwn::Mix(look)) => {
@@ -1317,7 +1316,7 @@ impl D3D11Renderer {
     }
 
     /// (Bloxkeep) A living scene (Window::paint_living), its picture kept on the card as a liquid's is.
-    fn draw_living(&mut self, s: &PaintSurface, picture: &gpui::LiquidPicture, look: &gpui::LivingLook, map: Option<AtlasTextureId>) -> Result<()> {
+    fn draw_living(&mut self, s: &PaintSurface, picture: &gpui::LiquidPicture, look: &gpui::LivingLook) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         if self.living.is_none() {
             self.living = Some(LiquidPipeline {
@@ -1335,9 +1334,6 @@ impl D3D11Renderer {
         texture.used = true;
         let instance = LivingInstance { bounds: s.bounds, content_mask: s.content_mask.clone(), corner_radii: s.corner_radii, look: *look };
         pipeline.state.update_buffer(&devices.device, &devices.device_context, slice::from_ref(&instance))?;
-        // (The map of its wind, where the mixed pictures' second is. Gone, the shader reads nothing there: no wind.)
-        let map = map.and_then(|id| self.atlas.get_texture_view(id)).and_then(|v| v[0].clone());
-        unsafe { devices.device_context.PSSetShaderResources(4, Some(slice::from_ref(&map))) };
         // (Only the whole scene is timed, not its frosted cuts.)
         let context: &ID3D11DeviceContext = &devices.device_context;
         let timed = look.soft < 0.5;
@@ -1360,7 +1356,6 @@ impl D3D11Renderer {
         if let Some(clock) = self.living_clock.as_ref().filter(|_| timed) {
             clock.done(context);
         }
-        unsafe { devices.device_context.PSSetShaderResources(4, Some(&[None])) };
         drawn
     }
 
@@ -1379,7 +1374,6 @@ impl D3D11Renderer {
         // (A picture whose texture is gone is drawn as nothing: the other goes on alone.)
         let there = |held: bool, cut: [f32; 4]| if held { cut } else { [0.; 4] };
         let shown = s.bounds.intersect(&s.content_mask.bounds);
-        let (sin, cos) = look.turn.sin_cos();
         let instances: Vec<MixInstance> = look
             .pieces
             .iter()
@@ -1395,14 +1389,11 @@ impl D3D11Renderer {
                 if x1 <= x0 {
                     return None;
                 }
-                // (Room for what the wind takes past its box.)
-                if let Some(w) = &look.wind {
-                    let room = 34. * w.strength.max(1.) * w.at[2] / w.size[0].max(1.);
-                    (x0, y0, x1, y1) = (x0 - room, y0 - room, x1 + room, y1 + room);
-                }
-                if look.turn != 0. {
+                let (turn, pivot) = if p.turn != 0. { (p.turn, p.pivot) } else { (look.turn, look.pivot) };
+                let (sin, cos) = turn.sin_cos();
+                if turn != 0. {
                     // (The box round it, turned.)
-                    let [px, py] = look.pivot;
+                    let [px, py] = pivot;
                     let ends = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| (px + (x - px) * cos - (y - py) * sin, py + (x - px) * sin + (y - py) * cos));
                     let least = |f: fn(&(f32, f32)) -> f32| ends.iter().map(f).fold(f32::MAX, f32::min);
                     let most = |f: fn(&(f32, f32)) -> f32| ends.iter().map(f).fold(f32::MIN, f32::max);
@@ -1423,13 +1414,12 @@ impl D3D11Renderer {
                     along: look.along,
                     opacity: look.opacity,
                     share: p.share.unwrap_or(look.along),
-                    flush: p.flush,
+                    flush: p.flush | if p.sharp { 16 } else { 0 },
                     net_unit: look.net.as_ref().map_or([0.; 2], |n| n.unit),
                     net_at: look.net.as_ref().map_or([0.; 4], |n| n.at),
                     net_size: look.net.as_ref().map_or([0.; 2], |n| [n.cols as f32, n.rows as f32]),
-                    pivot: look.pivot,
+                    pivot,
                     turn: [sin, cos],
-                    wind: look.wind.filter(|_| to.is_some()).unwrap_or_default(),
                 })
             })
             .collect();
@@ -1447,16 +1437,6 @@ impl D3D11Renderer {
             unsafe { devices.device_context.PSSetShaderResources(5, Some(slice::from_ref(&ways.view))) };
         }
         unsafe { devices.device_context.PSSetShaderResources(4, Some(slice::from_ref(&to))) };
-        // (A painting in the wind is timed with the water that comes after it.)
-        let context: &ID3D11DeviceContext = &devices.device_context;
-        if look.wind.is_some() {
-            if self.living_clock.is_none() {
-                self.living_clock = CardClock::new(&devices.device);
-            }
-            if let Some(clock) = self.living_clock.as_mut() {
-                clock.begin(context);
-            }
-        }
         let drawn = pipeline.state.draw_range_with_texture(
             &devices.device_context,
             slice::from_ref(&from),
@@ -1465,9 +1445,6 @@ impl D3D11Renderer {
             0,
             instances.len() as u32,
         );
-        if let Some(clock) = self.living_clock.as_ref().filter(|_| look.wind.is_some()) {
-            clock.done(context);
-        }
         unsafe { devices.device_context.PSSetShaderResources(4, Some(&[None])) };
         drawn
     }

@@ -26,9 +26,8 @@ pub struct Room {
     parts: Vec<Part>,
     /// The sprites live.rs moves about itself (the koi), and how much larger than their files they show.
     swimmers: Vec<(usize, f32)>,
-    /// How far each bit of the painting gives in the wind (wind.png: red boughs, green leaves, blue what bows from its
-    /// root), and how strong the wind is.
-    wind: Option<(Arc<RenderImage>, f32)>,
+    /// Its boughs, flowers and grass, which move in the wind.
+    hung: Option<hung::Hung>,
     /// How often it is drawn: sixty times a second while anything in it moves.
     step: Duration,
 }
@@ -92,43 +91,13 @@ impl Climb {
     }
 }
 
-/// Lets each of the map's three fall away round what gives no steeper than `far` (how far it goes at 255, in the map's
-/// pixels) can follow: were it steeper, a blade's edge would be seen where it was and where it is, both.
-fn slope(map: &mut image::RgbaImage, far: [f32; 3]) {
-    let (w, h) = (map.width() as usize, map.height() as usize);
-    for (c, far) in far.into_iter().enumerate() {
-        let step = 255. * 0.7 / far.max(0.1);
-        if step >= 255. {
-            continue;
-        }
-        let mut v: Vec<f32> = map.pixels().map(|p| p.0[c] as f32).collect();
-        // (There and back over the map, each from its neighbours already done.)
-        for back in [false, true] {
-            for k in 0..w * h {
-                let k = if back { w * h - 1 - k } else { k };
-                let (x, y) = ((k % w) as i32, (k / w) as i32);
-                let s = if back { 1 } else { -1 };
-                for (dx, dy, d) in [(s, 0, 1.), (0, s, 1.), (s, s, 1.414), (-s, s, 1.414)] {
-                    let (x, y) = (x + dx, y + dy);
-                    if x >= 0 && y >= 0 && x < w as i32 && y < h as i32 {
-                        v[k] = v[k].max(v[y as usize * w + x as usize] - step * d);
-                    }
-                }
-            }
-        }
-        for (p, v) in map.pixels_mut().zip(v) {
-            p.0[c] = v as u8;
-        }
-    }
-}
-
 /// The most a part is enlarged. Soft light is kept small and shown large (a lighthouse's beam 14 times, a firework's
 /// light on the sky 35): held to less, it is short of its place and turns about the wrong spot.
 const MOST: f32 = 64.;
 
 impl Room {
     pub(super) fn holds(&self, lost: &[ImageId]) -> bool {
-        self.back.as_ref().is_some_and(|b| lost.contains(&b.id))
+        self.back.as_ref().is_some_and(|b| lost.contains(&b.id)) || self.hung.as_ref().is_some_and(|h| h.holds(lost))
     }
 
     /// `theme`: the theme it is the painting of (nothing: a room).
@@ -209,24 +178,9 @@ impl Room {
         for (p, on) in parts.iter_mut().zip(on) {
             p.on = on;
         }
-        let wind = file("wind.png").and_then(|png| {
-            let mut map = image::load_from_memory(png).ok()?.to_rgba8();
-            let strength = num(&json, "wind").unwrap_or(1.).clamp(0., 3.);
-            if strength == 0. {
-                return None;
-            }
-            // (The furthest each goes at its strongest, in the map's pixels: shaders.hlsl, wind_way.)
-            let k = strength * map.width() as f32 / num(&json, "w").unwrap_or(2560.).max(1.);
-            slope(&mut map, [18. * k, 5. * k, 27. * k]);
-            for p in map.pixels_mut() {
-                p.0 = [p.0[2], p.0[1], p.0[0], 255];
-            }
-            let map = RenderImage::new(vec![image::Frame::new(map)]);
-            gpui_kit::label_picture(map.id, "painting's wind");
-            Some((Arc::new(map), strength))
-        });
+        let hung = hung::Hung::read(&json, parts.len(), |name| file(name).map(<[u8]>::to_vec));
         let quickest = if parts.iter().any(|p| p.scroll != 0. || p.climb.is_some() || p.next.is_some() || sprites[p.sprite].frames.len() > 1) { 60. } else { 1. };
-        Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, swimmers, wind, step: Duration::from_secs_f32(1. / quickest) })
+        Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, swimmers, hung, step: Duration::from_secs_f32(1. / quickest) })
     }
 
     /// The room `t` seconds on the shared clock, covering `bounds` (centred, cut where it overflows).
@@ -243,23 +197,12 @@ impl Room {
             let _ = window.paint_image(bounds, at(0., 0., self.w, self.h), Corners::default(), back.clone(), 0, false);
         }
         let whole = at(0., 0., self.w, self.h);
-        let wind = self.wind.as_ref().filter(|_| crate::living::winds()).map(|(map, strength)| Wind { map: map.clone(), at: whole, size: [self.w, self.h], time: t, strength: *strength });
-        // Its plants in the wind, over themselves in the still.
-        if let Some(wind) = &wind {
-            let still = match &self.back {
-                Some(back) => Some((back.clone(), whole)),
-                None => crate::scene::still(cx).map(|p| {
-                    let size = p.size(0);
-                    let fit = ObjectFit::Cover.get_bounds(bounds, size);
-                    (p, fit)
-                }),
-            };
-            if let Some((still, lies)) = still {
-                let _ = window.paint_in_wind(bounds, lies, &still, wind, false);
+        let alive = living.is_some_and(|id| crate::living::paint(id, t, whole, bounds, window, cx));
+        let hung = self.hung.as_ref().filter(|_| crate::living::winds());
+        for (i, p) in self.parts.iter().enumerate() {
+            if let Some(hung) = hung.filter(|h| h.after == i) {
+                hung.paint(t, (x0, y0), k, bounds, window);
             }
-        }
-        let alive = living.is_some_and(|id| crate::living::paint(id, t, whole, bounds, wind.as_ref(), window, cx));
-        for p in &self.parts {
             let sp = &self.sprites[p.sprite];
             let n = sp.frames.len();
             let Some((i, along)) = frame_at(t, p.fps, n, p.every, p.delay) else { continue };
@@ -277,20 +220,6 @@ impl Room {
                 // alone stands.)
                 let ends = p.every.is_some() && i + 1 == n && p.on != Some(On::Again);
                 let along = if n == 1 || (ends && p.on.is_some()) { 0. } else { along };
-                // One that stands before what moves behind it, a tree before the mist: in the same wind.
-                if n == 1
-                    && let Some(wind) = &wind
-                    && p.every.is_none()
-                    && p.climb.is_none()
-                    && let Some(pic) = (sp.frames[i].w > 0).then(|| sp.picture(i, false, window)).flatten()
-                {
-                    let (ax, ay, aw, ah) = sp.area(i, false);
-                    let lies = at(p.x + ax as f32 * p.scale, p.y + ay as f32 * p.scale, aw as f32 * p.scale, ah as f32 * p.scale);
-                    window.with_element_opacity(Some(p.opacity), |win| {
-                        let _ = win.paint_in_wind(clip, lies, &pic, wind, true);
-                    });
-                    continue;
-                }
                 sp.show(window, i, along, n == 1 || ends, false, lie, p.opacity, clip);
                 continue;
             }
@@ -316,7 +245,10 @@ impl Room {
                 let _ = win.paint_mixed(clip, Some(&pic), None, pieces, 0., None, None);
             });
         }
-        alive || wind.is_some()
+        if let Some(hung) = hung.filter(|h| h.after >= self.parts.len()) {
+            hung.paint(t, (x0, y0), k, bounds, window);
+        }
+        alive || hung.is_some()
     }
 }
 
@@ -508,19 +440,5 @@ mod tests {
         let parts = [Part { climb: Some(walk), ..part(0, 100., 10., 0.) }, part(0, 140., 4., 0.4), part(1, 160., 10., 1.4), part(0, 900., 10., 1.8)];
         let on: Vec<_> = (0..4).map(|i| goes_on(&parts, &sprites, i)).collect();
         assert_eq!(on, [Some(On::Again), Some(On::Another), None, None]);
-    }
-
-    #[test]
-    fn a_wind_falls_away_no_steeper_than_it_goes() {
-        let mut map = image::RgbaImage::new(60, 40);
-        map.put_pixel(30, 20, image::Rgba([255, 0, 255, 255]));
-        super::slope(&mut map, [4.5, 1.25, 6.75]);
-        let at = |x, y, c: usize| map.get_pixel(x, y).0[c] as f32;
-        assert_eq!((at(30, 20, 0), at(30, 20, 2), at(50, 20, 2)), (255., 255., 0.));
-        for c in [0, 2] {
-            let far = [4.5, 0., 6.75][c];
-            // (What is seen at a place comes from further on the further one looks: never twice.)
-            assert!((0..59).all(|x| (at(x + 1, 20, c) - at(x, 20, c)).abs() / 255. * far < 0.75));
-        }
     }
 }

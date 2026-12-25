@@ -1,7 +1,7 @@
 //! A picture drawn split (scene/parts.rs): over its still, each frame, the water cut into rows each slid its own way
 //! (ripples coming toward us break the reflections up, more the nearer they are), the light on the water and what
 //! stands in front of the water laid back over the rows (`under`, before the scene's own motion, so its boats and
-//! lights stay on the water); then the grass and flowers bent by the wind and the ground over their roots (`over`).
+//! lights stay on the water); then the grass and flowers and the ground over their roots (`over`).
 //! A picture not split (still being drawn, or blurred) gets only the light on its water.
 use gpui_kit::*;
 
@@ -30,13 +30,10 @@ pub(super) fn under(c: &mut Cv, l: Option<&Layers>, id: &str, t: f32) {
 }
 
 /// The grass and the ground over its roots.
-pub(super) fn over(c: &mut Cv, l: Option<&Layers>, t: f32) {
+pub(super) fn over(c: &mut Cv, l: Option<&Layers>) {
     let Some(l) = l else { return };
     if let Some(g) = &l.sway {
-        for r in &l.tiles {
-            let (x, y) = (r[0] + r[2] / 2., r[1] + r[3] / 2.);
-            lay(c, g, r, bend(x, l.root(x) - y, t));
-        }
+        lay(c, g, &g.at, 0.);
     }
     if let Some(g) = &l.ground {
         lay(c, g, &g.at, 0.);
@@ -111,14 +108,4 @@ fn water(c: &mut Cv, l: &Layers, t: f32) {
         let _ = c.p.w.paint_image(row, place(c, &part.at, slide(l.look, part.at[1] + v * part.at[3], v, t, part.at[3], l.swell)), Corners::default(), part.pic.clone(), 0, false);
         y = next;
     }
-}
-
-/// How far the plants at `x`, `above` picture px over their ground, are bent at `t` (picture px). The wind comes from
-/// the left, as the clouds go: gusts run across the field left to right and lean everything on their way, and the
-/// stems flutter less in between. Bending grows faster than height, as a stem's tip swings most.
-pub(crate) fn bend(x: f32, above: f32, t: f32) -> f32 {
-    let gust = 0.5 + 0.5 * (t * 0.55 - x * 0.0045).sin();
-    let flutter = 0.6 * (t * 2.1 + x * 0.013).sin() + 0.4 * (t * 3.4 + x * 0.009 + 1.1).sin();
-    // (At most REACH: 7 + 2.2.)
-    crate::scene::tall(above) * (7. * gust * gust + 2.2 * flutter)
 }

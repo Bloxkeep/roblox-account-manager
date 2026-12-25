@@ -17,9 +17,8 @@ const STAGE_H: f32 = 190.;
 const SONG: (f32, f32) = (560., 214.);
 const STRIPS: (f32, f32) = (700., 188.);
 const STRIP_H: f32 = 150.;
-/// How much lower a strip hangs that is on, and one the mouse is on.
+/// How much lower a strip hangs that is on.
 const ON_BY: f32 = 16.;
-const PULLED_BY: f32 = 7.;
 /// The accounts on the stage: as far apart as they stand at most and at least.
 const APART: (f32, f32) = (144., 80.);
 const ICON: f32 = 24.;
@@ -564,7 +563,7 @@ impl Root {
                     let by = self.fly.strips[i];
                     // (It hangs lower while it is on: pressed, it drops or is drawn up.)
                     let low = if on { ON_BY } else { 0. };
-                    if by.to != low && by.to != low + PULLED_BY {
+                    if by.to != low {
                         self.fly.strips[i].to = low;
                         self.over_changed(cx);
                     }
@@ -592,10 +591,6 @@ impl Root {
                             })
                             .child(div().mt(px(26.)).truncate().text_size(px(letters)).line_height(px(19.)).font_weight(FontWeight::BOLD).text_color(if bad { c(WARN) } else { ink }).child(name))
                             .child(div().truncate().text_size(px(12.)).line_height(px(17.)).text_color(if bad { c(WARN) } else { dim }).child(sub))
-                            .on_hover(cx.listener(move |r, over: &bool, _, cx| {
-                                r.fly.strips[i].to = low + if *over { PULLED_BY } else { 0. };
-                                r.over_changed(cx);
-                            }))
                             .on_click(cx.listener(move |r, _, window, cx| {
                                 match i {
                                     0 => r.version_pressed(cx),

@@ -378,7 +378,7 @@ pub fn layer(id: &'static str, on: Option<&'static str>) -> AnyElement {
                     let mut c = Cv { p: &mut pen, f: fit, painted: on.is_some(), strips, on, bounds, cx: &mut *cx };
                     water::under(&mut c, parts.as_deref(), id, live.t);
                     live.fx.frame(&mut c, live.t, dt, &pointer);
-                    water::over(&mut c, parts.as_deref(), live.t);
+                    water::over(&mut c, parts.as_deref());
                 });
             });
         },

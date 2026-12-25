@@ -28,6 +28,7 @@ use serde_json::Value;
 
 pub(crate) mod between;
 mod flow;
+mod hung;
 mod room;
 mod turns;
 #[cfg(all(test, feature = "shot"))]

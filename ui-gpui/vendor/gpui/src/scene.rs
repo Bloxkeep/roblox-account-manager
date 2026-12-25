@@ -1332,8 +1332,6 @@ pub enum PaintOwn {
         picture: std::sync::Arc<LiquidPicture>,
         /// How it stands at this moment.
         look: Box<LivingLook>,
-        /// Which texture of the atlas its wind's map is in.
-        map: Option<crate::AtlasTextureId>,
     },
     /// A picture on its way into the next one (Window::paint_mixed).
     Mix(Box<MixLook>),
@@ -1371,34 +1369,6 @@ pub struct LivingLook {
     pub glow: [f32; 3],
     pub pad: f32,
     pub light: [f32; 4],
-    /// What stands in the water moves in this wind: set by `paint_living`.
-    pub wind: WindAt,
-}
-
-/// (Bloxkeep) shaders.hlsl › Wind: a painting's plants in the wind. All zero: none.
-#[derive(Clone, Copy, Debug, Default)]
-#[repr(C)]
-#[allow(missing_docs)]
-pub struct WindAt {
-    /// Where the whole painting lies on the screen, and where its map lies in its texture (left, top, width, height).
-    pub at: [f32; 4],
-    pub map: [f32; 4],
-    /// The painting's own size, in its pixels.
-    pub size: [f32; 2],
-    pub time: f32,
-    pub strength: f32,
-}
-
-/// (Bloxkeep) The wind over a painting, for `Window::paint_mixed` and `paint_living`: `map` says how far each bit of it
-/// gives (red: boughs, green: leaves, blue: what bows from its root), stretched over `at`, where the whole of it lies.
-#[derive(Clone, Debug)]
-#[allow(missing_docs)]
-pub struct Wind {
-    pub map: std::sync::Arc<crate::RenderImage>,
-    pub at: Bounds<crate::Pixels>,
-    pub size: [f32; 2],
-    pub time: f32,
-    pub strength: f32,
 }
 
 /// (Bloxkeep) shaders.hlsl › Mix, past its box: two pictures in the atlas, where each lies on the screen (left, top,
@@ -1416,6 +1386,11 @@ pub struct MixPiece {
     /// The sides another picture goes on at (1 left, 2 right, 4 top, 8 foot): there its last pixels are drawn out, so no
     /// gap opens as what it shows moves.
     pub flush: u32,
+    /// How far this one alone is turned (radians, clockwise), and about which point (0: as the look has it).
+    pub turn: f32,
+    pub pivot: [f32; 2],
+    /// The first alone, read between its pixels without going soft: for one that moves by parts of a pixel.
+    pub sharp: bool,
 }
 
 /// (Bloxkeep) What `Window::paint_mixed` paints: the pieces of a pair of pictures, and which textures of the atlas the
@@ -1432,8 +1407,6 @@ pub struct MixLook {
     /// How far all of it is turned (radians, clockwise), and about which point.
     pub turn: f32,
     pub pivot: [f32; 2],
-    /// The first alone, in this wind (its map is what `to` names then).
-    pub wind: Option<WindAt>,
 }
 
 /// (Bloxkeep) Which way each bit of a picture goes on its way into the next one: ways at the corners of a net,

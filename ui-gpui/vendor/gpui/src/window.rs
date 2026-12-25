@@ -7048,7 +7048,7 @@ impl Window {
     ///
     /// This method should only be called as part of the paint phase of element drawing.
     #[cfg(target_os = "windows")]
-    pub fn paint_living(&mut self, visible: Bounds<Pixels>, scene: Bounds<Pixels>, corner_radii: Corners<Pixels>, picture: Arc<crate::LiquidPicture>, mut look: crate::LivingLook, wind: Option<&crate::Wind>) {
+    pub fn paint_living(&mut self, visible: Bounds<Pixels>, scene: Bounds<Pixels>, corner_radii: Corners<Pixels>, picture: Arc<crate::LiquidPicture>, mut look: crate::LivingLook) {
         self.invalidator.debug_assert_paint();
         if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO || scene.size.height <= Pixels::ZERO {
             return;
@@ -7061,11 +7061,6 @@ impl Window {
         look.origin = [f32::from(scene.origin.x) * scale, f32::from(scene.origin.y) * scale];
         look.unit = 1. / (f32::from(scene.size.height) * scale);
         look.wide = f32::from(scene.size.width) / f32::from(scene.size.height);
-        let map = wind.and_then(|w| {
-            let (at, map) = self.wind_at(w).ok()??;
-            look.wind = at;
-            Some(map)
-        });
         let corner_radii = self.rounded_by_clips(visible, corner_radii).clamp_radii_for_quad_size(visible.size).scale(scale);
         let bounds = self.snap_bounds(visible);
         let content_mask = self.snapped_content_mask();
@@ -7076,26 +7071,8 @@ impl Window {
             shared_texture: (0, 0, 0),
             tile: Bounds::default(),
             corner_radii,
-            own: Some(crate::PaintOwn::Living { picture, look: Box::new(look), map }),
+            own: Some(crate::PaintOwn::Living { picture, look: Box::new(look) }),
         });
-    }
-
-    /// (Bloxkeep) The map of a wind put in the atlas: where it is, and what the shaders are told of the wind.
-    #[cfg(target_os = "windows")]
-    fn wind_at(&mut self, wind: &crate::Wind) -> Result<Option<(crate::WindAt, crate::AtlasTextureId)>> {
-        let Some((map, texture)) = self.in_atlas(&wind.map)? else { return Ok(None) };
-        let k = self.scale_factor();
-        let at = wind.at;
-        Ok(Some((
-            crate::WindAt {
-                at: [at.origin.x, at.origin.y, at.size.width, at.size.height].map(|v| f32::from(v) * k),
-                map,
-                size: wind.size,
-                time: wind.time,
-                strength: wind.strength,
-            },
-            texture,
-        )))
     }
 
     /// (Bloxkeep) A picture put in the atlas and noted as painted: its box in its texture, in pixels. None: its pixels
@@ -7121,53 +7098,6 @@ impl Window {
         self.image_atlas_cache.record_painted(data, 0, tile.texture_id, frame_bytes);
         let b = tile.bounds;
         Ok(Some(([b.origin.x.0 as f32, b.origin.y.0 as f32, b.size.width.0 as f32, b.size.height.0 as f32], tile.texture_id)))
-    }
-
-    /// (Bloxkeep) Paints what of `picture`, a part of a painting lying over `image_bounds`, moves in `wind`, over itself
-    /// standing still. Only within `visible`; clear where nothing gives, unless `whole` (then all of it, for a picture not
-    /// painted standing still).
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    #[cfg(target_os = "windows")]
-    pub fn paint_in_wind(&mut self, visible: Bounds<Pixels>, image_bounds: Bounds<Pixels>, picture: &Arc<RenderImage>, wind: &crate::Wind, whole: bool) -> Result<()> {
-        self.invalidator.debug_assert_paint();
-        let opacity = self.element_opacity();
-        if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO || opacity <= 0. {
-            return Ok(());
-        }
-        let Some((cut, from)) = self.in_atlas(picture)? else { return Ok(()) };
-        let Some((at, to)) = self.wind_at(wind)? else { return Ok(()) };
-        // (At its own size on whole pixels, where paint_image lays it: else what moves would lie half a pixel off.)
-        let k = self.scale_factor();
-        let b = image_bounds;
-        let own = (f32::from(b.size.width) * k - cut[2]).abs() < 0.5 && (f32::from(b.size.height) * k - cut[3]).abs() < 0.5;
-        let from_at = if own {
-            let s = self.snap_bounds(b);
-            [s.origin.x.0, s.origin.y.0, cut[2], cut[3]]
-        } else {
-            [b.origin.x, b.origin.y, b.size.width, b.size.height].map(|v| f32::from(v) * k)
-        };
-        let look = crate::MixLook {
-            pieces: vec![crate::MixPiece { from_at, from_cut: cut, ..Default::default() }],
-            opacity,
-            along: whole as u32 as f32,
-            from: Some(from),
-            to: Some(to),
-            wind: Some(at),
-            ..Default::default()
-        };
-        let bounds = self.snap_bounds(visible);
-        let content_mask = self.snapped_content_mask();
-        self.next_frame.scene.insert_primitive(crate::PaintSurface {
-            order: 0,
-            bounds,
-            content_mask,
-            shared_texture: (0, 0, 0),
-            tile: Bounds::default(),
-            corner_radii: Corners::default(),
-            own: Some(crate::PaintOwn::Mix(Box::new(look))),
-        });
-        Ok(())
     }
 
     /// (Bloxkeep) Paints two pictures as one, `along` of the way (0 to 1) from the first into the second, in `pieces`:
@@ -7197,6 +7127,7 @@ impl Window {
         for piece in &mut pieces {
             piece.from_at = piece.from_at.map(|v| v * scale);
             piece.to_at = piece.to_at.map(|v| v * scale);
+            piece.pivot = piece.pivot.map(|v| v * scale);
         }
         for (data, first) in [(from, true), (to, false)] {
             let Some(data) = data else { continue };
