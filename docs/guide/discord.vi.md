@@ -96,7 +96,7 @@ Bloxkeep gửi qua webhook: một đường link cho phép chương trình gửi
 
 ## Tin trạng thái
 
-**Luôn cập nhật tin trạng thái**, chọn **Mỗi 2 / 5 / 10 / 15 / 30 / 60 phút**. Tin này không bao giờ tag ai. Khi Bloxkeep khóa hoặc tắt, tin ghi rõ điều đó.
+**Luôn cập nhật tin trạng thái**, chọn **Mỗi 2 / 5 / 10 / 15 / 30 / 60 phút**. Tin này không bao giờ tag ai. Đây là một tin duy nhất, được sửa liên tục, nên sẽ trôi lên trên khi kênh có tin mới: tắt rồi bật lại công tắc để có tin mới ở cuối kênh, tin cũ sẽ bị xóa. Khi Bloxkeep khóa hoặc tắt, tin ghi rõ điều đó.
 
 ## Tag
 

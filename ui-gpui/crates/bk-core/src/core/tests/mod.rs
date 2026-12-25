@@ -44,6 +44,7 @@ pub mod game_target;
 pub mod played_games;
 pub mod game_accounts;
 pub mod discord;
+pub mod discord_board;
 pub mod website;
 pub mod dialog;
 pub mod tray;
@@ -183,7 +184,7 @@ pub async fn unlock(app: &Rc<App>) {
 }
 
 /// Every suite, in Program.cs's order, with whether it needs the network (left out unless asked by name).
-pub const SUITES: &[(&str, bool)] = &[("afk", false), ("control", false), ("restart", false), ("rejoin", false), ("follow", false), ("private-servers", false), ("claims", false), ("presets", false), ("window", false), ("arrange", false), ("watch", false), ("feedback", false), ("online", false), ("remote", false), ("latest", false), ("roblox-update", false), ("game-target", false), ("played-games", false), ("game-accounts", false), ("discord", false), ("website", false), ("dialog", false), ("tray", false), ("autolock", false), ("vault-save", false), ("main-browser", false), ("cores", false), ("robux", false), ("replay", false), ("saved-servers", false), ("discord-presence", false), ("quiet-fixes", false), ("lock-update", false), ("custom-theme", false), ("vaults", false), ("data-folder", false), ("rejoin-with", false), ("rejoin-place", false), ("window-rules", false), ("window-plan", false), ("close-plan", false), ("roblox-words", false), ("words", false), ("bot-check", false), ("signed-in-as", false), ("server-hop", false), ("launch-choice", false), ("launch-steps", false), ("hide-windows", false), ("ram-limit", false), ("flags", false), ("fps-cap", false), ("roblox-usage", false), ("game-page", false), ("window-shot", false), ("monitor", false), ("foreign-vault", false), ("window-icons", false), ("taskbar-groups", false), ("home-session", false), ("sign-ins", false), ("tick-time", false), ("schedule", false), ("play-losses", false), ("play-heat", false), ("macros", false), ("input-turn", false), ("server-pick", false), ("adopt", false), ("delete-accounts", false), ("shutdown", false), ("tick", false), ("totp", false), ("lock-wall", false), ("vault-crash", false), ("window-loan", false), ("roblox-exit", false), ("sound", false), ("same-server", false), ("roblox-web", false), ("uninstall", false), ("stats-icons", true), ("watch-online", true), ("limited-deals", true)];
+pub const SUITES: &[(&str, bool)] = &[("afk", false), ("control", false), ("restart", false), ("rejoin", false), ("follow", false), ("private-servers", false), ("claims", false), ("presets", false), ("window", false), ("arrange", false), ("watch", false), ("feedback", false), ("online", false), ("remote", false), ("latest", false), ("roblox-update", false), ("game-target", false), ("played-games", false), ("game-accounts", false), ("discord", false), ("discord-board", false), ("website", false), ("dialog", false), ("tray", false), ("autolock", false), ("vault-save", false), ("main-browser", false), ("cores", false), ("robux", false), ("replay", false), ("saved-servers", false), ("discord-presence", false), ("quiet-fixes", false), ("lock-update", false), ("custom-theme", false), ("vaults", false), ("data-folder", false), ("rejoin-with", false), ("rejoin-place", false), ("window-rules", false), ("window-plan", false), ("close-plan", false), ("roblox-words", false), ("words", false), ("bot-check", false), ("signed-in-as", false), ("server-hop", false), ("launch-choice", false), ("launch-steps", false), ("hide-windows", false), ("ram-limit", false), ("flags", false), ("fps-cap", false), ("roblox-usage", false), ("game-page", false), ("window-shot", false), ("monitor", false), ("foreign-vault", false), ("window-icons", false), ("taskbar-groups", false), ("home-session", false), ("sign-ins", false), ("tick-time", false), ("schedule", false), ("play-losses", false), ("play-heat", false), ("macros", false), ("input-turn", false), ("server-pick", false), ("adopt", false), ("delete-accounts", false), ("shutdown", false), ("tick", false), ("totp", false), ("lock-wall", false), ("vault-crash", false), ("window-loan", false), ("roblox-exit", false), ("sound", false), ("same-server", false), ("roblox-web", false), ("uninstall", false), ("stats-icons", true), ("watch-online", true), ("limited-deals", true)];
 
 /// One suite in this process, on the core's thread: the exit code is the count of failures.
 pub fn run_one(name: &str, dir: &str) -> i32 {
@@ -245,6 +246,7 @@ async fn run_suite(name: &str, c: &mut Checks, dir: &str) {
         "played-games" => played_games::run(c, dir).await,
         "game-accounts" => game_accounts::run(c, dir).await,
         "discord" => discord::run(c, dir).await,
+        "discord-board" => discord_board::run(c, dir).await,
         "website" => website::run(c, dir).await,
         "dialog" => dialog::run(c, dir).await,
         "tray" => tray::run(c, dir).await,
