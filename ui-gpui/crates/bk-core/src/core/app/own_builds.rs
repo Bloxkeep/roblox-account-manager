@@ -34,7 +34,7 @@ const OPENING_FOR: f64 = 180.0;
 #[derive(Default)]
 pub struct OwnBuildsState {
     next_check: Cell<Option<Stamp>>,
-    asked_at: Cell<Option<Stamp>>,
+    pub asked_at: Cell<Option<Stamp>>,
     /// The builds whose download ended since the last tick, so the client shown and the sweep follow them.
     seen_ended: RefCell<HashSet<String>>,
     swept_at_start: Cell<bool>,

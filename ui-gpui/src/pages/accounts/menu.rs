@@ -294,7 +294,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     let go = ids_of();
     out.push(Some(line("cm-check", Some("refresh"), root.tr("m.check"), run(move |r, _, cx| check_accounts(r, go.clone(), cx)))));
     // Roblox holds its join for a bot check: solved in Bloxkeep's own window, then the window opens again.
-    if !many && held(a) {
+    if !many && (held(a) || a.check_wait) {
         let me = id.clone();
         out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, _| r.send(Cmd::SolveBotCheck { id: me.to_string() })))));
     }

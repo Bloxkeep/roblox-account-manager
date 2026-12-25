@@ -245,10 +245,15 @@ async fn body(c: &mut Checks, local: &str) {
         c.check("Roblox open, just asked (a batch): not asked again", !ask_live_again(true, at, at.plus_secs(10.0), 3), ());
         c.check("no Roblox open: the update closes nothing, not asked", !ask_live_again(true, at, at.plus_secs(20.0 * 60.0), 0), ());
         // A staged rollout: Roblox lists a build this PC doesn't get yet. A client started for it, in a game on its old build, shows it.
-        c.check("asked for the new build, in a game on the old one: not rolled out here", not_rolled_out("version-new", Some(&build("0.744.0.100", "version-old")), true), ());
-        c.check("…still loading: not known yet", !not_rolled_out("version-new", Some(&build("0.744.0.100", "version-old")), false), ());
-        c.check("…in a game on the new build: it was rolled out", !not_rolled_out("version-new", Some(&build("0.745.0.100", "VERSION-NEW")), true), ());
-        c.check("…its build not read: not known", !not_rolled_out("version-new", None, true), ());
+        c.check("asked for the new build, in a game on the old one: not rolled out here", not_rolled_out("version-new", Some(&build("0.744.0.100", "version-old")), true, None), ());
+        c.check("…still loading: not known yet", !not_rolled_out("version-new", Some(&build("0.744.0.100", "version-old")), false, None), ());
+        c.check("…in a game on the new build: it was rolled out", !not_rolled_out("version-new", Some(&build("0.745.0.100", "VERSION-NEW")), true, None), ());
+        c.check("…its build not read: not known", !not_rolled_out("version-new", None, true, None), ());
+        let old = build("0.744.0.100", "version-old");
+        c.check("on its home screen, said it needs no update: not rolled out here", not_rolled_out("version-new", Some(&old), false, Some(false)), ());
+        c.check("…said it needs the update: this PC gets it", !not_rolled_out("version-new", Some(&old), false, Some(true)), ());
+        c.check("…also once in its game, the update going in behind it", !not_rolled_out("version-new", Some(&old), true, Some(true)), ());
+        c.check("…on the new build already, needing none: rolled out", !not_rolled_out("version-new", Some(&build("0.745.0.100", "version-new")), false, Some(false)), ());
     }
 
     // When: "keep": a window opened while Roblox has an update plays on the build running, from a copy without Roblox's

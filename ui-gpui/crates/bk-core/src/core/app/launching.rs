@@ -194,6 +194,11 @@ pub(super) fn is_start_error(ex: &Fail) -> bool {
 /// A launch held back by hold_for_roblox_update (C#'s RobloxUpdateHold, a UserError): a rejoin waits and tries again.
 pub const UPDATE_HOLD_TEXT: &str = "Roblox would install an update as this window opens, and that closes every Roblox window open. Close the other Roblox windows first, or use Close, update, reopen under Settings › Roblox version.";
 
+/// The hold for Roblox's own install, not a launcher's.
+fn is_own_update_hold(ex: &Fail) -> bool {
+    matches!(ex, Fail::User(m) if *m == l::t(UPDATE_HOLD_TEXT))
+}
+
 /// Also a launcher's hold ("{0} would update Roblox…"): both end with the same advice.
 pub fn is_update_hold(ex: &Fail) -> bool {
     let tail = |s: &str| s.rsplit_once(". ").map(|(_, t)| t.to_string()).unwrap_or_default();
@@ -332,6 +337,14 @@ pub fn launch_fail_kind(ex: &Fail) -> String {
     }
 }
 
+/// The main accounts' windows an Arrange leaves where the person put them: every one after a launch; asked for by hand,
+/// only the one played on, beside others to arrange. With several main windows open, or none but main ones, leaving
+/// them out made the button do nothing while windows covered each other.
+pub fn mains_left_out(mains: &HashSet<i32>, windows: &[i32], auto: bool) -> Vec<i32> {
+    let open: Vec<i32> = windows.iter().copied().filter(|p| mains.contains(p)).collect();
+    if auto || (open.len() == 1 && windows.len() > 1) { open } else { Vec::new() }
+}
+
 impl App {
     /// LaunchFailKind, as the other files call it.
     pub fn launch_fail_kind(ex: &Fail) -> String {
@@ -339,11 +352,26 @@ impl App {
     }
 
     pub fn multi_not_ready_text() -> String {
+        if let Some(text) = Self::multi_held_elsewhere_text() {
+            return text + " " + &l::t("A new Roblox window may close the old one.");
+        }
         let mut text = l::t("Multi-Roblox isn't working yet: Roblox was already open before it was turned on.");
         if matches!(multi_instance::find_tray_autostart(), Ok(Some(t)) if t.enabled) {
             text += &format!(" {}", l::t("Roblox also starts by itself in the background when Windows starts."));
         }
         text + " " + &l::t("A new Roblox window may close the old one.")
+    }
+
+    /// Why Multi-Roblox can't start with no Roblox running: another program holds its lock. None while Roblox runs, which
+    /// holds it itself then.
+    pub fn multi_held_elsewhere_text() -> Option<String> {
+        const HELD: &str = "Multi-Roblox isn't working yet: another program is holding Roblox's single-window lock. Close other Roblox launchers and multi-window tools, then try again.";
+        const HELD_VI: &str = "Multi-Roblox chưa hoạt động vì có chương trình khác đang giữ khóa một cửa sổ của Roblox. Hãy tắt các trình mở Roblox hoặc công cụ mở nhiều cửa sổ khác rồi thử lại.";
+        if !multi_instance::blocked() || !roblox_processes::get_player_pids().is_empty() {
+            return None;
+        }
+        let said = l::t(HELD);
+        Some(if said == HELD && l::language() == "vi" { HELD_VI.into() } else { said })
     }
 
     pub async fn launch(self: &Rc<Self>, ids: Vec<Guid>, app_only: bool, force: bool, place_input: String, job_id: String) -> Res<bk_base::reply::LaunchResult> {
@@ -805,6 +833,7 @@ impl App {
                     }
                 }
                 let mut opened = false;
+                let mut held_for_update = false;
                 let join: Res<Option<GameTarget>> = match (each_server.as_ref(), target.clone()) {
                     (Some(each), Some(t)) => each(t, ct.clone()).await.map(Some),
                     _ => Ok(target.clone()),
@@ -829,6 +858,7 @@ impl App {
                     }
                     Err(ex) if !ct.is_cancelled() && (roblox_api::is_expected_error(&ex) || is_start_error(&ex) || matches!(ex, Fail::User(_))) => {
                         log::write(&format!("Launch: account {} didn't open ({}).", short(account.id), launch_fail_kind(&ex)));
+                        held_for_update = is_update_hold(&ex);
                         // Signed out only when the sign-in check agrees: an outage answers 401 for everyone.
                         let refused = ex.cookie_invalid() && !self.confirm_on_route(account.id, &ct, false, route).await;
                         let connection_error = roblox_api::is_fail_kind(&ex, roblox_api::HTTP_REQUEST_EXCEPTION)
@@ -858,7 +888,10 @@ impl App {
 
                 if (i as usize) < accounts.len() - 1 {
                     let next: Vec<Guid> = accounts[(i as usize + 1)..].iter().map(|acc| acc.id).collect();
-                    self.wait_before_next_launch(&account, started_at, delay_seconds, next, &ct).await?;
+                    // (Nothing of Roblox was started for one held back: the next needn't keep its distance.)
+                    if !held_for_update {
+                        self.wait_before_next_launch(&account, started_at, delay_seconds, next, &ct).await?;
+                    }
                     self.steps_go();
                     let Some(t) = target.clone() else {
                         i += 1;
@@ -1685,8 +1718,10 @@ impl App {
     /// So does one behind a build Roblox released while windows are open, unless that build isn't rolled out to this PC
     /// (live_not_here). With no Roblox open it goes on: the update closes nothing. RoALT holds the same launch ("update
     /// hold"). With the update set to wait and play on meanwhile (keeps_running_build) it isn't held: the client returned
-    /// opens on the build it has, never updating (roblox_installs::kept_copy); None opens as chosen.
-    fn hold_for_roblox_update(&self, account: &Account, launch_via: &str, custom_launcher: &str) -> Res<Option<String>> {
+    /// opens on the build it has, never updating (roblox_installs::kept_copy); None opens as chosen. A launcher's Roblox
+    /// is never held while its build still plays beside the live one (roblox_builds::plays_beside). `open`: the Roblox
+    /// windows running. What is held for Roblox's own install goes to `instead_of_hold`.
+    pub fn hold_for_roblox_update(&self, account: &Account, launch_via: &str, custom_launcher: &str, open: usize) -> Res<Option<String>> {
         let Some(live) = self.updates.latest_roblox.borrow().clone() else { return Ok(None) };
         if !roblox_api::starts_with_ci(&live.folder, "version-") {
             return Ok(None);
@@ -1699,7 +1734,6 @@ impl App {
         if roblox_installs::same_build(&have, &live) {
             return Ok(None);
         }
-        let open = roblox_processes::get_player_pids().len();
         if open == 0 {
             return Ok(None);
         }
@@ -1711,8 +1745,9 @@ impl App {
                 return Ok(None);
             }
             let name = std::path::Path::new(&launcher).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            if keep {
-                // Its copy started by itself, past the launcher: no updater beside it, so it plays on its build.
+            if keep || crate::core::roblox_builds::plays_beside(&have.version, &live.version) {
+                // Its copy started by itself, past the launcher: no updater beside it, so it plays on its build, with the
+                // launcher's flags and mods in it.
                 log::note(&format!(
                     "Roblox start: account {} opens on {name}'s Roblox {} ({}) as it is, not the live {} ({}): {open} Roblox open, and the update waits until none is.",
                     short(account.id),
@@ -1774,6 +1809,19 @@ impl App {
         Err(Fail::User(l::t(UPDATE_HOLD_TEXT)))
     }
 
+    /// A launch held because Roblox's own install would update: its window opens on Bloxkeep's build instead (the one
+    /// kept on, when an old one is chosen to stay on), which has no updater and closes nothing. Still held (`hold`) when
+    /// no such build can be had or those end as they start here, and when it is a launcher whose Roblox is too old to
+    /// play beside the live one.
+    pub async fn instead_of_hold(self: &Rc<Self>, account_id: Guid, hold: Fail, ct: &Cancel) -> Res<String> {
+        if !is_own_update_hold(&hold) || !crate::core::roblox_builds::applies_to("roblox") {
+            return Err(hold);
+        }
+        let Some(client) = self.own_client(account_id, ct).await? else { return Err(hold) };
+        log::note(&format!("Roblox start: account {} opens on Bloxkeep's own build instead of being held back.", short(account_id)));
+        Ok(client)
+    }
+
     /// `preset_id`: also on its rejoins and restarts: its options apply.
     /// `restart`: opened again by its preset's planned restart (a rejoin too).
     /// `open_retries`: see RejoinRequest::open_retries.
@@ -1815,7 +1863,7 @@ impl App {
         // Bloxkeep's own build of Roblox (roblox_builds): Roblox's live build for this PC, with no updater beside it. A new
         // Roblox build never closes the windows open, so nothing is held back or updated first: this window opens on the
         // new build, the ones open keep theirs.
-        let own_client = if crate::core::roblox_builds::applies_to(launch_via) { self.own_client(account.id, ct).await? } else { None };
+        let mut own_client = if crate::core::roblox_builds::applies_to(launch_via) { self.own_client(account.id, ct).await? } else { None };
         // Those end as they start on this PC (own_build_quit): Roblox's own install, opened as the website opens it.
         let own_install = own_client.is_none() && crate::core::roblox_builds::meant_for(launch_via) && crate::core::roblox_builds::fails_here();
         let chosen_via = launch_via.to_string();
@@ -1833,7 +1881,28 @@ impl App {
         }
         // The settings as they are after the waits above (the C# reads its live settings object at each use).
         let custom_launcher = self.vault(|d| d.settings.custom_launcher.clone())?;
-        let kept_build = if own_client.is_some() { None } else { self.hold_for_roblox_update(account, &launch_via, &custom_launcher)? };
+        let kept_build = if own_client.is_some() {
+            None
+        } else {
+            let mut held = self.hold_for_roblox_update(account, &launch_via, &custom_launcher, roblox_processes::get_player_pids().len());
+            // Held while the window opened just before is about to say whether this PC gets that build at all.
+            while held.as_ref().is_err_and(is_update_hold)
+                && let Some(live) = self.updates.latest_roblox.borrow().clone()
+                && self.rollout_unsaid(&live, &roblox_processes::get_players(), Stamp::utc_now())
+            {
+                delay(ct, Duration::from_millis(500)).await?;
+                if self.live_not_here(&live) || !self.rollout_unsaid(&live, &roblox_processes::get_players(), Stamp::utc_now()) {
+                    held = self.hold_for_roblox_update(account, &launch_via, &custom_launcher, roblox_processes::get_player_pids().len());
+                }
+            }
+            match held {
+                Err(ex) => {
+                    own_client = Some(self.instead_of_hold(account.id, ex, ct).await?);
+                    None
+                }
+                Ok(kept) => kept,
+            }
+        };
         // The client the Fast Flags and the mods go with: Bloxkeep's build, else the one the option starts.
         let flags_client = |via: &str, custom: &str| own_client.clone().or_else(|| roblox_installs::client_for(via, custom));
         // The account as it is now, not as it was before the waits above (the C# reads the live account): a sign-in renewed
@@ -2341,7 +2410,7 @@ impl App {
 
     /// Who takes which tile on `area`, read once the input turn is the Arrange's: the accounts' windows by name, then any
     /// other clients; a launch tiling as its windows join keeps tiles empty for its accounts still to come. A main
-    /// account's window stays where the person put it; after a launch a light-AFK preset's gets no tile either.
+    /// account's window stays where the person put it (`mains_left_out`); after a launch a light-AFK preset's gets no tile either.
     fn arrangement(&self, area: Rect, auto: bool, lift: Lift) -> Arrangement {
         let mut tracked_runs: Vec<(String, i32)> = running(self)
             .into_iter()
@@ -2361,7 +2430,8 @@ impl App {
         let mut others: Vec<i32> = roblox_processes::get_player_pids().into_iter().filter(|p| !tracked.contains(p)).collect();
         others.sort();
         let mut afk = if auto { self.afk_clients() } else { HashSet::new() };
-        afk.extend(self.main_pids()); // the window played on stays where the person put it
+        let all: Vec<i32> = tracked.iter().chain(others.iter()).copied().filter(|p| *p != 0).collect();
+        afk.extend(mains_left_out(&self.main_pids(), &all, auto));
         // The layout as it is once the turn came.
         let s = self.vault(|d| d.settings.clone()).ok();
         let layout = s.as_ref().map(|s| s.window_layout.clone()).unwrap_or_else(|| "fill".into());

@@ -681,6 +681,8 @@ pub struct AccountDto {
     pub presence: Option<PresenceDto>,
     pub session: Option<SessionDto>,
     pub rejoin: Option<RejoinDto>,
+    /// Its window is gone and its rejoin waits for Roblox's human check: its menu's "Bot check" shows it.
+    pub check_wait: bool,
     /// What it is really called while the window hides names (Settings › Appearance): the window masks the fields
     /// above and keeps these, never drawn. The core never fills it; never sent.
     #[serde(skip)]

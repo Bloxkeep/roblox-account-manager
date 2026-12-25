@@ -181,6 +181,10 @@ pub(crate) struct Tail {
     /// Roblox's updater was told to install in the background: this client goes on (see UPDATE_THREAD_MARK).
     background_update: bool,
     update_hand_off: Option<Stamp>,
+    /// Whether it needs Roblox's update, as it says itself while opening (see UPDATE_CHECK_MARK).
+    update_required: Option<bool>,
+    /// It has no updater beside it, so it asked nobody and says "FALSE" whatever the live build is.
+    no_updater: bool,
     /// The signed-in account, from the join report (see JOIN_REPORT_MARK).
     pub(crate) user_id: Option<i64>,
     /// Everyone its join reports have named, in turn, and whether someone signed out inside it: who is signed in to a
@@ -235,6 +239,8 @@ impl Tail {
             sign_in_refused: None,
             background_update: false,
             update_hand_off: None,
+            update_required: None,
+            no_updater: false,
             user_id: None,
             joined_as: Vec::new(),
             signed_out: false,
@@ -472,6 +478,10 @@ const FOLLOW_REQUEST_MARK: &str = "/v1/play-with-user";
 // ""…\RobloxPlayerInstaller.exe" roblox-player:…". After "Update mode is chosen as BACKGROUND" it goes on into its game
 // and the updater opens nothing; without that line it quits a second or two later and the updater opens the updated
 // client with the same link about 8-10 s on (real logs, 0.744 -> 0.745: four of each).
+/// "Update check thread: updateRequired FALSE" (or TRUE), about half a second after a client starts: what Roblox's own
+/// update check answered it on this PC, whatever the live build listed for everyone is.
+const UPDATE_CHECK_MARK: &str = "[FLog::UpdateController] Update check thread: updateRequired ";
+const NO_UPDATER_MARK: &str = "Updater not found. Skipping update";
 const UPDATE_THREAD_MARK: &str = "[FLog::UpdateController] Update thread: start";
 const BACKGROUND_UPDATE_MARK: &str = "[FLog::UpdateController] Update mode is chosen as BACKGROUND";
 // Every game join reports who joined (0.745, 2026-11-03): "[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:…,
@@ -590,6 +600,11 @@ impl RobloxLogWatcher {
     /// (UPDATE_THREAD_MARK). None too for one updating in the background, which goes on itself.
     pub fn update_hand_off_at(&self, pid: i32) -> Option<Stamp> {
         self.tails.get(&pid).and_then(|t| t.update_hand_off)
+    }
+
+    /// Whether the client said it needs Roblox's update as it opened; None before it said, or when its log isn't followed.
+    pub fn update_required_of(&self, pid: i32) -> Option<bool> {
+        self.tails.get(&pid).and_then(|t| t.update_required)
     }
 
     /// When Roblox itself marked the client idle (no input for about ten minutes; it kicks ten minutes later). None
@@ -1501,6 +1516,14 @@ pub(crate) fn apply(tail: &mut Tail, line: &str) {
             tail.in_game_check = Some(time_of(line));
             log::write(&format!("Roblox's log: a join asked from inside the game was held for Roblox's human check at {}.", time_of(line).to_iso()));
         }
+    } else if let Some(at) = line.find(UPDATE_CHECK_MARK) {
+        match line[at + UPDATE_CHECK_MARK.len()..].trim_end() {
+            "TRUE" => tail.update_required = Some(true),
+            "FALSE" if !tail.no_updater => tail.update_required = Some(false),
+            _ => {}
+        }
+    } else if line.contains(NO_UPDATER_MARK) {
+        tail.no_updater = true;
     } else if line.contains(BACKGROUND_UPDATE_MARK) {
         tail.background_update = true;
     } else if line.contains(UPDATE_THREAD_MARK) && !tail.background_update {

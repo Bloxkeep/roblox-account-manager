@@ -286,6 +286,8 @@ pub struct State {
     /// The build of Bloxkeep's own (its folder) that ends as it starts on this PC, so windows open on Roblox's own
     /// install instead until another build comes: see app/own_builds.rs own_build_quit.
     pub own_build_fails: Option<String>,
+    /// A live Roblox build this PC isn't given yet, and when that was last seen: see app/roblox_updates.rs live_not_here.
+    pub roblox_not_here: Option<(String, Stamp)>,
     pub game_feeds: FeedPrefs,
     pub wikis: WikiPrefs,
     /// Keys this build doesn't know (a newer one wrote them): saved back untouched rather than dropped.
@@ -349,6 +351,7 @@ impl Default for State {
             multi_roblox_at_start: false,
             seen_roblox: None,
             own_build_fails: None,
+            roblox_not_here: None,
             game_feeds: FeedPrefs::default(),
             wikis: WikiPrefs::default(),
             extra: IndexMap::new(),
@@ -733,6 +736,11 @@ pub fn load() {
     }
     if let Some(fails) = text(&root, "ownBuildFails").filter(|f| crate::core::roblox_builds::is_build_name(f) && len16(f) <= 80) {
         s.own_build_fails = Some(fails.to_string());
+    }
+    if let Some(build) = text(&root, "robloxNotHere").filter(|f| crate::core::roblox_builds::is_build_name(f) && len16(f) <= 80)
+        && let Some(at) = date(&root, "robloxNotHereAt")
+    {
+        s.roblox_not_here = Some((build.to_string(), not_future(at)));
     }
     if let Some(seen) = text(&root, "seenRoblox").filter(|p| len16(p) <= 1024) {
         s.seen_roblox = Some(seen.to_string());
@@ -1211,6 +1219,8 @@ fn snapshot(s: &State, language: &str) -> Map<String, Value> {
     put("multiRobloxAtStart", json!(s.multi_roblox_at_start));
     put("seenRoblox", json!(s.seen_roblox));
     put("ownBuildFails", json!(s.own_build_fails));
+    put("robloxNotHere", json!(s.roblox_not_here.as_ref().map(|n| &n.0)));
+    put("robloxNotHereAt", json!(s.roblox_not_here.as_ref().map(|n| n.1)));
     put("knownVaultIds", json!(ordinal_sorted(&s.known_vault_ids)));
     put("foreignRestore", json!(s.foreign_restore));
     let feeds = &s.game_feeds;

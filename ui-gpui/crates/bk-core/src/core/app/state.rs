@@ -372,6 +372,7 @@ impl App {
             presence: self.presence_dto(a),
             session,
             rejoin,
+            check_wait: run.is_none() && self.rejoin.check_waits.borrow().contains_key(&a.id),
             real: None,
             foreign: None,
         }

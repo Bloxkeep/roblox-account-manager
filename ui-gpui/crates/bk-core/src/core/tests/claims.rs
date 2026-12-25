@@ -360,6 +360,64 @@ pub async fn run(c: &mut Checks, dir: &str) {
         hand_off(5001).is_some() && app.may_have_handed_to_updater(5001),
         (),
     );
+    {
+        use crate::core::prefs;
+        const NOT_REQUIRED: &str = "2026-10-30T04:53:44.691Z,0.691337,54a0,6,Info [FLog::UpdateController] Update check thread: updateRequired FALSE";
+        const NO_UPDATER: &str = "2026-10-30T04:53:44.690Z,0.690337,54a0,6,Info [FLog::UpdateController] Updater not found. Skipping update";
+        let needs = |pid: i32| app.controller.logs.borrow().update_required_of(pid);
+        follow(5010, &[NOT_REQUIRED]);
+        follow(5011, &[NO_UPDATER, NOT_REQUIRED]);
+        c.check("a client's word on the update: needed, not needed", needs(5001) == Some(true) && needs(5010) == Some(false), (needs(5001), needs(5010)));
+        c.check("…one with no updater beside it says nothing of this PC's update", needs(5011).is_none(), needs(5011));
+        c.check("…nor one that hasn't said, or whose log isn't followed", needs(5003).is_none() && needs(5012).is_none(), ());
+
+        // Roblox's live build, not given to this PC yet: known from the first window's word, before it is in any game.
+        let build = |v: &str, f: &str| crate::core::roblox_installs::ClientVersion { version: v.into(), folder: f.into(), ..Default::default() };
+        let live = build("0.745.0.100", "version-1111111111111111");
+        let old = build("0.744.0.100", "version-2222222222222222");
+        let now = Stamp::utc_now();
+        let player = |pid: i32, ago: f64| crate::core::roblox_processes::PlayerProcess {
+            pid,
+            created: crate::core::win_kit::stamp_to_filetime(now.plus_secs(-ago)),
+            ..Default::default()
+        };
+        let before = app.updates.latest_roblox.borrow().clone();
+        *app.updates.latest_roblox.borrow_mut() = Some(live.clone());
+        let probe = |pid: i32| {
+            app.roblox_updates.rollout_probes.borrow_mut().insert(pid, live.folder.clone());
+            app.roblox_updates.client_builds.borrow_mut().insert(pid, Some(old.clone()));
+        };
+        prefs::lock().roblox_not_here = None;
+        probe(5012);
+        c.check("the window before hasn't said yet: the next launch waits for it", app.rollout_unsaid(&live, &[player(5012, 2.0)], now), ());
+        c.check("…not past 20 s", !app.rollout_unsaid(&live, &[player(5012, 21.0)], now), ());
+        c.check("…nor for a window that wasn't started for that build", {
+            app.roblox_updates.client_builds.borrow_mut().insert(5013, Some(live.clone()));
+            !app.rollout_unsaid(&live, &[player(5013, 2.0)], now)
+        }, ());
+        app.roblox_updates.rollout_probes.borrow_mut().clear();
+        probe(5001);
+        c.check("…nor one that said it needs the update", !app.rollout_unsaid(&live, &[player(5001, 2.0)], now), ());
+        app.note_client_builds(&[player(5001, 2.0)]);
+        c.check("needs the update: launches beside it are still held for it", !app.live_not_here(&live), ());
+        app.roblox_updates.rollout_probes.borrow_mut().clear();
+        probe(5010);
+        app.note_client_builds(&[player(5010, 2.0)]);
+        c.check("needs none, still on its home screen: the build isn't this PC's yet, nothing held for it", app.live_not_here(&live), ());
+        prefs::load();
+        c.check("…still known after Bloxkeep starts again", app.live_not_here(&live), prefs::lock().roblox_not_here.clone());
+        c.check("…another build released: asked anew", !app.live_not_here(&build("0.746.0.100", "version-3333333333333333")), ());
+        prefs::lock().roblox_not_here = Some((live.folder.clone(), now.plus_secs(-31.0 * 60.0)));
+        c.check("…and after half an hour", !app.live_not_here(&live), ());
+        probe(5010);
+        app.note_client_builds(&[player(5010, 2.0)]);
+        c.check("…seen again then: known again", app.live_not_here(&live), ());
+        prefs::lock().roblox_not_here = None;
+        prefs::save();
+        app.roblox_updates.rollout_probes.borrow_mut().clear();
+        app.roblox_updates.client_builds.borrow_mut().clear();
+        *app.updates.latest_roblox.borrow_mut() = before;
+    }
     let state = app.controller.logs.borrow().state_of(5002);
     c.check(
         "…one updating in the background didn't: it went on into its game",

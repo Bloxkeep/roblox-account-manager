@@ -22,7 +22,11 @@ use super::{
     unlock,
 };
 use crate::core::{
-    app::{bot_check::captcha_answer, controller::PendingLaunch},
+    app::{
+        bot_check::captcha_answer,
+        controller::PendingLaunch,
+        rejoin::{CheckWait, JoinCheck},
+    },
     base::{Cancel, Stamp},
     game_target::GameTarget,
     models::Account,
@@ -201,6 +205,51 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         format!("{via_join:?}"),
     );
     roblox.continue_refuses.store(false, Ordering::SeqCst);
+
+    // Its window gone, its rejoin waiting on the check: the same button solves it, and the rejoin goes at the next look.
+    let kept_run = app.controller.running.borrow_mut().remove(&id);
+    let wait = |solving: bool| {
+        app.rejoin.check_waits.borrow_mut().insert(
+            id,
+            CheckWait {
+                target: GameTarget::new(PLACE, None, None, None),
+                preset_id: None,
+                since: Stamp::utc_now(),
+                asked: Some(JoinCheck { answer: Rc::new(RefCell::new(Some(None))), at: Stamp::utc_now() }),
+                solving,
+                auto_tried: true,
+                told: None,
+            },
+        );
+    };
+    let waiting = || app.rejoin.check_waits.borrow().get(&id).map(|w| (w.asked.is_some(), w.solving));
+    let start = || {
+        closed.borrow_mut().clear();
+        roblox.seen.lock().unwrap().clear();
+    };
+    start();
+    let no_wait = solve().await;
+    c.check("window gone and no rejoin waiting: said, nothing asked", refusal(&no_wait).is_some() && seen().is_empty(), format!("{no_wait:?}"));
+    wait(false);
+    let solved = solve().await;
+    c.check(
+        "window gone, its rejoin waiting on the check: solved, asked about at once, no window closed",
+        refusal(&solved).is_none() && waiting() == Some((false, false)) && closed_now().is_empty() && seen().iter().any(|p| p.ends_with("/pow-puzzle")),
+        format!("{solved:?} {:?}", waiting()),
+    );
+    wait(true);
+    start();
+    let twice = solve().await;
+    c.check("…already being solved: a second click asks nothing", refusal(&twice).is_none() && seen().is_empty() && waiting() == Some((true, true)), format!("{twice:?}"));
+    wait(false);
+    roblox.still_held.store(true, Ordering::SeqCst);
+    let still = solve().await;
+    c.check("…solved but Roblox still holds it: said, still waiting, can be tried again", refusal(&still).is_some() && waiting() == Some((true, false)), format!("{still:?}"));
+    roblox.still_held.store(false, Ordering::SeqCst);
+    app.rejoin.check_waits.borrow_mut().clear();
+    if let Some(run) = kept_run {
+        app.controller.running.borrow_mut().insert(id, run);
+    }
 
     // The puzzle kind's answer: the check's whole metadata (as a join's check carries it, 2026-10-27), token filled in.
     let check = JoinChallenge {

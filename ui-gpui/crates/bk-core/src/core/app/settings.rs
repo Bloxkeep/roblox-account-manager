@@ -372,7 +372,7 @@ impl App {
             self.controller.last_armed.set(multi_instance::armed());
             log::note(&format!("Settings: Multi-Roblox turned {} (armed now: {}).", if multi { "on" } else { "off" }, if multi_instance::armed() { "True" } else { "False" }));
             if multi && !multi_instance::armed() {
-                self.warn(&l::t(MULTI_CLOSE_FIRST));
+                self.warn(&App::multi_held_elsewhere_text().unwrap_or_else(|| l::t(MULTI_CLOSE_FIRST)));
             }
             App::keep_multi_at_start(multi);
         }

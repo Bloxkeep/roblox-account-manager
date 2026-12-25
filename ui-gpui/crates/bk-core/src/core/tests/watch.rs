@@ -130,6 +130,47 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         !multi_instance::armed() && !exists(&a) && multi_instance::extra_held().is_empty(),
         (),
     );
+    // The name taken by another program, with no Roblox running. As an event (what Roblox's client makes): not ready, and
+    // the person is told it is another program, not to close Roblox windows that aren't there; let go, taken at once.
+    let taken = wide(&a);
+    // SAFETY: plain calls; the handle is closed below.
+    let event = unsafe { windows_sys::Win32::System::Threading::CreateEventW(std::ptr::null(), 1, 0, taken.as_ptr()) };
+    multi_instance::set_extra_names(std::slice::from_ref(&a));
+    multi_instance::enable();
+    let said = crate::core::app::App::multi_held_elsewhere_text();
+    c.check("another program's event under the name: not ready, nothing held", !multi_instance::armed() && multi_instance::blocked() && !exists(own), ());
+    if crate::core::roblox_processes::get_player_pids().is_empty() {
+        c.check("…with no Roblox running: said it is another program", said.is_some(), &said);
+        let text = crate::core::app::App::multi_not_ready_text();
+        c.check("…also before opening windows, with what may happen", said.as_ref().is_some_and(|s| text.starts_with(s.as_str()) && text.len() > s.len()), &text);
+    }
+    // SAFETY: the handle made above.
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(event) };
+    multi_instance::enable();
+    c.check("…let go: taken at the next try", multi_instance::armed() && !multi_instance::blocked() && !multi_instance::stale() && exists(&a), ());
+    c.check("…and nothing said of another program", crate::core::app::App::multi_held_elsewhere_text().is_none(), ());
+    multi_instance::disable();
+    // As a mutex this app may not open (a multi-window tool run as administrator; here one nobody may open): Roblox's
+    // windows run side by side, so ready, and taken for itself once it is let go.
+    // SAFETY: a security descriptor on the stack with an empty list (nobody let in), alive through the call.
+    let shut = unsafe {
+        use windows_sys::Win32::Security::{ACL, ACL_REVISION, InitializeAcl, InitializeSecurityDescriptor, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl};
+        let mut list: ACL = std::mem::zeroed();
+        let mut who: SECURITY_DESCRIPTOR = std::mem::zeroed();
+        InitializeAcl(&mut list, size_of::<ACL>() as u32, ACL_REVISION);
+        InitializeSecurityDescriptor((&raw mut who).cast(), 1);
+        SetSecurityDescriptorDacl((&raw mut who).cast(), 1, &list, 0);
+        let attributes = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: (&raw mut who).cast(), bInheritHandle: 0 };
+        windows_sys::Win32::System::Threading::CreateMutexW(&attributes, 1, taken.as_ptr())
+    };
+    multi_instance::enable();
+    c.check("another program's mutex this app may not open: ready", !shut.is_null() && multi_instance::armed() && !multi_instance::blocked(), ());
+    c.check("…but not its own: looked at again", multi_instance::stale(), ());
+    // SAFETY: the handle made above.
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(shut) };
+    multi_instance::enable();
+    c.check("…let go: its own from then on", multi_instance::armed() && !multi_instance::stale() && exists(&a), ());
+    multi_instance::disable();
     multi_instance::set_extra_names(&[]);
 }
 

@@ -199,7 +199,7 @@ impl App {
         }
         self.controller.last_armed.set(multi_instance::armed());
         if on && !multi_instance::armed() {
-            self.warn(&l::t(MULTI_CLOSE_FIRST));
+            self.warn(&App::multi_held_elsewhere_text().unwrap_or_else(|| l::t(MULTI_CLOSE_FIRST)));
         }
         self.push_state();
         Ok(Value::Null)

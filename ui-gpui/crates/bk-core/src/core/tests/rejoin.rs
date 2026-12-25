@@ -2107,6 +2107,40 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
         r.queue_len() == 0 && app.rejoin.check_waits.borrow().contains_key(&id),
         r.queue_len(),
     );
+    // Still the check, nothing solving it (Auto-solve off, or its one try over): the person is told, once an hour, and its
+    // menu has "Bot check".
+    {
+        use crate::core::app::rejoin::{CHECK_RECHECK, CHECK_RECHECK_LATER, check_recheck};
+        let check = || JoinAnswer { challenge: Some(roblox_api::JoinChallenge { r#type: "captchav2".into(), ..Default::default() }), ..answer(403, None, None) };
+        let asked = |told: Option<Stamp>, solving: bool| {
+            if let Some(w) = app.rejoin.check_waits.borrow_mut().get_mut(&id) {
+                w.asked = Some(JoinCheck { answer: Rc::new(RefCell::new(Some(Some(check())))), at: now() });
+                (w.told, w.solving) = (told, solving);
+            }
+        };
+        let waits_for_person = |s: &Option<String>| s.as_deref().is_some_and(|s| s.contains("waiting for you in Bloxkeep"));
+        r.told();
+        asked(None, true);
+        r.tick().await;
+        let while_solving = r.told();
+        c.check("…its check being solved: the person isn't called", !waits_for_person(&while_solving), &while_solving);
+        asked(None, false);
+        r.tick().await;
+        let first = r.told();
+        c.check("…nothing solving it: the person is told it waits for them", waits_for_person(&first), &first);
+        r.tick().await;
+        let second = r.told();
+        c.check("…once, not at every look", !waits_for_person(&second), &second);
+        asked(Some(now().plus_secs(-3601.0)), false);
+        r.tick().await;
+        let later = r.told();
+        c.check("…and again an hour on", waits_for_person(&later), &later);
+        c.check(
+            "…asked about each minute for ten minutes, then every five",
+            check_recheck(0.0) == CHECK_RECHECK && check_recheck(599.0) == CHECK_RECHECK && check_recheck(600.0) == CHECK_RECHECK_LATER && check_recheck(20_000.0) == CHECK_RECHECK_LATER,
+            (),
+        );
+    }
     set_reply(answer(200, Some(2), None));
     if let Some(w) = app.rejoin.check_waits.borrow_mut().get_mut(&id)
         && let Some(asked) = w.asked.as_mut()

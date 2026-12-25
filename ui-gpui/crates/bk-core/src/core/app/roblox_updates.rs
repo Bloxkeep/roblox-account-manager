@@ -83,10 +83,9 @@ pub struct RobloxUpdatesState {
     /// When the live build in latest_roblox was first seen: a client started after it asked Roblox for that build.
     pub latest_roblox_since: Cell<Stamp>,
     /// Roblox's own clients started behind the live build after it was listed, with the build they asked for: each one that
-    /// gets into a game still on its old build shows Roblox hasn't rolled the build out to this PC (live_not_here).
+    /// says it needs no update, or gets into a game still on its old build, shows Roblox hasn't rolled the build out to
+    /// this PC (live_not_here; kept in prefs, as Bloxkeep may start again within that time).
     pub rollout_probes: RefCell<HashMap<i32, String>>,
-    /// A live build Roblox lists but hasn't rolled out to this PC, and when that was seen.
-    pub live_not_here: RefCell<Option<(String, Stamp)>>,
 }
 
 /// How long a "not rolled out here" holds: a staged rollout can reach this PC later (RoALT trusts it 30 minutes too).
@@ -100,10 +99,15 @@ pub fn ask_live_again(known: bool, asked_at: Stamp, now: Stamp, open: usize) -> 
     !known || (open > 0 && now.secs_since(asked_at) > secs(LIVE_RECHECK))
 }
 
+/// How long after a client's start its word on the update is waited for (it comes within a second or two of it).
+const VERDICT_WAIT: Duration = Duration::from_secs(20);
+
 /// Roblox lists a build before it reaches every PC (staged rollouts). A client that asked for `asked_for` and got into a
-/// game on another build wasn't updated by Roblox, so that build isn't this PC's update yet (as RoALT reads it).
-pub fn not_rolled_out(asked_for: &str, runs: Option<&ClientVersion>, in_game: bool) -> bool {
-    in_game && runs.is_some_and(|r| !r.folder.eq_ignore_ascii_case(asked_for))
+/// game on another build wasn't updated by Roblox, so that build isn't this PC's update yet (as RoALT reads it). Nor is it
+/// when the client said it needs no update (`needs_update`), also one opened to its home screen, in no game at all.
+pub fn not_rolled_out(asked_for: &str, runs: Option<&ClientVersion>, in_game: bool, needs_update: Option<bool>) -> bool {
+    // (In its game while it said it needs the update: this PC gets the build, put in behind it.)
+    needs_update.map_or(in_game, |needs| !needs) && runs.is_some_and(|r| !r.folder.eq_ignore_ascii_case(asked_for))
 }
 
 /// DateTime.FromFileTimeUtc.
@@ -133,7 +137,6 @@ impl Default for RobloxUpdatesState {
             latest_roblox_at: Cell::new(crate::core::models::stamp_min()),
             latest_roblox_since: Cell::new(crate::core::models::stamp_min()),
             rollout_probes: RefCell::new(HashMap::new()),
-            live_not_here: RefCell::new(None),
         }
     }
 }
@@ -454,11 +457,24 @@ impl App {
     }
 
     pub fn live_not_here(&self, live: &ClientVersion) -> bool {
-        self.roblox_updates
-            .live_not_here
-            .borrow()
+        prefs::lock()
+            .roblox_not_here
             .as_ref()
             .is_some_and(|(folder, at)| folder.eq_ignore_ascii_case(&live.folder) && Stamp::utc_now().secs_since(*at) < secs(NOT_HERE_FOR))
+    }
+
+    /// A client started for the live build hasn't said yet whether this PC gets it, and was started moments ago: a launch
+    /// about to be held for that build waits for its word instead of failing.
+    pub fn rollout_unsaid(&self, live: &ClientVersion, players: &[PlayerProcess], now: Stamp) -> bool {
+        let probes = self.roblox_updates.rollout_probes.borrow();
+        let builds = self.roblox_updates.client_builds.borrow();
+        let logs = self.controller.logs.borrow();
+        players.iter().any(|p| {
+            p.created > 0
+                && logs.update_required_of(p.pid).is_none()
+                && (0.0..secs(VERDICT_WAIT)).contains(&now.secs_since(from_file_time(p.created)))
+                && (!builds.contains_key(&p.pid) || probes.get(&p.pid).is_some_and(|asked| asked.eq_ignore_ascii_case(&live.folder)))
+        })
     }
 
     pub fn note_client_builds(&self, players: &[PlayerProcess]) {
@@ -506,22 +522,33 @@ impl App {
         }
         let probes: Vec<(i32, String)> = self.roblox_updates.rollout_probes.borrow().iter().map(|(p, f)| (*p, f.clone())).collect();
         for (pid, asked) in probes {
-            let in_game = self.controller.logs.borrow().state_of(pid).is_some_and(|s| s.status == "ingame");
+            let (in_game, needs_update) = {
+                let logs = self.controller.logs.borrow();
+                (logs.state_of(pid).is_some_and(|s| s.status == "ingame"), logs.update_required_of(pid))
+            };
             let runs = self.roblox_updates.client_builds.borrow().get(&pid).cloned();
-            if runs.is_none() || in_game {
+            if runs.is_none() || in_game || needs_update == Some(false) {
                 self.roblox_updates.rollout_probes.borrow_mut().remove(&pid);
             }
             let runs = runs.flatten();
             let now_live = self.updates.latest_roblox.borrow().clone();
-            if not_rolled_out(&asked, runs.as_ref(), in_game)
+            if not_rolled_out(&asked, runs.as_ref(), in_game, needs_update)
                 && let Some(now_live) = now_live.filter(|n| n.folder == asked)
-                && !self.live_not_here(&now_live)
                 && let Some(runs) = runs
             {
-                *self.roblox_updates.live_not_here.borrow_mut() = Some((asked.clone(), Stamp::utc_now()));
+                // (Seen again: it holds from now.)
+                let known = self.live_not_here(&now_live);
+                prefs::lock().roblox_not_here = Some((asked.clone(), Stamp::utc_now()));
+                prefs::save();
+                if known {
+                    continue;
+                }
                 log::note(&format!(
-                    "Roblox update: Roblox lists {} ({asked}), but a Roblox started for it got into a game on {} ({}): not rolled out to this PC yet, so launches with Roblox open aren't held for it.",
-                    now_live.version, runs.version, runs.folder
+                    "Roblox update: Roblox lists {} ({asked}), but a Roblox started for it {} on {} ({}): not rolled out to this PC yet, so launches with Roblox open aren't held for it.",
+                    now_live.version,
+                    if needs_update == Some(false) { "needs no update" } else { "got into a game" },
+                    runs.version,
+                    runs.folder
                 ));
                 self.push_state();
             }

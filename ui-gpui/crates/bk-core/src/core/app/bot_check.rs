@@ -64,6 +64,10 @@ impl App {
             r.1.target.is_some() && (logs.join_challenged_at(r.0).is_some() || logs.in_game_check_at(r.0).is_some())
         });
         let Some(run) = held.cloned() else {
+            // Its window gone, its rejoin waiting on the check (rejoin.rs check_waits): solved by the person here.
+            if run.is_none() && self.rejoin.check_waits.borrow().contains_key(&id) {
+                return self.solve_waiting_by_hand(id).await;
+            }
             return Err(Fail::user(l::f("{0} isn't held by a bot check right now.", &[&self.name(&account)])));
         };
         // The manual "Bot check" button always works: the held window is closed and opened again once solved.
@@ -113,7 +117,7 @@ impl App {
                 }
                 return Ok(Value::Null);
             };
-            match self.check_answer(&account, &challenge, true, fresh > 0).await? {
+            match self.check_answer(&account, &challenge, true, fresh > 0, false).await? {
                 Checked::Answer(answer) => break (challenge, answer),
                 Checked::Closed => return Ok(Value::Null),
                 Checked::Forgotten if fresh < MAX_FRESH_CHECKS && same_vault(self, &vault) && run_of(self, id).is_some_and(|now| now.0 == run.0) => {
@@ -154,15 +158,16 @@ impl App {
     /// was closed unsolved. A join's and a friend request's checks alike. `turn_held`: the caller holds the captcha
     /// window turn (`captcha_turns`); else a window waits for it.
     pub async fn answer_check(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, turn_held: bool) -> Res<Option<String>> {
-        Ok(match self.check_answer(account, challenge, turn_held, false).await? {
+        Ok(match self.check_answer(account, challenge, turn_held, false, false).await? {
             Checked::Answer(answer) => Some(answer),
             Checked::Closed | Checked::Forgotten => None,
         })
     }
 
     /// The same, telling a closed window from one Roblox forgot the check of. `again`: a fresh check after one
-    /// Roblox forgot: its news isn't sent again.
-    async fn check_answer(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, turn_held: bool, again: bool) -> Res<Checked> {
+    /// Roblox forgot: its news isn't sent again. `by_hand`: the person opened it to solve it themselves: Auto-solve
+    /// captcha leaves it to them, and they needn't be told.
+    async fn check_answer(self: &Rc<Self>, account: &Account, challenge: &JoinChallenge, turn_held: bool, again: bool, by_hand: bool) -> Res<Checked> {
         let unknown = |kind: &str| {
             Fail::user(l::f(
                 "Roblox asked {0} for a kind of check Bloxkeep can't show yet ({1}). It was noted, to be added.",
@@ -179,7 +184,7 @@ impl App {
             }
             "captchav2" if challenge.meta("challengeId").is_some_and(|s| !s.is_empty()) => {
                 let human = challenge.meta("challengeId").unwrap_or_default();
-                let auto_solve = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
+                let auto_solve = !by_hand && self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
                 let mut form = CaptchaForm::human(&account.realm, &human, auto_solve).for_account(&self.name(account).to_string());
                 if auto_solve {
                     // Told as it happens: a failed hold leaves the window open, waiting for the person.
@@ -190,7 +195,7 @@ impl App {
                             app.tell_hold(id, outcome);
                         }
                     });
-                } else if !again {
+                } else if !again && !by_hand {
                     self.tell_check(account.id, &l::f("{0}: Roblox asked for a bot check (press and hold). It's waiting for you in Bloxkeep.", &[&self.name(account)]), "captchaHold");
                 }
                 let Some(form) = self.show_captcha_form(form, turn_held).await else { return Ok(Checked::Closed) };
@@ -296,7 +301,7 @@ impl App {
         log::note("Bot check: a rejoin waiting on it opened it by itself (Auto-solve captcha).");
         let app = self.clone();
         rt::spawn(async move {
-            let passed = match app.answer_waiting_check(id, &target).await {
+            let passed = match app.answer_waiting_check(id, &target, false).await {
                 Ok(passed) => passed,
                 Err(fail) => {
                     app.tell_check(id, &super::controller::error_text(&fail), "captchaError");
@@ -312,6 +317,26 @@ impl App {
             }
         });
         true
+    }
+
+    /// The "Bot check" of an account whose window is gone while its rejoin waits on the check: shown in Bloxkeep's window
+    /// for the person to solve; let in, the rejoin goes at its next look. A second click while it is open does nothing.
+    async fn solve_waiting_by_hand(self: &Rc<Self>, id: Guid) -> Res<Value> {
+        let target = {
+            let mut waits = self.rejoin.check_waits.borrow_mut();
+            let Some(w) = waits.get_mut(&id).filter(|w| !w.solving) else { return Ok(Value::Null) };
+            w.solving = true;
+            w.target.clone()
+        };
+        log::note("Bot check: a rejoin waiting on it opened by the person.");
+        let passed = self.answer_waiting_check(id, &target, true).await;
+        if let Some(w) = self.rejoin.check_waits.borrow_mut().get_mut(&id) {
+            w.solving = false;
+            if matches!(passed, Ok(true)) {
+                w.asked = None;
+            }
+        }
+        passed.map(|_| Value::Null)
     }
 
     /// Roblox holding this account's joins for its human check, asked before its window opens (launching.rs
@@ -355,7 +380,7 @@ impl App {
             challenge.r#type
         ));
         self.progress(Some(&l::t("Roblox wants a bot check first…")));
-        if !self.answer_waiting_check(account.id, target).await? {
+        if !self.answer_waiting_check(account.id, target, false).await? {
             return Err(Fail::user(l::f("{0}: the bot check was closed unsolved, so Roblox wasn't opened.", &[&self.name(account)])));
         }
         log::note("Roblox start: the check passed; Roblox opens.");
@@ -363,20 +388,26 @@ impl App {
         Ok(())
     }
 
-    async fn answer_waiting_check(self: &Rc<Self>, id: Guid, target: &crate::core::game_target::GameTarget) -> Res<bool> {
+    async fn answer_waiting_check(self: &Rc<Self>, id: Guid, target: &crate::core::game_target::GameTarget, by_hand: bool) -> Res<bool> {
         let vault = require_vault(self)?;
         let turns = self.accounts.captcha_turns.clone();
         let turn = turns.take().await;
         let Some(account) = self.find_account(id) else { return Ok(false) };
         let (cookie, realm, job, place) = (account.cookie.clone(), account.realm.clone(), target.job_id.clone(), target.place_id);
-        let first = rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &realm, &Cancel::new(), None)).await?;
-        let Some(challenge) = first.challenge.clone() else {
-            log::note("Bot check: Roblox no longer asks this join for a check.");
-            return Ok(true);
-        };
-        let answer = match self.check_answer(&account, &challenge, true, false).await? {
-            Checked::Answer(answer) => answer,
-            Checked::Closed | Checked::Forgotten => return Ok(false),
+        // (Forgotten by Roblox before the person got to it: a fresh one, a few times.)
+        let mut fresh = 0;
+        let (challenge, answer) = loop {
+            let (cookie, realm, job) = (cookie.clone(), realm.clone(), job.clone());
+            let first = rt::blocking(move || roblox_api::join_check(&cookie, place, job.as_deref(), &realm, &Cancel::new(), None)).await?;
+            let Some(challenge) = first.challenge.clone() else {
+                log::note("Bot check: Roblox no longer asks this join for a check.");
+                return Ok(true);
+            };
+            match self.check_answer(&account, &challenge, true, false, by_hand).await? {
+                Checked::Answer(answer) => break (challenge, answer),
+                Checked::Forgotten if by_hand && fresh < MAX_FRESH_CHECKS && same_vault(self, &vault) => fresh += 1,
+                Checked::Closed | Checked::Forgotten => return Ok(false),
+            }
         };
         drop(turn);
         if !same_vault(self, &vault) {

@@ -124,8 +124,13 @@ pub const STAY_RESETS_REJOINS: Duration = Duration::from_secs(10 * 60);
 pub const PLAYABILITY_LIMIT: Duration = Duration::from_secs(6);
 pub const JOIN_CHECK_RETRY: Duration = Duration::from_secs(30);
 pub const QUEUE_RECHECK: Duration = Duration::from_secs(60);
-/// How often Roblox's join answer is asked for an account waiting on its human check.
+/// How often Roblox's join answer is asked for an account waiting on its human check: for the first while, then less
+/// (nobody is solving it).
 pub const CHECK_RECHECK: Duration = Duration::from_secs(60);
+pub const CHECK_RECHECK_LATER: Duration = Duration::from_secs(5 * 60);
+pub const CHECK_SOON_FOR: Duration = Duration::from_secs(10 * 60);
+/// How often the person is told an account still waits for them to solve its check.
+pub const CHECK_TOLD_EVERY: Duration = Duration::from_secs(60 * 60);
 /// After this long, an account still held by the human check stops being asked about (said once).
 pub const CHECK_GIVE_UP: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -139,11 +144,18 @@ pub struct CheckWait {
     /// for this wait already (once: one it couldn't pass is left for the person).
     pub solving: bool,
     pub auto_tried: bool,
+    /// When the person was last told it waits for them.
+    pub told: Option<Stamp>,
 }
 pub const GAME_BAN_RECHECK_LIMIT: Duration = Duration::from_secs(6);
 pub const MEMORY_HOLD_RECHECK: Duration = Duration::from_secs(30);
 /// A rejoin held back by hold_for_roblox_update looks again this often; each account is told once.
 pub const UPDATE_HOLD_RECHECK: Duration = Duration::from_secs(60);
+
+/// How long after the last question a join held `waited` seconds by the human check is asked about again.
+pub fn check_recheck(waited: f64) -> Duration {
+    if waited < CHECK_SOON_FOR.as_secs_f64() { CHECK_RECHECK } else { CHECK_RECHECK_LATER }
+}
 
 /// When a timed ban ends on this PC's clock: "14:30", with its day ("14:30 05/12") when not today.
 fn ban_end_local(at: Stamp) -> String {
@@ -495,7 +507,7 @@ impl App {
                 && self.rejoin_on(&account, launch.preset_id)
                 && let Some(target) = rejoin_target(launch, last_log)
             {
-                self.rejoin.check_waits.borrow_mut().insert(account_id, CheckWait { target, preset_id: launch.preset_id, since: Stamp::utc_now(), asked: None, solving: false, auto_tried: false });
+                self.rejoin.check_waits.borrow_mut().insert(account_id, CheckWait { target, preset_id: launch.preset_id, since: Stamp::utc_now(), asked: None, solving: false, auto_tried: false, told: None });
                 return no("held by Roblox's human check; rejoined once Roblox lets it in");
             }
             return no("held by Roblox's human check");
@@ -641,8 +653,21 @@ impl App {
                         w.auto_tried = true;
                     }
                 }
-                // Not let in yet (still the check, or no answer): asked again after CHECK_RECHECK.
-                Some((Some(_), at)) if now.secs_since(at) < secs(CHECK_RECHECK) => {}
+                // Not let in yet (still the check, or no answer): asked again after check_recheck. Still the check and
+                // nothing solving it: the person's, and they are told so, its window being gone.
+                Some((Some(answer), at)) if now.secs_since(at) < secs(check_recheck(now.secs_since(since))) => {
+                    let tell = answer.is_some_and(|a| a.challenge.is_some())
+                        && self.rejoin.check_waits.borrow().get(&id).is_some_and(|w| !w.solving && w.told.is_none_or(|t| now.secs_since(t) >= secs(CHECK_TOLD_EVERY)));
+                    if tell {
+                        if let Some(w) = self.rejoin.check_waits.borrow_mut().get_mut(&id) {
+                            w.told = Some(now);
+                        }
+                        log::note(&format!("Rejoin: account {} waits for the person to solve Roblox's human check (Bot check in its menu); told.", short(id)));
+                        let n = self.name(&account);
+                        self.notify(&l::f("{0}: Roblox asked for a bot check (press and hold). It's waiting for you in Bloxkeep.", &[&n]), "warn", "captchaHold", id, true, None);
+                        self.push_state();
+                    }
+                }
                 _ => {
                     let slot = self.spawn_check_join(account, target, "Waiting for Roblox's human check", Cancel::new());
                     if let Some(w) = self.rejoin.check_waits.borrow_mut().get_mut(&id) {

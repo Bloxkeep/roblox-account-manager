@@ -38,6 +38,23 @@ pub async fn run(c: &mut Checks, dir: &str) {
 }
 
 async fn math(c: &mut Checks) {
+    // The main accounts' windows an Arrange leaves alone.
+    {
+        use crate::core::app::launching::mains_left_out;
+        let mains = |pids: &[i32]| pids.iter().copied().collect::<std::collections::HashSet<i32>>();
+        let left = |m: &[i32], all: &[i32], auto: bool| {
+            let mut out = mains_left_out(&mains(m), all, auto);
+            out.sort();
+            out
+        };
+        c.check("Arrange pressed, one main window beside others: it stays where it is", left(&[1], &[1, 2, 3], false) == [1], ());
+        c.check("…the main window alone: arranged", left(&[1], &[1], false).is_empty(), ());
+        c.check("…every window a main one: all arranged", left(&[1, 2, 3], &[1, 2, 3], false).is_empty(), ());
+        c.check("…several main ones beside others: all arranged", left(&[1, 2], &[1, 2, 3], false).is_empty(), ());
+        c.check("…several accounts marked main, one of them open beside others: it stays", left(&[1, 8, 9], &[1, 2], false) == [1], ());
+        c.check("…no main account, or no window: nothing left out", left(&[], &[1, 2], false).is_empty() && left(&[1], &[], false).is_empty(), ());
+        c.check("after a launch: no main window is moved", left(&[1, 2], &[1, 2, 3], true) == [1, 2] && left(&[1], &[1], true) == [1], ());
+    }
     // Bloxkeep's own window coming back from maximised: as measured on a real PC.
     let (work, small, snapped) = (Rect::new(2560, 0, 2560, 1380), Rect::new(2560, 20, 1857, 1078), Rect::new(2551, -9, 1298, 1398));
     let wanted = Size::new(1650, 1050);

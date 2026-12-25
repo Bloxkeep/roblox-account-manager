@@ -16,8 +16,11 @@ use super::{
     unlock,
 };
 use crate::core::{
-    app::controller::PendingLaunch,
-    base::Stamp,
+    app::{
+        controller::PendingLaunch,
+        launching::{UPDATE_HOLD_TEXT, is_update_hold},
+    },
+    base::{Cancel, Fail, Res, Stamp},
     game_target::GameTarget,
     models::Account,
     prefs, roblox_builds, roblox_exit, roblox_installs,
@@ -170,6 +173,52 @@ pub async fn run(c: &mut Checks, dir: &str) {
     c.check("another build is tried", own(), ());
     quit(Some(NEXT), &[]);
     c.check("…and left at once when it ends so too", !own() && prefs::lock().own_build_fails.as_deref() == Some(NEXT), prefs::lock().own_build_fails.clone());
+
+    // A launch held because Roblox's own install would update: opened on Bloxkeep's build instead, where there is one.
+    let own_hold = || Fail::User(crate::core::l::t(UPDATE_HOLD_TEXT));
+    let held = |r: &Res<String>| matches!(r, Err(ex) if is_update_hold(ex));
+    app.own_builds.asked_at.set(Some(Stamp::utc_now()));
+    let none = app.instead_of_hold(a, own_hold(), &Cancel::new()).await;
+    c.check("held for Roblox's update, Bloxkeep's builds end as they start here: still held", held(&none), &none);
+    app.own_build_opened();
+    app.own_builds.asked_at.set(Some(Stamp::utc_now()));
+    let instead = app.instead_of_hold(a, own_hold(), &Cancel::new()).await;
+    c.check("…else opened on Bloxkeep's build, not refused", instead.as_ref().is_ok_and(|p| p.contains(NEXT)), &instead);
+    let launcher = Fail::User(crate::core::l::f(
+        "{0} would update Roblox as this window opens, and that closes every Roblox window open. Close the other Roblox windows first, or use Close, update, reopen under Settings › Roblox version.",
+        &[&"Bloxstrap"],
+    ));
+    let launchers = app.instead_of_hold(a, launcher, &Cancel::new()).await;
+    c.check("…a launcher's own Roblox: still the launcher's, held", held(&launchers), &launchers);
+    let other = app.instead_of_hold(a, Fail::User("Another reason.".into()), &Cancel::new()).await;
+    c.check("…and any other reason stays that reason", matches!(&other, Err(Fail::User(m)) if m == "Another reason."), &other);
+
+    // What is held at all, by the Roblox the option starts. (The stand-in files read as build 0.0.0.0.)
+    {
+        let account = app.find_account(a).expect("seeded");
+        let live = |v: &str| Some(roblox_installs::ClientVersion { version: v.into(), folder: "version-eeeeeeeeeeeeeeee".into(), ..Default::default() });
+        let strap = local.join("Bloxstrap");
+        put_client(&strap.join("Versions").join("version-dddddddddddddddd"), "AppSettings.xml");
+        std::fs::write(strap.join("Bloxstrap.exe"), b"stand-in").expect("launcher");
+        let ask = |via: &str, open: usize| app.hold_for_roblox_update(&account, via, "", open);
+        let goes = |r: &Res<Option<String>>| matches!(r, Ok(None));
+        let holds = |r: &Res<Option<String>>| matches!(r, Err(ex) if is_update_hold(ex));
+        *app.updates.latest_roblox.borrow_mut() = live("0.0.0.5");
+        prefs::lock().roblox_not_here = None;
+        c.check("Roblox's own install behind, no Roblox open: it updates first, nothing held", goes(&ask("roblox", 0)), ask("roblox", 0));
+        c.check("…with Roblox open: held (and opened on Bloxkeep's build)", holds(&ask("roblox", 2)), ask("roblox", 2));
+        prefs::lock().roblox_not_here = Some(("version-eeeeeeeeeeeeeeee".into(), Stamp::utc_now()));
+        c.check("…the live build not given to this PC yet: not held", goes(&ask("roblox", 2)), ask("roblox", 2));
+        prefs::lock().roblox_not_here = None;
+        let straps = ask("bloxstrap", 2);
+        c.check("a launcher's Roblox a build behind, Roblox open: opened as it is, no update, not held", matches!(&straps, Ok(Some(p)) if p.contains("Bloxstrap")), &straps);
+        c.check("…no Roblox open: the launcher updates it", goes(&ask("bloxstrap", 0)), ());
+        *app.updates.latest_roblox.borrow_mut() = live("0.5.0.0");
+        c.check("…too old for Roblox's servers: held, said why", holds(&ask("bloxstrap", 2)), ask("bloxstrap", 2));
+        *app.updates.latest_roblox.borrow_mut() = None;
+        c.check("the live build not known: nothing held", goes(&ask("roblox", 2)) && goes(&ask("bloxstrap", 2)), ());
+        let _ = std::fs::remove_dir_all(&strap);
+    }
 
     // A window of Bloxkeep's build that does come up.
     let mut up = cmd(&["/c", "ping -n 30 127.0.0.1"]);
