@@ -396,9 +396,9 @@ fn days_to(iso: &str) -> Option<i64> {
     Some((crate::time::iso_secs(iso)? - crate::time::now_secs()).div_euclid(86_400))
 }
 
-/// A figure of the summary: its name small over its value.
-fn figure(name: String, value: impl IntoElement) -> Div {
-    div().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(name)).child(div().flex().items_center().gap(px(6.)).text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(value))
+/// A figure of the summary: its mark, its name small over its value.
+fn figure(mark: &str, tone: u32, name: String, value: impl IntoElement) -> Div {
+    div().flex().items_center().gap(px(12.)).child(crate::pages::release_notes::tile(mark, tone, 38.)).child(div().flex().flex_col().gap(px(4.)).child(div().text_size(px(T_S)).text_color(c(MUTED)).child(name)).child(div().flex().items_center().gap(px(6.)).text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(value)))
 }
 
 /// Between two shelves' names.
@@ -480,7 +480,9 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
             cx.notify();
         }))
     })).child(flow_to());
-    let body = if o.shelf == 0 { servers(root, inner, cx) } else { things(root, inner, cx) };
+    let body = if root.accounts().is_empty() {
+        div().h(px(360.)).flex().flex_col().child(crate::pages::friends::need_account(root, "inv-add-acc", "inv.noAccount", "bookmark", cx)).into_any_element()
+    } else if o.shelf == 0 { servers(root, inner, cx) } else { things(root, inner, cx) };
     let content = div().w_full().px(px(PAGE_X)).pb(px(28.)).flex().flex_col().gap(px(18.)).child(head).child(shelves).child(body);
     div().id("owned").relative().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(top).child(crate::scrolled::body("owned-body", content))
 }
@@ -605,7 +607,7 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
     let next = renewing.iter().filter(|x| !x.expires.as_str().is_empty()).min_by_key(|x| x.expires.as_str().to_string());
     let soon = running.iter().filter(|x| !x.renews && days_to(x.expires.as_str()).is_some_and(|d| (0..=7).contains(&d))).count();
     let summary = if o.ended {
-        Some(figure(root.tr("own.ended"), div().font_features(tnum()).child(thousands(ended.len() as i64))))
+        Some(figure("history", MUTED, root.tr("own.ended"), div().font_features(tnum()).child(thousands(ended.len() as i64))))
     } else if running.is_empty() {
         None
     } else {
@@ -615,7 +617,7 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
             .items_center()
             .gap_x(px(40.))
             .gap_y(px(14.))
-            .child(figure(root.tr("own.f.servers"), {
+            .child(figure("server", ONLINE, root.tr("own.f.servers"), {
                 let mut line = div().flex().items_center().gap(px(8.)).child(root.i18n.tn("own.nRunning", running.len() as i64, &[]));
                 if !renewing.is_empty() {
                     line = line.child(crate::kit::sep()).child(root.i18n.tn("own.nRenew", renewing.len() as i64, &[]));
@@ -625,8 +627,8 @@ fn servers(root: &Root, inner: f32, cx: &mut Context<Root>) -> AnyElement {
                 }
                 line
             }))
-            .child(figure(root.tr("own.f.month"), div().flex().items_center().gap(px(5.)).font_features(tnum()).child(icon("robux", 15., c(TEXT))).child(thousands(monthly))))
-            .when_some(next, |d, x| d.child(figure(root.tr("own.f.next"), div().flex().items_center().gap(px(8.)).child(day(x.expires.as_str())).child(div().text_color(c(MUTED)).font_weight(FontWeight::NORMAL).child(x.game.as_str().to_string()))))))
+            .child(figure("robux", WARN, root.tr("own.f.month"), div().font_features(tnum()).child(thousands(monthly))))
+            .when_some(next, |d, x| d.child(figure("calendar", OK, root.tr("own.f.next"), div().flex().items_center().gap(px(8.)).child(day(x.expires.as_str())).child(div().text_color(c(MUTED)).font_weight(FontWeight::NORMAL).child(x.game.as_str().to_string()))))))
     };
     let bar = (!all.is_empty()).then(|| surface().px(px(16.)).py(px(12.)).flex().flex_wrap().items_center().justify_between().gap(px(12.))
         .children(summary).children(halves));

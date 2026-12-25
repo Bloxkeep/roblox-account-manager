@@ -5,6 +5,8 @@
 //
 // One thing leads: the stage, and on it what needs you (a dropped account's Rejoin, in orange). The yellow is kept for
 // the stage's one main button; everything else is grey until it matters.
+use crate::icon_play::Move;
+use crate::pages::release_notes::{tile, tile_of};
 use bk_base::cmd::SettingsPatch;
 use bk_base::cmd::Cmd;
 use gpui_kit::{prelude::*, *};
@@ -169,6 +171,7 @@ pub fn home(root: &Root, width: f32, window: &mut Window, cx: &mut Context<Root>
         .size_full()
         .rounded(px(R_PANEL))
         .bg(c(PANEL))
+        .pb(px(crate::scrolled::foot()))
         .overflow_y_scroll()
         // No accounts yet: the welcome (its own page, see `welcome`).
         // (Before it, once: what Bloxkeep is for, `setup`.)
@@ -231,14 +234,41 @@ fn small_head(text: String, color: Hsla) -> Div {
     div().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(text)
 }
 
-/// A figure over its label.
-fn figure(label: String, value: String) -> Div {
-    div()
+/// Bloxkeep now: which figure of the community's, its words, its mark and the mark's colour.
+const NOW: [(&str, &str, &str, u32); 2] = [("pcs", "home.w.pcs", "monitor", ONLINE), ("alts", "home.w.alts", "gamepad", OK)];
+
+/// A figure of `NOW`'s mark, which moves when the figure grows: the screen lights up, the pad is played.
+fn now_icon(mark: &'static str, tone: u32, size: f32) -> Div {
+    let (name, m) = if mark == "monitor" { ("home-pcs", Move::Screen) } else { ("home-alts", Move::Pad) };
+    crate::icon_play::icon(name, m, size, c(tone), c(tone))
+}
+
+/// A figure over its label, its mark in a tile at their left (a ground of its own: it stands on the bare picture).
+fn figure(mark: &'static str, tone: u32, label: String, value: String) -> Div {
+    let words = div()
         .flex()
         .flex_col()
         .gap(px(3.))
         .child(div().text_size(px(T_GROUP)).font_weight(FontWeight::SEMIBOLD).font_features(tnum()).text_color(c(TEXT)).child(value))
-        .child(div().text_size(px(T_S)).text_color(on_picture(0.62)).child(label))
+        .child(div().text_size(px(T_S)).text_color(on_picture(0.62)).child(label));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(div().size(px(38.)).flex_none().rounded(px(R_M)).bg(c(RAISED)).border_1().border_color(c(LINE)).flex().items_center().justify_center().child(now_icon(mark, tone, 20.)))
+        .child(words)
+}
+
+/// A line of a block: its tile, its words, and its figure at the right.
+fn marked_line(tile: Div, words: Div, value: Option<String>) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(tile)
+        .child(words.flex_1().min_w_0().text_size(px(T_M)).line_height(px(18.)))
+        .children(value.map(|v| div().flex_none().text_size(px(T_FIG)).font_weight(FontWeight::BOLD).font_features(tnum()).text_color(c(TEXT)).child(v)))
 }
 
 thread_local! {
@@ -461,13 +491,13 @@ pub(crate) fn stage_block(head: String, body: AnyElement, foot: Option<AnyElemen
 }
 
 /// A block's insides: its mark, a title and a line under it.
-pub(crate) fn block_text(mark: &'static str, title: Option<String>, sub: String, tag: Option<String>) -> AnyElement {
+pub(crate) fn block_text(mark: &'static str, tone: u32, title: Option<String>, sub: String, tag: Option<String>) -> AnyElement {
     div()
         .w_full()
         .flex()
         .items_start()
         .gap(px(14.))
-        .child(div().size(px(40.)).flex_none().rounded(px(R_S)).bg(c(RAISED_2)).flex().items_center().justify_center().child(icon(mark, 20., c(TEXT_2))))
+        .child(crate::pages::release_notes::tile(mark, tone, 40.))
         .child(
             div()
                 .flex_1()
@@ -1105,9 +1135,9 @@ fn setup_theme(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
 /// The welcome: Home before any account.
 fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
     let list = community_games(root);
-    let facts: Vec<(String, String)> = [("pcs", "home.w.pcs"), ("alts", "home.w.alts")]
+    let facts: Vec<(&'static str, u32, String, String)> = NOW
         .iter()
-        .filter_map(|(key, words)| community_sum(root, key).map(|n| (root.tr(words), crate::kit::thousands(n))))
+        .filter_map(|(key, words, mark, tone)| community_sum(root, key).map(|n| (*mark, *tone, root.tr(words), crate::kit::thousands(n))))
         .collect();
     // The panel's height: the hero takes what the blocks under it leave (their heads, 170 px and the page's foot),
     // so no empty band stands between the two.
@@ -1117,33 +1147,12 @@ fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
     let alone = facts.is_empty() && list.is_empty();
     let block = |head: String, body: AnyElement, foot: AnyElement| stage_block(head, body, Some(foot), alone);
     let wide = |b: Button| div().flex().flex_col().child(b);
-    // 1: the steps, numbered.
-    let steps = div().w_full().flex().flex_col().gap(px(10.)).children(["guide.add", "guide.game", "guide.play"].iter().enumerate().map(|(i, k)| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                div()
-                    .size(px(22.))
-                    .flex_none()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(if i == 0 { c(FACE) } else { c(LINE) })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(T_S))
-                    .font_features(tnum())
-                    .text_color(if i == 0 { c(FACE) } else { c(MUTED) })
-                    .child((i + 1).to_string()),
-            )
-            .child(div().min_w_0().truncate().text_size(px(T_M)).text_color(if i == 0 { c(TEXT) } else { c(TEXT_2) }).child(root.tr(k)))
+    // 1: the steps, in their order.
+    let steps = div().w_full().flex().flex_col().gap(px(8.)).children([("guide.add", "userPlus", FACE), ("guide.game", "gamepad", ONLINE), ("guide.play", "play", OK)].iter().enumerate().map(|(i, (k, mark, tone))| {
+        marked_line(tile(mark, *tone, 28.), div().truncate().when(i == 0, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(if i == 0 { c(TEXT) } else { c(TEXT_2) }).child(root.tr(k)), None)
     }));
-    // 2: Bloxkeep now, two figures.
-    // (Each in its half, its label on two lines where one is too long: side by side at their own widths the two
-    // labels ran into each other in a narrow block.)
-    let now = div().w_full().flex().gap(px(16.)).children(facts.iter().take(2).map(|(l, v)| figure(l.clone(), v.clone()).flex_1().min_w_0().items_center().text_center()));
+    // 2: Bloxkeep now, a line for each figure (side by side the two labels ran into each other in a narrow block).
+    let now = div().w_full().flex().flex_col().gap(px(12.)).children(facts.iter().map(|(mark, tone, l, v)| marked_line(tile_of(now_icon(mark, *tone, 21.), *tone, 40.), div().text_color(c(TEXT_2)).child(l.clone()), Some(v.clone()))));
     // 3: the top games, faces in a row with their names under, a third of the block each.
     let top = div().w_full().flex().justify_center().gap(px(8.)).children(list.iter().take(3).enumerate().map(|(i, x)| {
         let place = x.0;
@@ -1168,13 +1177,16 @@ fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
                 cx.notify();
             }))
     }));
-    let all_games = Button::new("home-w-c-games", root.tr("home.pickGame")).small().on_click(cx.listener(|r, _, _, cx| {
+    let all_games = Button::new("home-w-c-games", root.tr("home.pickGame")).icon("gamepad").small().on_click(cx.listener(|r, _, _, cx| {
         r.go(Page::Games);
         cx.notify();
     }));
-    // (Grey here: the yellow is the stage's Add account, the page's one main button.)
-    let add_more = Button::new("home-w-c-add", root.tr("acc.add")).icon("plus").small().on_click(cx.listener(|r, _, _, cx| r.add_account(cx)));
-    let stats = Button::new("home-w-c-stats", root.tr("home.w.seeStats")).small().on_click(cx.listener(|r, _, _, cx| {
+    // (Not Add account once more: it is right above. Those who come with their accounts in another manager start here.)
+    let bring = Button::new("home-w-c-ram", root.tr("first.byApp")).icon("download").small().tip(root.tr("start.ram")).on_click(cx.listener(|r, _, window, cx| {
+        crate::pages::import_vault::open_ram(r, window, cx);
+        cx.notify();
+    }));
+    let stats = Button::new("home-w-c-stats", root.tr("home.w.seeStats")).icon("trendUp").small().on_click(cx.listener(|r, _, _, cx| {
         r.go(Page::Stats);
         cx.notify();
     }));
@@ -1183,7 +1195,7 @@ fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
     // panel has none, and the words, the button and the blocks' heads stood on the bare picture (the shots of
     // every kind of theme, 2026-11-18; Sunset with that glass is the look a new Bloxkeep starts in). And it was
     // someone else's game standing in for Bloxkeep (the same day).
-    let add = Button::new("home-w-add", root.tr("acc.add")).icon("plus").primary().big().on_click(cx.listener(|r, _, _, cx| r.add_account(cx)));
+    let add = crate::pages::accounts::start::first_account(root, true, cx);
     div()
         .relative()
         .min_h(px(page_h))
@@ -1196,7 +1208,7 @@ fn welcome(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
                 .relative()
                 .px(px(48.))
                 .pb(px(36.))
-                .child(block(root.tr("guide.title"), steps.into_any_element(), wide(add_more).into_any_element()))
+                .child(block(root.tr("guide.title"), steps.into_any_element(), wide(bring).into_any_element()))
                 .when(!facts.is_empty(), |d| d.child(block(root.tr("home.w.now"), now.into_any_element(), wide(stats).into_any_element())))
                 .when(!list.is_empty(), |d| d.child(block(root.tr("home.w.top"), top.into_any_element(), wide(all_games).into_any_element()))),
         )
@@ -1589,9 +1601,9 @@ fn hero_h(root: &Root, width: f32) -> f32 {
 /// and a user had meant a picture of Bloxkeep's own), Bloxkeep's mark and name in capitals, what to do first, and
 /// Bloxkeep now in two figures (Nexus' figures under its buttons, dribbble.com/shots/27766654).
 fn bloxkeep_hero(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
-    let figures: Vec<Div> = [("pcs", "home.w.pcs"), ("alts", "home.w.alts")]
+    let figures: Vec<Div> = NOW
         .iter()
-        .filter_map(|(key, words)| community_sum(root, key).map(|n| figure(root.tr(words), crate::kit::thousands(n))))
+        .filter_map(|(key, words, mark, tone)| community_sum(root, key).map(|n| figure(mark, *tone, root.tr(words), crate::kit::thousands(n))))
         .collect();
     let pick = Button::new("stage-pick", root.tr("home.pickGame")).icon("gamepad").primary().big().on_click(cx.listener(|r, _, _, cx| {
         r.go(Page::Games);

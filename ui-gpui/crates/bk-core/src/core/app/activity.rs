@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::core::app::App;
+use crate::core::close_plan::{Cause, Why};
 use crate::core::app::controller::PendingLaunch;
 use crate::core::app::stats::same_stay;
 use crate::core::base::{Fail, Guid, Res, Stamp};
@@ -21,6 +22,7 @@ pub const ACTIVITY_PAGE: i64 = 100;
 /// The kinds of event the page filters by (see `activity_group`).
 pub const ACTIVITY_GROUPS: [&str; 5] = ["play", "drops", "schedule", "signin", "updates"];
 /// Not noted: a drop has entries of its own (disconnected, closed, rejoined); low-RAM warnings would bury the rest.
+/// (A drop's warning is noted: an account that stays out of its game, and why, is said by no other entry.)
 pub const NOT_NOTED: [&str; 3] = ["drop", "afk", "ram"];
 /// The placeholder for an account in an activity sentence (see `ActivityEntry::names`).
 pub const NAME_START: char = '\u{E000}';
@@ -32,6 +34,44 @@ pub struct ActivityState {
     pub activity_while_locked: RefCell<Vec<ActivityEntry>>,
     /// The Bloxkeep update last noted as ready to install, so each is noted once.
     pub update_noted: RefCell<Option<String>>,
+    /// Why the window that just ended did, from the scan that saw it end until its line is noted.
+    pub ended_for: RefCell<Option<(Guid, WhyEnded)>>,
+}
+
+/// What is known of why a window ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WhyEnded {
+    /// Bloxkeep closed it, for this.
+    Closed(Cause),
+    /// Roblox's own memory error.
+    Memory,
+    /// Nobody here closed it, and its log has no leave, drop or sign-out.
+    ByItself,
+}
+
+impl WhyEnded {
+    /// Its sentence; None: the plain "Roblox window closed." (or the planned restart's) is all there is to say.
+    pub fn words(self) -> Option<String> {
+        Some(match self {
+            WhyEnded::Memory => l::t("Roblox ran out of memory and crashed."),
+            WhyEnded::ByItself => l::t("The Roblox window closed; Bloxkeep didn't close it."),
+            WhyEnded::Closed(cause) => match cause {
+                Cause::User => l::t("Closed from Bloxkeep."),
+                Cause::Stop => l::t("Closed by its schedule."),
+                Cause::Switch => l::t("Closed to open the game or server you picked."),
+                Cause::UpdateReopen => l::t("Closed to update Roblox."),
+                Cause::Restart(Why::Heavy) => l::t("Closed to free the RAM it held, then opened again."),
+                Cause::Restart(Why::Hung) => l::t("Roblox had stopped responding, so Bloxkeep restarts it."),
+                Cause::Hop => l::t("Closed to switch server."),
+                Cause::RejoinNow | Cause::Drop(_) => l::t("Closed to rejoin the game."),
+                Cause::BotCheck => l::t("Closed to go back in after Roblox's human check."),
+                Cause::Macro => l::t("Closed by a macro, to rejoin."),
+                Cause::Leave => l::t("Closed after the account left its game."),
+                Cause::WrongAccount => l::t("Closed: Roblox had signed it in as another account."),
+                Cause::Restart(Why::Hours) | Cause::Untracked => return None,
+            },
+        })
+    }
 }
 
 /// \p{L}, \p{N} or '_': what the C# lookarounds `(?<![\p{L}\p{N}_])` / `(?![\p{L}\p{N}_])` keep a name apart from.
@@ -379,7 +419,7 @@ impl App {
 
     /// A notification's event (see Notify); a scheduled preset's names a preset, not an account.
     pub fn note_notified(&self, text: &str, kind: &str, type_: &str, account: Guid) {
-        if !NOT_NOTED.contains(&type_) {
+        if !NOT_NOTED.contains(&type_) || (type_ != "ram" && matches!(kind, "warn" | "error")) {
             let account = if self.find_account(account).is_some() { account } else { Guid::nil() };
             self.note_activity(type_, account, None, None, None, Some(text), Some(kind));
         }
@@ -396,7 +436,10 @@ impl App {
             "closed"
         };
         let place = last_log.and_then(|l| l.place_id).or_else(|| launch.target.as_ref().map(|t| t.place_id));
-        self.note_activity(kind, account_id, place, None, None, None, None);
+        let why = self.activity.ended_for.borrow_mut().take().filter(|(id, _)| *id == account_id).map(|(_, why)| why);
+        let text = why.filter(|_| kind != "closedByRoblox").and_then(WhyEnded::words);
+        let tone = matches!(why, Some(WhyEnded::Memory)).then_some("warn");
+        self.note_activity(kind, account_id, place, None, None, text.as_deref(), tone);
     }
 
     pub fn note_update_ready(&self) {
@@ -683,9 +726,9 @@ impl App {
             "restarted" => l::t("Closed for its preset's planned restart."),
             "reopened" => {
                 if !game.is_empty() {
-                    l::f("Opened again after its planned restart, to play {0}.", &[&game])
+                    l::f("Opened again, to play {0}.", &[&game])
                 } else {
-                    l::t("Opened again after its planned restart.")
+                    l::t("Opened again.")
                 }
             }
             "joined" => l::f("Joined {0}.", &[&game]),

@@ -288,7 +288,7 @@ impl Root {
     /// Before each frame of the pills: the song's words go with the song. How much longer they make its two cards, in a
     /// window with `room` for the one carried off to grow.
     pub(super) fn follow_song_words(&mut self, song: Option<&Playing>, room: f32, scale: f32) -> [f32; 2] {
-        let (open, gone) = (self.fly.shows(Pill::Music), self.fly.at_rest(Pill::Music));
+        let (open, gone) = (self.fly.shows(Pill::Music) && !self.fly.at_rest(Pill::Music), self.fly.at_rest(Pill::Music));
         let w = &mut self.fly.words;
         w.full = [MORE[0].min(room), MORE[1]];
         w.follow(song, open, gone);

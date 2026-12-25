@@ -134,7 +134,7 @@ impl Glassy {
             light,
             day: if crate::theme::light() { 1. } else { 0. },
             glass: 1.,
-            seen: 1.,
+            ..Default::default()
         };
         // BLOXKEEP_SHOT_SOLID: as before there was glass, to measure what it costs.
         #[cfg(feature = "shot")]
@@ -185,7 +185,7 @@ pub fn smoke_drop(radius: f32, tail: (f32, f32), lift: f32) -> AnyElement {
             light: 0.,
             day: 0.,
             glass: 2.,
-            seen: 1.,
+            ..Default::default()
         };
         window.paint_drop(b.dilate(px(18. + far)), look)
     })
@@ -202,7 +202,7 @@ pub fn paint_lens(b: Bounds<Pixels>, show: f32, window: &mut Window) {
         return;
     }
     let at = [f32::from(b.center().x), f32::from(b.center().y)];
-    let look = DropLook { at, half_size: [hw, hh], rest_at: at, rest_half: [0.01, 0.01], tint: [0., 0., 0., show.min(1.)], radius: hw.min(hh), neck: 0., unit: 1., open: 1., off: 0.3 * show.min(1.), light: 0., day: 0., glass: 3., seen: 1. };
+    let look = DropLook { at, half_size: [hw, hh], rest_at: at, rest_half: [0.01, 0.01], tint: [0., 0., 0., show.min(1.)], radius: hw.min(hh), neck: 0., unit: 1., open: 1., off: 0.3 * show.min(1.), light: 0., day: 0., glass: 3., ..Default::default() };
     window.paint_drop(b.dilate(px(12.)), look)
 }
 
@@ -796,11 +796,19 @@ pub struct IconButton {
     round: bool,
     off: bool,
     busy: bool,
+    /// What its icon moves for, and how (icon_play.rs).
+    plays: Option<(SharedString, crate::icon_play::Move)>,
     tip: Option<SharedString>,
     on_click: Option<Click>,
 }
 
 impl IconButton {
+    /// Its icon moves so when `name` happens (icon_play::start).
+    pub fn plays(mut self, name: impl Into<SharedString>, m: crate::icon_play::Move) -> Self {
+        self.plays = Some((name.into(), m));
+        self
+    }
+
     /// No tip while `open` (its menu is open: the tip would sit over the menu).
     pub fn when_open_no_tip(self, open: bool) -> Self {
         if open { self.no_tip() } else { self }
@@ -826,6 +834,7 @@ impl IconButton {
             round: false,
             off: false,
             busy: false,
+            plays: None,
             tip: None,
             on_click: None,
         }
@@ -947,7 +956,12 @@ impl RenderOnce for IconButton {
             })
             .map(|d| {
                 let size = (self.size * 0.48).round().min(20.);
-                if self.busy { d.child(spinner(size, fg)) } else { d.child(icon2(self.icon, size, fg, if self.selected { c(FACE) } else { fg })) }
+                let accent = if self.selected { c(FACE) } else { fg };
+                match self.plays {
+                    _ if self.busy => d.child(spinner(size, fg)),
+                    Some((name, m)) if rich() => d.child(crate::icon_play::icon(name, m, size, fg, accent)),
+                    _ => d.child(icon2(self.icon, size, fg, accent)),
+                }
             })
             .when(live, |d| sense(d, &st).cursor_pointer());
         // (Its press is its own, as a Button's: not also one on the picture or card under it.)
@@ -1659,6 +1673,16 @@ pub fn block_edge() -> Vec<BoxShadow> {
         BoxShadow { color: hsla(0., 0., 0., 0.34), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false },
         BoxShadow { color: hsla(0., 0., 1., 0.05), offset: point(px(0.), px(1.)), blur_radius: px(0.), spread_radius: px(0.), inset: true },
     ]
+}
+
+/// The row of buttons a form ends with (Delete, Cancel, Save), standing still under it: a strip along the panel's
+/// foot; with the picture behind the page a bar of its own, as the picked accounts' is (words straight on the picture
+/// couldn't be read there).
+pub fn form_foot() -> Div {
+    if crate::theme::glass_blocks() {
+        return div().flex_none().mx(px(PAGE_X - 8.)).mt(px(8.)).mb(px(10.)).px(px(12.)).py(px(9.)).rounded(px(R_L)).bg(c(RAISED)).border_1().border_color(c(LINE));
+    }
+    div().flex_none().px(px(PAGE_X)).py(px(14.)).border_t_1().border_color(c(LINE)).bg(ca(TEXT, 0.035))
 }
 
 /// A card on a panel: barely lighter, with a hairline. Every page's cards are this one.
@@ -2948,6 +2972,61 @@ pub fn folded(text: &str) -> String {
         .flat_map(char::to_lowercase)
         .map(|ch| if ch.is_ascii() { ch } else { GROUPS.iter().find(|(from, _)| from.contains(ch)).map_or(ch, |(_, to)| *to) })
         .collect()
+}
+
+/// `folded` with every mark a space, so "anti afk" finds "Anti-AFK" and "@name" its name.
+pub fn plain(text: &str) -> String {
+    folded(text).chars().map(|ch| if ch.is_whitespace() || ch.is_ascii_punctuation() || "–—…“”‘’·、。「」".contains(ch) { ' ' } else { ch }).collect()
+}
+
+/// The words of a search, each looked for by itself (`has_words`).
+pub fn search_words(q: &str) -> Vec<String> {
+    plain(q).split_whitespace().map(str::to_string).collect()
+}
+
+/// Words said around what is looked for ("đổi ngôn ngữ", "turn off sound"): left out when the search with them finds
+/// nothing. None when there are no such words, or nothing else.
+pub fn looser(words: &[String]) -> Option<Vec<String>> {
+    const AROUND: [&str; 26] = [
+        "doi", "bat", "tat", "chinh", "sua", "dat", "chon", "mo", "xem", "cach", "cai", "lam", "sao", "o", "dau", "change", "set", "turn", "on", "off", "enable", "disable", "how", "to", "the", "my",
+    ];
+    let rest: Vec<String> = words.iter().filter(|w| !AROUND.contains(&w.as_str())).cloned().collect();
+    (!rest.is_empty() && rest.len() < words.len()).then_some(rest)
+}
+
+/// Whether each of `words` is in `text` (made `plain`): a short one only where a word starts, so "ram" isn't in "program".
+pub fn has_words(words: &[String], text: &str) -> bool {
+    words.iter().all(|w| {
+        if w.len() >= 4 || !w.is_ascii() {
+            return text.contains(w.as_str());
+        }
+        text.match_indices(w.as_str()).any(|(i, _)| i == 0 || text.as_bytes()[i - 1] == b' ')
+    })
+}
+
+#[cfg(test)]
+mod search_words_tests {
+    use super::{has_words, looser, plain, search_words};
+
+    #[test]
+    fn found_word_by_word() {
+        let has = |q: &str, text: &str| has_words(&search_words(q), &plain(text));
+        assert!(has("anti afk", "Chống AFK Anti-AFK"));
+        assert!(has("file lỗi", "Nhật ký lỗi file lỗi"));
+        assert!(has("fps", "Giới hạn FPS"));
+        assert!(has("rejoin auto", "Auto-rejoin"));
+        assert!(!has("ram", "Program"));
+        assert!(!has("nền tối", "Màu nền"));
+    }
+
+    #[test]
+    fn the_words_around_are_left_out() {
+        let q = search_words("đổi ngôn ngữ");
+        assert!(!has_words(&q, &plain("Ngôn ngữ")));
+        assert!(has_words(&looser(&q).unwrap(), &plain("Ngôn ngữ")));
+        assert_eq!(looser(&search_words("tắt")), None);
+        assert_eq!(looser(&search_words("dọn ram")), None);
+    }
 }
 
 #[cfg(test)]

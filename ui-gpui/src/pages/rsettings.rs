@@ -1172,7 +1172,7 @@ fn nav(root: &Root, compact: bool, width: f32, cx: &mut Context<Root>) -> AnyEle
             .flex()
             .flex_col()
             .pl(px(PAGE_X))
-            .pb(px(16.))
+            .pb(px(16. + crate::scrolled::foot()))
             .child(crate::kit::block_of(R_L, ca(GROUND, 0.34)).min_h_0().flex().flex_col().overflow_hidden().pt(px(12.)).child(div().id("rs-nav").min_h_0().overflow_y_scroll().child(list)))
             .into_any_element()
     } else {

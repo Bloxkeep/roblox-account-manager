@@ -31,6 +31,8 @@ pub struct Data {
 }
 
 const KEPT: &str = "firstRun";
+/// Left on the account step with no account: nothing more is asked until one is added.
+const LATER: &str = "later";
 
 /// What the step depends on.
 struct Now<'a> {
@@ -51,12 +53,16 @@ fn which(n: Now) -> Option<Stage> {
     if !n.vault {
         return match n.kept {
             // (Been through, and the vault taken off this PC since: the plain form.)
-            Some("done") => None,
+            Some("done" | LATER | "ready") => None,
             Some("look") => Some(Stage::Look),
             Some("password") => Some(Stage::Password),
             None if n.multi_only => Some(Stage::Password),
             _ => Some(Stage::Hello),
         };
+    }
+    // Left without an account: the last step came with the first one (`settle`).
+    if n.kept == Some("ready") {
+        return (n.accounts && !n.locked).then_some(Stage::Ready);
     }
     // (Only after a vault made here: one restored, or from before these steps, never comes by.)
     if n.locked || n.kept != Some("account") {
@@ -127,6 +133,13 @@ fn note(what: &str) {
 
 /// What a step needs, asked when Root changes: the phone's code while its step is up, the pictures of the last one.
 pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    use gpui_kit::component::WindowExt as _;
+    if !r.accounts().is_empty() && !r.locked() && !window.has_active_dialog(cx) && crate::prefs::get(KEPT).as_ref().and_then(|v| v.as_str()) == Some(LATER) {
+        // The first account, added after all: the last step (a game to try, what to turn on) shows now. Not over what
+        // the account was added for: a game's page about to be played, a preset being made.
+        go(if matches!(r.page, super::Page::Home | super::Page::Accounts) { "ready" } else { "done" });
+        note("first account, after Later");
+    }
     let at = if up(r) { stage(r) } else { None };
     if !r.accounts().is_empty() {
         r.first.got = false;
@@ -552,10 +565,11 @@ fn account(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> Div {
             )
     }));
     let way = |id: &'static str, mark: &'static str, label: String, tip: String, cx: &mut Context<Root>| {
-        Button::new(id, label).icon(mark).tip(tip).on_click(cx.listener(move |r, _, window, cx| {
+        Button::new(id, label).icon(mark).wide().tip(tip).on_click(cx.listener(move |r, _, window, cx| {
             match id {
                 "first-pw" => super::password::open_as(r, quick::is_vng(r), "", window, cx),
                 "first-web" => r.add_browser(cx),
+                "first-new" => r.add_browser_as(true, cx),
                 _ => super::import_vault::open_ram(r, window, cx),
             }
             cx.notify();
@@ -567,14 +581,23 @@ fn account(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> Div {
         .gap(px(10.))
         .child(div().text_size(px(T_M)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(root.tr("start.more").trim_end_matches([':', '：']).to_string()))
         .child(
+            // (Two by two, one width: the last one stood alone on a line of its own.)
             div()
+                .max_w(px(420.))
                 .flex()
-                .flex_wrap()
                 .gap(px(10.))
                 .child(way("first-pw", "key", root.tr("first.byPw"), root.tr("start.pwSub"), cx))
                 // (Roblox VNG has no roblox.com sign-in.)
-                .when(!vng, |d| d.child(way("first-web", "globe", root.tr("first.byWeb"), root.tr("start.browserSub"), cx)))
-                .child(way("first-ram", "download", root.tr("first.byApp"), root.tr("start.ram"), cx)),
+                .when(!vng, |d| d.child(way("first-web", "globe", root.tr("first.byWeb"), root.tr("start.browserSub"), cx))),
+        )
+        .child(
+            div()
+                .max_w(px(420.))
+                .flex()
+                .gap(px(10.))
+                .child(way("first-ram", "download", root.tr("first.byApp"), root.tr("start.ram"), cx))
+                // (No Roblox account at all: made here.)
+                .when(!vng, |d| d.child(way("first-new", "userPlus", root.tr("pw.create"), root.tr("pw.createTip"), cx))),
         );
     let roomy = wide(window);
     let low = low(window);
@@ -599,10 +622,13 @@ fn account(root: &Root, window: &mut Window, cx: &mut Context<Root>) -> Div {
     div().flex().flex_col().child(body).child(foot(
         None,
         vec![
+            on_scene(div().text_size(px(T_M)).text_color(ca(TEXT, 0.86)).child(root.tr("first.laterSub"))).into_any_element(),
             link("first-later", root.tr("upd.later"))
                 .on_click(cx.listener(|_, _, _, cx| {
                     note("no account yet");
-                    go("done");
+                    // (Home doesn't start asking again in its own steps: this was "later" already.)
+                    home::finish_setup();
+                    go(LATER);
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -734,6 +760,19 @@ mod tests {
         assert_eq!(at(true, false, false, Some("account")), Some(Stage::Account));
         assert_eq!(at(true, false, true, Some("account")), Some(Stage::Ready));
         assert_eq!(at(true, false, true, Some("done")), None);
+    }
+
+    #[test]
+    fn later_asks_nothing_until_the_first_account() {
+        assert_eq!(at(true, false, false, Some("later")), None);
+        assert_eq!(at(true, true, false, Some("later")), None);
+        // The first account came: the last step, once unlocked; not without one (it was removed again).
+        assert_eq!(at(true, false, true, Some("ready")), Some(Stage::Ready));
+        assert_eq!(at(true, true, true, Some("ready")), None);
+        assert_eq!(at(true, false, false, Some("ready")), None);
+        // The vault taken off this PC afterwards.
+        assert_eq!(at(false, true, false, Some("later")), None);
+        assert_eq!(at(false, true, false, Some("ready")), None);
     }
 
     #[test]

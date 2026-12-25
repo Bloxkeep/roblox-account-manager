@@ -12,6 +12,7 @@ pub mod farm;
 pub mod release_notes;
 pub mod farm_hub;
 pub mod find;
+mod ghost;
 pub mod first;
 pub mod avatar;
 pub mod friends;

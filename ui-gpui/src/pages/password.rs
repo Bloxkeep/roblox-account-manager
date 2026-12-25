@@ -191,6 +191,7 @@ fn handle(r: &mut Root, state: LoginState, window: &mut Window, cx: &mut Context
         LoginState::Added { added } => {
             let key = if added.merged { "t.merged" } else { "t.added" };
             r.toast = Some((r.i18n.tv(key, &[("name", &added.label)]), "ok".into()));
+            r.launch_signed(&added.id.to_string());
             r.pwl.added.push((added.id.to_string(), added.label));
             reset_two(r, window, cx);
             r.pl_user.update(cx, |st, cx| st.set_value("", window, cx));
@@ -355,6 +356,7 @@ fn way(r: &mut Root, name: &'static str, window: &mut Window, cx: &mut Context<R
         "phone" => crate::pages::quick::open(r, vng, window, cx),
         "cookie" => crate::pages::account_form::open(r, None, window, cx),
         "vault" => crate::pages::import_vault::open(r, window, cx),
+        "ram" => crate::pages::import_vault::open_ram(r, window, cx),
         _ => {}
     }
 }
@@ -463,7 +465,8 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().text_size(px(T_M)).line_height(px(20.)).text_color(c(TEXT_2)).text_center().child(text))
         };
-        let mut body = div().flex().flex_col().gap(px(14.));
+        // (The first step has the most in it: closer together, all of it fits in a window at its usual height.)
+        let mut body = div().flex().flex_col().gap(px(if p.step == Step::Login { 10. } else { 14. }));
         match p.step {
             Step::Captcha | Step::Finish => {
                 let captcha = p.step == Step::Captcha;
@@ -653,9 +656,9 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 // (Two even columns of flat blocks, each with its icon, so the four ways line up instead of ragged pills.)
                 let mut ways = div().w_full().flex().flex_col().gap(px(8.));
                 let offered: Vec<(&'static str, &'static str, &'static str)> = if p.vng {
-                    vec![("cookie", "pw.cookie", "cookie"), ("vault", "pw.vault", "folder")]
+                    vec![("cookie", "pw.cookie", "cookie"), ("vault", "pw.vault", "folder"), ("ram", "m.importRam", "download")]
                 } else {
-                    vec![("browser", "pw.withBrowser", "globe"), ("create", "pw.create", "userPlus"), ("cookie", "pw.cookie", "cookie"), ("vault", "pw.vault", "folder")]
+                    vec![("browser", "pw.withBrowser", "globe"), ("create", "pw.create", "userPlus"), ("cookie", "pw.cookie", "cookie"), ("vault", "pw.vault", "folder"), ("ram", "m.importRam", "download")]
                 };
                 for pair in offered.chunks(2) {
                     let mut line = div().w_full().flex().gap(px(8.));
@@ -677,7 +680,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                                 .gap(px(8.))
                                 .cursor_pointer()
                                 .child(icon(ic, 15., c(TEXT_2)))
-                                .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(17.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(r.tr(key)))
+                                .child(div().flex_1().min_w_0().text_size(px(T_M)).line_height(px(17.)).font_weight(FontWeight::MEDIUM).text_color(c(TEXT)).child(r.tr(key).trim_end_matches('…').to_string()))
                                 .on_click(move |_, w, cx| {
                                     let _ = this.update(cx, |r, cx| way(r, name, w, cx));
                                 }),

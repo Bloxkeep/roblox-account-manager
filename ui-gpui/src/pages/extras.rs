@@ -116,6 +116,26 @@ fn look(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     .detach();
 }
 
+/// The box from a notice of something failed: what the notice said is in it already (it is gone from the screen by
+/// then), without the accounts' names, and the person adds to it or just sends it.
+pub fn open_feedback_about(r: &mut Root, said: &str, window: &mut Window, cx: &mut Context<Root>) {
+    open_feedback(r, window, cx);
+    if !said.trim().is_empty() {
+        let text = format!("“{}”\n", nameless(r.accounts(), said.trim()));
+        // (Put in, not set: the caret stands after it, where the rest is to be typed.)
+        r.fb_text.update(cx, |st, cx| st.insert(text, window, cx));
+    }
+}
+
+/// `text` with every name of the accounts here taken out ("…").
+fn nameless(accounts: &[bk_base::state::AccountDto], text: &str) -> String {
+    let mut names: Vec<&str> = accounts.iter().flat_map(|a| crate::pages::accounts::real(a).into_iter().chain([a.label.as_str(), a.username.as_str()])).filter(|n| n.chars().count() > 2).collect();
+    // (The longest first: "Farm 10" before the "Farm 1" in it.)
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    names.dedup();
+    names.into_iter().fold(text.to_string(), |t, n| t.replace(n, "…"))
+}
+
 pub fn open_feedback(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.extras = Data { fb_open: true, log: true, shown: r.extras.shown, ..Default::default() };
     let hint = r.tr("fb.textPh");
@@ -718,4 +738,18 @@ pub fn whats_new(r: &mut Root, releases: Vec<ReleaseDto>, window: &mut Window, c
                 .child(div().flex_1())
                 .child(Button::new("wn-ok", r.tr("wn.ok")).primary().on_click(|_, w, cx| w.close_dialog(cx))))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nameless;
+    use bk_base::state::AccountDto;
+
+    #[test]
+    fn a_report_leaves_the_accounts_names_out() {
+        let of = |label: &str, username: &str| AccountDto { label: label.into(), username: username.into(), ..Default::default() };
+        let all = [of("Farm 1", "pixel_01"), of("Farm 10", "pixel_010"), of("A", "")];
+        assert_eq!(nameless(&all, "Farm 10 (@pixel_010): A server is full"), "… (@…): A server is full");
+        assert_eq!(nameless(&[], "Roblox didn't answer"), "Roblox didn't answer");
+    }
 }

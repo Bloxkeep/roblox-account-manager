@@ -119,7 +119,7 @@ enum Run {
     Lock,
     Go(Page),
     Auto(pages::auto::Tab),
-    Activity,
+    Stats(pages::stats::Tab),
     Panel(String, bool),
     Preset(String),
     Game(i64),
@@ -129,9 +129,12 @@ enum Run {
     Play(String),
     Edit(String),
     Settings(Part),
+    /// One setting, by its name in that part.
+    Setting(Part, String),
     Person(i64),
 }
 
+#[derive(Clone)]
 struct Entry {
     kind: Kind,
     text: String,
@@ -143,16 +146,19 @@ struct Entry {
     text_f: String,
     hint_f: String,
     keys_f: Vec<String>,
+    /// All of them together, their marks spaces: a search of several words may have each in another.
+    all_p: String,
 }
 
 fn entry(kind: Kind, lead: Lead, text: String, hint: String, keys: &[&str], run: Run) -> Entry {
-    Entry { kind, text_f: folded(&text), hint_f: folded(&hint), keys_f: keys.iter().filter(|k| !k.is_empty()).map(|k| folded(k)).collect(), text, hint, lead, run, alts: Vec::new() }
+    let all_p = plain(&format!("{text} {hint} {}", keys.join(" ")));
+    Entry { kind, all_p, text_f: folded(&text), hint_f: folded(&hint), keys_f: keys.iter().filter(|k| !k.is_empty()).map(|k| folded(k)).collect(), text, hint, lead, run, alts: Vec::new() }
 }
 
 #[derive(Default)]
 pub struct Data {
-    /// What Settings' parts are found by besides their names (`read_settings`); none until read.
-    set_keys: Option<Vec<(Part, Vec<String>)>>,
+    /// The settings themselves are listed too (`read_settings`).
+    set_read: bool,
     pub open: bool,
     seq: u32,
     _input: Option<Entity<InputState>>,
@@ -239,26 +245,34 @@ fn requery(p: &mut Data, query: &str) {
         ((0..p.entries.len().min(MAX)).collect(), p.entries.len().saturating_sub(MAX))
     } else {
         let qc: Vec<char> = q.chars().collect();
+        // Word by word, wherever each stands ("anti afk", "tắt tiếng"); after the closer matches, and last without the
+        // words said around it ("đổi ngôn ngữ").
+        let words = search_words(&q);
+        let loose = looser(&words);
+        let by_words = |e: &Entry| {
+            if words.len() > 1 && has_words(&words, &e.all_p) {
+                return if has_words(&words, &plain(&e.text)) { 500 } else { 340 };
+            }
+            match &loose {
+                Some(w) if has_words(w, &e.all_p) => if has_words(w, &plain(&e.text)) { 330 } else { 60 },
+                _ => -1,
+            }
+        };
         let mut hits: Vec<(i32, usize)> = p
             .entries
             .iter()
             .enumerate()
             .map(|(i, e)| {
                 let by_text = score(&q, &qc, &e.text_f);
-                let rows: &[String] = match (&e.run, &p.set_keys) {
-                    (Run::Settings(part), Some(all)) => all.iter().find(|(of, _)| of == part).map_or(&[], |(_, w)| w),
-                    _ => &[],
-                };
                 let by_other = std::iter::once(&e.hint_f)
                     .chain(e.keys_f.iter())
-                    .chain(rows)
                     .map(|k| {
                         let s = score(&q, &qc, k);
                         if s >= 500 { s - 300 } else { -1 }
                     })
                     .max()
                     .unwrap_or(-1);
-                (by_text.max(by_other), i)
+                (by_text.max(by_other).max(by_words(e)), i)
             })
             .filter(|(s, _)| *s > 0)
             .collect();
@@ -310,6 +324,9 @@ fn build(r: &Root, cx: &App) -> Vec<Entry> {
     let a = |icon: &'static str, key: &str, keys: &[&str], run: Run| entry(Kind::Action, Lead::Icon(icon), r.tr(key), String::new(), keys, run);
     // The app's own actions, as its menus and buttons have them; "off" ones (nothing to act on) aren't offered.
     let mut out = vec![a("userGo", "jp.button", &["follow", "player", "username", "server"], Run::Join), a("userPlus", "acc.add", &["sign in", "login", "cookie"], Run::Add)];
+    if accounts.is_empty() {
+        out.swap(0, 1);
+    }
     if !accounts.is_empty() && !r.state.checking {
         out.push(a("shieldCheck", "m.checkAll", &[], Run::CheckAll));
     }
@@ -357,7 +374,9 @@ fn build(r: &Root, cx: &App) -> Vec<Entry> {
         t("trendUp", "nav.farm", &["gems", "farm", "stats"], Run::Go(Page::Farm)),
         t("search", "nav.find", &["items", "find", "bag", "inventory", "pets"], Run::Go(Page::Find)),
         t("sliders", "nav.settings", &[], Run::Go(Page::Settings)),
-        t("history", "alog.title", &["log", "history", "events"], Run::Activity),
+        t("history", "alog.title", &["log, history, events, nhật ký, lịch sử, vì sao văng, bị kick, bị đóng, why closed, kicked, disconnect"], Run::Stats(pages::stats::Tab::Activity)),
+        t("code", "con.title", &["console, log, error.log, lỗi, file lỗi, nhật ký, văng, kick, crash, error, bug"], Run::Stats(pages::stats::Tab::Console)),
+        t("globe", "nw.tab", &["network, mạng, ping, lag, wifi, internet, speed, tốc độ mạng"], Run::Stats(pages::stats::Tab::Network)),
     ]);
 
     // The presets that have accounts to open.
@@ -430,7 +449,6 @@ fn build(r: &Root, cx: &App) -> Vec<Entry> {
 
     // Settings' parts.
     for part in Part::ALL {
-        // (Its rows' names, which it is found by too, are read apart: `read_settings`.)
         out.push(entry(Kind::Setting, Lead::Icon(part.icon()), r.tr(part.title()), String::new(), &[], Run::Settings(part)));
     }
     out
@@ -509,8 +527,8 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.auto.tab = tab;
             r.go(Page::Auto);
         }
-        Run::Activity => {
-            r.stats.tab = pages::stats::Tab::Activity;
+        Run::Stats(tab) => {
+            r.stats.tab = tab;
             r.go(Page::Stats);
         }
         Run::Panel(id, up) => r.send(if up { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }),
@@ -538,6 +556,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.set_q.update(cx, |st, cx| st.set_value("", window, cx));
             r.go(Page::Settings);
         }
+        Run::Setting(part, name) => pages::settings::show_row(r, part, &name, window, cx),
     }
     cx.notify();
 }
@@ -606,7 +625,7 @@ fn ask_people(r: &mut Root, q: String, cx: &mut Context<Root>) {
             let mut all: Vec<Entry> = Vec::new();
             let base = r.palette.base.clone();
             for e in base.iter() {
-                all.push(Entry { kind: e.kind, text: e.text.clone(), hint: e.hint.clone(), lead: e.lead.clone(), run: e.run.clone(), alts: e.alts.clone(), text_f: e.text_f.clone(), hint_f: e.hint_f.clone(), keys_f: e.keys_f.clone() });
+                all.push(e.clone());
             }
             for p in &found {
                 let lead = if p.face.is_empty() { Lead::Icon("user") } else { Lead::Pic(p.face.clone()) };
@@ -902,20 +921,42 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
         let _ = this.update(cx, |r, cx| {
-            if r.palette.open && r.palette.seq == seq {
-                read_settings(r, cx);
+            // (Nothing is typed yet, or they would have been read: the list goes on where it is.)
+            if r.palette.open && r.palette.seq == seq && read_settings(r, cx) {
+                let p = &mut r.palette;
+                let (index, at) = (p.index, p.scroll.offset());
+                requery(p, "");
+                p.index = index;
+                p.scroll.set_offset(at);
+                cx.notify();
             }
         });
     })
     .detach();
 }
 
-/// The names of the rows in each of Settings' parts, for a search to find the part by: read once for each opening.
-fn read_settings(r: &mut Root, cx: &mut Context<Root>) {
-    if r.palette.set_keys.is_none() {
-        let words = crate::pages::settings::part_words(r, cx);
-        r.palette.set_keys = Some(words.into_iter().map(|(p, w)| (p, w.iter().map(|w| folded(w)).collect())).collect());
+/// Settings' parts found by their groups' words, and each setting in them listed, which it goes to: read once for each
+/// opening. The entries there already keep their places. False: they were read before.
+fn read_settings(r: &mut Root, cx: &mut Context<Root>) -> bool {
+    if std::mem::replace(&mut r.palette.set_read, true) {
+        return false;
     }
+    let all = crate::pages::settings::part_words(r, cx);
+    let mut out: Vec<Entry> = r.palette.base.iter().cloned().collect();
+    for (part, words) in &all {
+        // (What has a name is listed by itself below: here only the groups'.)
+        let keys: Vec<&str> = words.iter().filter(|(name, _)| name.is_empty()).map(|(_, w)| w.as_str()).collect();
+        if let Some(e) = out.iter_mut().find(|e| matches!(e.run, Run::Settings(p) if p == *part)) {
+            *e = entry(Kind::Setting, e.lead.clone(), e.text.clone(), String::new(), &keys, Run::Settings(*part));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (name, also) in words.iter().filter(|(name, _)| !name.is_empty() && seen.insert(name.as_str())) {
+            out.push(entry(Kind::Setting, Lead::Icon(part.icon()), name.clone(), r.tr(part.title()), &[also], Run::Setting(*part, name.clone())));
+        }
+    }
+    r.palette.base = Rc::new(out);
+    r.palette.entries = r.palette.base.clone();
+    true
 }
 
 /// The square an icon or a game's picture sits in.

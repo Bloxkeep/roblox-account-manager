@@ -416,6 +416,7 @@ impl App {
             let in_order = self.controller.logs.borrow().closed_in_order_at(info.0).is_some() || children_of(info.0).iter().any(|c| trays.contains(c));
             let closed_by_roblox = self.check_closed_by_roblox(id, info.0, info.1.started_at.get(), now, in_order, &children_of);
             // What follows its end, once (its close's record goes): closed for good, a rejoin, a reopen, or nobody's close.
+            let closed_for = self.close_desk.closing_of(info.0).map(|c| c.cause);
             let mut end = self.close_ended(id, info.0, log.as_ref());
             // Roblox's client refused its sign-in ticket and quit (leaving a tray copy, as a close by the person does):
             // opened once more with a new ticket, or said (sign_in_refused).
@@ -511,6 +512,13 @@ impl App {
                         ));
                     });
                 }
+                let said_so = log.as_ref().is_some_and(|l| matches!(l.status.as_str(), "left" | "disconnected" | "signedout"));
+                *self.activity.ended_for.borrow_mut() = match closed_for {
+                    _ if memory_error => Some((id, super::activity::WhyEnded::Memory)),
+                    Some(cause) => Some((id, super::activity::WhyEnded::Closed(cause))),
+                    None if !said_so => Some((id, super::activity::WhyEnded::ByItself)),
+                    None => None,
+                };
                 self.on_session_ended(id, &info.1, log, end);
             }
             changed = true;

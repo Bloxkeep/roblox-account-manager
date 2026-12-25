@@ -135,6 +135,8 @@
     accounts[6].group = tx('AVeryLongTestingGroupNameWithNoBreaksAtAll', 'Nhóm thử nghiệm với tên rất dài không ngắt'); accounts[6].username = 'noavatar_user_noavatar_user';
   }
   // ?robuxwait=1: right after unlocking, the Robux not answered yet (each signed-in card keeps the number's place).
+  // Every account signed out (a page that needs one asks for a sign-in, not for another account).
+  if (params.has('allout')) accounts.forEach(a => { a.cookieValid = false; a.state = 'idle'; delete a.session; delete a.presence; });
   if (params.has('robuxwait')) accounts.forEach(a => { if (a.cookieValid && !a.banned) { delete a.robux; a.robuxWait = true; } });
   // ?autolock=15: Bloxkeep behind its lock screen after a while without use (the vault open behind it);
   // ?autolockin=1500: the same, coming up 1.5 s after the page opens (as if the PC went unused meanwhile).
@@ -247,8 +249,9 @@
   // board (?board&noalts: on it by name, no account running; ?fewalts: a board of a few alts each); ?noradar: no radar line. With the count off, the same sums
   // without this PC (communityNow).
   let boardName = params.has('board') ? 'Máy farm của Minh' : null;
+  let grown = 0; // (?later: the figures after it)
   const community = () => ({
-    pcs: 71, alts: 1384,
+    pcs: 71 + grown, alts: 1384 + grown * 12,
     games: [{ game: 994732206, name: 'Blox Fruits', place: 2753915549, pcs: 23 }, { game: 6504986360, name: 'Grow a Garden', place: 126884695634066, pcs: 11 },
       { game: 5750914919, name: 'Fisch', place: 16732694052, pcs: 7 }, { game: 1650291138, name: 'Grand Piece Online', place: 1730877806, pcs: 5 },
       { game: 1511883870, name: 'Shindo Life', place: 4616652839, pcs: 4 }],
@@ -698,6 +701,18 @@
       // ?settled=1: the app says it has settled (it does a moment after the loading screen), so the tabs not opened yet
       // get ready (Tests/ui settled-ready). Not otherwise: the commands it brings would land in every scenario.
       if (params.has('settled')) setTimeout(() => !locked && emit('settled', null), 300);
+      // ?later=<ms>: after that long, what the app's icons move for all happens at once: an account more, a window
+      // closed, a preset under way, Multi-Roblox on, more PCs and accounts playing, news unread.
+      if (params.has('later')) setTimeout(() => {
+        const open = accounts.find(x => x.state === 'running');
+        accounts = accounts.map(x => x === open ? { ...x, state: 'idle' } : x);
+        if (accounts.length) accounts.push({ ...accounts[accounts.length - 1], id: id(990), userId: 5140000990, username: 'new_alt', displayName: 'New', alias: '', state: 'idle' });
+        settings.presets = settings.presets.map((p, i) => i ? p : { ...p, running: 2 });
+        multi = { ...multi, enabled: true, armed: true };
+        grown = 1;
+        for (const g of feedPrefs.follow) feedPrefs.read[g] = 0;
+        push();
+      }, +params.get('later') || 1500);
       setInterval(() => !locked && emit('metrics', metrics()), 1500);
       // ?stateevery=MS: the state goes out again every MS, as the app sends it when something in it changed:
       // &statekind=acc (the default) one account's Roblox status flips between online and offline, =setting a
@@ -1449,7 +1464,7 @@
           if (step === 'linked') return { status: 'linked', name: 'PhoneUser', picture: null };
           if (step === 'added') {
             const n = accounts.length + 1;
-            const acc = { id: `ql${n}`, userId: 5150000000 + n, username: `PhoneUser${n}`, displayName: `PhoneUser${n}`, alias: '', label: `PhoneUser${n}`, group: '', note: '',
+            const acc = { id: id(90 + n), userId: 5150000000 + n, username: `PhoneUser${n}`, displayName: `PhoneUser${n}`, alias: '', label: `PhoneUser${n}`, group: '', note: '',
               realm: '', hasPassword: false, cookieValid: true, lastUsed: null, avatarUrl: null, state: 'idle', presence: null, session: null };
             accounts.push(acc);
             push();

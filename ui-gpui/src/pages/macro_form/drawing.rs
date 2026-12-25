@@ -2590,13 +2590,7 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         let area = x == "areaName";
         Button::new("mf-fix-name", t("macro.fix.name")).small().on_click(cx.listener(move |r, _, window, cx| fix_name(r, area, window, cx)))
     });
-    let foot = div()
-        .flex_none()
-        .px(px(SIDE))
-        .py(px(14.))
-        .border_t_1()
-        .border_color(c(LINE))
-        .bg(ca(TEXT, 0.035))
+    let foot = crate::kit::form_foot()
         .flex()
         .items_center()
         .gap(px(10.))
@@ -2628,6 +2622,8 @@ pub fn form(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     div()
         .id("mf-form")
         .size_full()
+        // (Its buttons stand over the status bar's pills.)
+        .pb(px(crate::scrolled::foot()))
         .rounded(px(R_PANEL))
         .bg(c(PANEL))
         .overflow_hidden()

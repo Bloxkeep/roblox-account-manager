@@ -338,7 +338,7 @@ pub fn rail(root: &Root, items: &[Item], picked: Option<&str>, side: bool, set_g
         return div().w_full().flex().flex_col().gap(px(2.)).children(search).child(label).child(list).child(div().mt(px(6.)).child(community));
     }
     let title = div().px(px(10.)).pb(px(14.)).text_size(px(T_FIG)).line_height(px(24.)).font_weight(FontWeight::BOLD).child(root.tr("gs.title"));
-    let column = div().w(px(RAIL_W)).flex_none().h_full().px(px(14.)).pt(px(22.)).pb(px(14.)).flex().flex_col().child(title).children(search);
+    let column = div().w(px(RAIL_W)).flex_none().h_full().px(px(14.)).pt(px(22.)).pb(px(14. + crate::scrolled::foot())).flex().flex_col().child(title).children(search);
     // With glass on the blocks only the column's words would sit on the bare picture: the games are a block of glass
     // of their own, as tall as the list and no more (Settings' list of parts does the same).
     if glass {
@@ -877,7 +877,8 @@ pub fn editor(root: &Root, place: i64, game: &str, game_icon: Option<&str>, acco
                 .gap(px(8.))
                 .child(crate::pages::release_notes::tile("search", TEXT_2, 48.))
                 .child(div().mt(px(6.)).text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(root.tr("gs.seenNoneTitle")))
-                .child(div().max_w(px(460.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.seenNoneText"))),
+                .child(div().max_w(px(460.)).text_center().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gs.seenNoneText")))
+                .when(crate::game_stats::automatic::status() != crate::game_stats::automatic::Status::Running, |d| d.child(div().mt(px(10.)).child(crate::pages::farm::tracking_controls(root, cx)))),
         );
     };
     let all = seen.stats;

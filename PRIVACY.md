@@ -24,7 +24,7 @@ stored. The other files in Bloxkeep's data folder, and how they're protected, ar
 | `www.roblox.com` | The browser sign-in window, profiles, and the join link handed to Roblox |
 | `*.rbxcdn.com` | Avatars and game pictures |
 | Roblox's captcha providers (Arkose Labs, HUMAN Security) | Only in the puzzle window, when Roblox asks for a captcha during password sign-in |
-| Apple's iTunes Search (`itunes.apple.com`, pictures from `*.mzstatic.com`) | Only when your music app (Spotify) plays a song without giving Windows its album picture: the song's name and its first artist, and which of Apple's stores to look in (from the song's writing or your PC's region in Windows), to find the album picture. Nothing about you or your accounts |
+| Apple's iTunes Search (`itunes.apple.com`, pictures from `*.mzstatic.com`) | Only when your music app (Spotify) plays a song without giving Windows its album picture (none, or a still of the song's video): the song's name and its first artist, and which of Apple's stores to look in (from the song's writing or your PC's region in Windows), to find the album picture. Nothing about you or your accounts |
 | LRCLIB (`lrclib.net`, an open library of lyrics) | Only after you turn a song's lyrics on in its card, and while that card is open: the song's name and its first artist, to find the lyrics. Nothing about you or your accounts |
 | GitHub (`github.com`, `raw.githubusercontent.com`) | Checking for and downloading Bloxkeep updates (can be turned off in **Settings › Bloxkeep**), and reading the Roblox watch's findings about Roblox builds (`multi-status.json`). No account data is sent |
 | Microsoft (`go.microsoft.com`) | Only when WebView2 has to be installed |

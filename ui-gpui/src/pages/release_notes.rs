@@ -146,7 +146,12 @@ fn split(note: &str) -> (Option<String>, String) {
 
 /// An icon on a tile of its own colour.
 pub fn tile(icon_name: &str, tone: u32, size: f32) -> Div {
-    div().size(px(size)).flex_none().rounded(px(if size > 34. { R_M } else { R_S })).bg(ca(tone, if light() { 0.16 } else { 0.15 })).flex().items_center().justify_center().child(icon(icon_name, (size * 0.52).round(), c(tone)))
+    tile_of(icon(icon_name, (size * 0.52).round(), c(tone)), tone, size)
+}
+
+/// The same round an icon made elsewhere (one that moves: icon_play.rs).
+pub fn tile_of(mark: impl IntoElement, tone: u32, size: f32) -> Div {
+    div().size(px(size)).flex_none().rounded(px(if size > 34. { R_M } else { R_S })).bg(ca(tone, if light() { 0.16 } else { 0.15 })).flex().items_center().justify_center().child(mark)
 }
 
 /// Cards of uneven heights side by side, each under the shorter column (`tall`: about how tall one is).

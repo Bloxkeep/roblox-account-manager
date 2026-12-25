@@ -7,9 +7,11 @@
 // thins between it and its place in the bar, is drawn on the card (Window::paint_drop). All of it is in the part over the
 // app (parts::OverPart): what moves here draws nothing else again. The bar leaves out a pill that is out of it.
 //
-// Let go at the window's top edge a pill stays up there, in the title bar's free middle, as it was in the bar (`hung`):
-// its form opens downwards from it, a launch too, and it goes back there; only being carried to the bar, or its mark
-// there, takes it down. Which ones are up is kept between runs.
+// The window's top edge is sticky (`hung`). A pill carried near it is caught by what the edge puts out (`strand`), and
+// let go there it is no pill any more: it hangs from the edge, flowing out into it on both sides, with a face of its own
+// (`Face`, top_form.rs): a line at rest, more with the mouse on it, all of it when it is pressed. Pulled down it is
+// drawn out as dough is, and snaps off once it is pulled far enough; let go before that, it goes back. Those up there
+// stand side by side as one strip; one open, the others make room. Which ones are up is kept between runs.
 use std::time::Instant;
 
 use super::capsule::{self, Pill, Show};
@@ -18,17 +20,23 @@ use super::*;
 pub(super) use crate::motion::{Sp, button_down};
 
 /// Room kept at the window's edges: right of the rail, before the right edge, under the top edge, over the bar.
-const LEFT: f32 = RAIL + 16.;
+pub(super) const LEFT: f32 = RAIL + 16.;
 const RIGHT: f32 = 12.;
 const TOP_ROOM: f32 = 48.;
 /// How far over the pills' middle a form may reach down, and where the zone that takes a pill back starts.
 const FOOT: f32 = 32.;
 const ZONE: f32 = 52.;
-/// Where the pills put up in the title bar stand (their middle), how near the top edge one is let go for that, how far
-/// apart they are, and the key their free room is noted under.
-const UP: f32 = TOP / 2.;
-const UP_ZONE: f32 = TOP + 10.;
-const UP_GAP: f32 = 8.;
+/// How near the window's top edge a pill is caught by it (its own top from there), how far the mouse pulls one down
+/// before it snaps off, how far apart those up there are, what the window's buttons need at the right of the edge, and
+/// the key the title bar's free room is noted under.
+const CATCH: f32 = 72.;
+const SNAP: f32 = 118.;
+const UP_GAP: f32 = 6.;
+pub(super) const BUTTONS: f32 = 148.;
+/// The mouse rests on one this long before it shows more.
+const PEEK_AFTER: f32 = 0.09;
+/// How far one flows out into the edge on either side.
+const LIP: f32 = 18.;
 pub(super) const TOP_ROOM_KEY: &str = "top-room";
 const KEPT_UP: &str = "pillsUp";
 /// The mark a pill leaves in the bar: its size, and how wide a press on it may be.
@@ -67,8 +75,31 @@ enum Mode {
     Form,
     Drag,
     Home,
-    /// A pill at rest in the title bar.
+    /// Hung on the window's top edge, whatever its face.
     Up,
+}
+
+/// What a pill shows: its words as in the bar (or its form); hung on the top edge: an icon beside an open one, a line,
+/// more of it with the mouse on it, all of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum Face {
+    #[default]
+    Pill,
+    Bud,
+    Rest,
+    Peek,
+    Open,
+}
+
+impl Face {
+    pub const HUNG: [Face; 4] = [Face::Bud, Face::Rest, Face::Peek, Face::Open];
+}
+
+/// One of the accounts on the open left one's stage: how far it has come up onto it, and how much the mouse grows it.
+pub(super) struct Actor {
+    pub id: String,
+    pub rise: Sp,
+    pub grow: Sp,
 }
 
 struct Body {
@@ -83,11 +114,32 @@ struct Body {
     lag: (Sp, Sp),
     /// Its place in the bar lights up while it would go back there.
     hot: Sp,
-    /// Its place in the title bar shows while it would go up there.
-    near: Sp,
-    /// It lives in the title bar, not in the bar; its middle there.
+    /// It lives on the window's top edge, not in the bar; its middle there, and how large each of its faces there is.
     hung: bool,
     seat: f32,
+    faces: [(f32, f32); 4],
+    /// How far its own top is from the edge; whether the edge holds it, how much, and where; pulled down from there: the
+    /// mouse as it took hold of it.
+    top: Sp,
+    tied: bool,
+    grip: Sp,
+    tie_x: f32,
+    pulled: Option<(f32, f32)>,
+    /// What is drawn out between them: how far down it ends, half its width, and whether it has reached the pill.
+    strand: Sp,
+    girth: Sp,
+    met: bool,
+    /// Opened up there; the mouse on it, and for how long; no room for its line; its song is over and it goes.
+    wide: bool,
+    over: bool,
+    dwell: f32,
+    tight: bool,
+    leaving: bool,
+    /// The face it shows, and how much of each does as one gives way to another.
+    face: Face,
+    shown: [f32; 5],
+    /// The screen pixel each of its faces there was last drawn from.
+    face_on: [f32; 4],
     mode: Mode,
     /// Its place in the bar: the middle and the width.
     home: (f32, f32, f32),
@@ -138,9 +190,25 @@ impl Body {
             squash: s(0.3, 0.),
             lag: (s(0.3, 0.), s(0.3, 0.)),
             hot: s(0.2, 0.),
-            near: s(0.2, 0.),
             hung: false,
             seat: 0.,
+            faces: [(58., 40.), (240., 40.), (340., 82.), (600., 220.)],
+            top: s(0.36, 0.),
+            tied: false,
+            grip: s(0.24, 0.),
+            tie_x: 0.,
+            pulled: None,
+            strand: s(0.42, 0.),
+            girth: s(0.25, 0.),
+            met: false,
+            wide: false,
+            over: false,
+            dwell: 0.,
+            tight: false,
+            leaving: false,
+            face: Face::Pill,
+            shown: [1., 0., 0., 0., 0.],
+            face_on: [0.; 4],
             mode: Mode::Dock,
             home: (0., 0., 0.),
             sizes: [(440., 200.); 2],
@@ -177,27 +245,83 @@ impl Body {
         self.h.snap(BAR_PILL_H);
         self.squash.snap(0.);
         self.hot.snap(0.);
-        self.near.snap(0.);
-        self.hung = false;
+        self.top.snap(y - BAR_PILL_H / 2.);
+        self.grip.snap(0.);
+        self.strand.snap(0.);
+        (self.hung, self.tied, self.pulled, self.wide, self.over, self.leaving, self.dwell) = (false, false, None, false, false, false, 0.);
+        (self.face, self.shown) = (Face::Pill, [1., 0., 0., 0., 0.]);
         (self.speed, self.was, self.q, self.off, self.wait, self.z) = ((0., 0.), (x, y), 0., 0., 0., 0);
         (self.pinned, self.anchored, self.rising) = (false, false, false);
         (self.goal, self.slack, self.pull) = (None, (0., 0.), (0., 0.));
     }
 
-    /// Where it rests: its place in the bar, or in the title bar.
-    fn rest(&self) -> (f32, f32) {
-        if self.hung { (self.seat, UP) } else { (self.home.0, self.home.1) }
+    /// Hung there at once, at rest.
+    fn hang(&mut self) {
+        let (w, h) = self.size_of(self.face_now(false));
+        self.stick();
+        self.x.snap(self.seat);
+        self.w.snap(w);
+        self.h.snap(h);
+        self.top.snap(0.);
+        self.y.snap(h / 2.);
+        self.grip.snap(1.);
+        self.strand.snap(0.);
+        self.girth.snap(w * 0.47);
+        (self.met, self.wide, self.tie_x, self.was) = (true, false, self.seat, (self.seat, h / 2.));
+        self.face = self.face_now(false);
+        self.shown = [0.; 5];
+        self.shown[self.face as usize] = 1.;
     }
 
-    /// At rest in the title bar.
-    fn hang(&mut self) {
-        let w = self.home.2;
-        self.mode = Mode::Up;
-        self.x.snap(self.seat);
-        self.y.snap(UP);
-        self.w.snap(w);
-        self.h.snap(BAR_PILL_H);
-        (self.pinned, self.anchored, self.rising, self.wait) = (false, false, false, 0.);
+    /// Let go near the edge, or sent there: it goes flat against it, as fast as it was going.
+    fn stick(&mut self) {
+        let v = self.speed.1;
+        (self.mode, self.hung, self.tied, self.pulled) = (Mode::Up, true, true, None);
+        (self.rising, self.wait, self.pinned, self.anchored, self.dwell) = (false, 0., false, false, f32::NEG_INFINITY);
+        self.top.go(0., 0.36, 0.3);
+        self.top.v = clamp(v, -1600., 600.);
+        self.squash.go(0., 0.2, 0.);
+    }
+
+    /// No longer held by the edge: what was drawn out goes back into it, and wobbles there.
+    fn loose(&mut self) {
+        if !std::mem::take(&mut self.tied) {
+            return;
+        }
+        self.strand.x = clamp(self.top.x, 0., 44.);
+        self.strand.v = -260.;
+        self.strand.go(0., 0.4, 0.55);
+        (self.pulled, self.met, self.wide, self.dwell) = (None, false, false, 0.);
+    }
+
+    /// The face it shows now, `beside`: another one is open up there.
+    fn face_now(&self, beside: bool) -> Face {
+        match self.mode {
+            Mode::Up if self.wide => Face::Open,
+            Mode::Up if beside => Face::Bud,
+            Mode::Up if self.dwell >= PEEK_AFTER => Face::Peek,
+            Mode::Up if self.tight => Face::Bud,
+            Mode::Up => Face::Rest,
+            Mode::Drag if self.pulled.is_some() => if self.tight { Face::Bud } else { Face::Rest },
+            _ => Face::Pill,
+        }
+    }
+
+    fn size_of(&self, face: Face) -> (f32, f32) {
+        match face {
+            Face::Pill => (self.home.2, BAR_PILL_H),
+            f => self.faces[f as usize - 1],
+        }
+    }
+
+    /// How open it is up there, 0 at its line to 1.
+    fn opened(&self) -> f32 {
+        clamp((self.h.x - self.faces[1].1) / (self.faces[3].1 - self.faces[1].1).max(1.), 0., 1.)
+    }
+
+    /// How much it lies flat against the edge: 1 there, 0 a little under it.
+    fn flat(&self) -> f32 {
+        clamp(self.grip.x, 0., 1.) * clamp(1. - self.top.x / 14., 0., 1.)
     }
 
     /// Its size as drawn.
@@ -262,12 +386,12 @@ impl Body {
         (clamp(at.0, LEFT + w / 2., (view.0 - RIGHT - w / 2.).max(LEFT + w / 2.)), self.level())
     }
 
-    /// How high its form's middle stands: on its pill's place, under it from the title bar, or where it was put, its top
+    /// How high its form's middle stands: on its pill's place, or where it was put, its top
     /// there however long it is.
     fn level(&self) -> f32 {
         let (h, base) = (self.form.1, self.base[self.card as usize]);
         if self.anchored {
-            return if self.hung { UP - BAR_PILL_H / 2. + h / 2. } else { self.home.1 + BAR_PILL_H / 2. - h / 2. };
+            return self.home.1 + BAR_PILL_H / 2. - h / 2.;
         }
         let hold = |y: f32, h: f32| clamp(y, TOP_ROOM + h / 2., (self.home.1 - FOOT - h / 2.).max(TOP_ROOM + h / 2.));
         hold(hold(self.at.1, base) + (h - base) / 2., h)
@@ -309,12 +433,15 @@ impl Body {
         self.h.go(self.form.1, 0.5, 0.1);
     }
 
-    /// Opened on the bar, over its own place: the left one at the left edge, the right one at the right. From the title
-    /// bar it opens downwards, under its middle.
+    /// Opened on the bar, over its own place: the left one at the left edge, the right one at the right. Hung on the top
+    /// edge it opens there.
     fn open(&mut self, view: (f32, f32)) {
+        if self.hung {
+            self.wide = true;
+            return;
+        }
         let w = self.sizes[1].0;
         let x = match self.pill {
-            _ if self.hung => self.seat,
             Pill::Left => LEFT + w / 2.,
             Pill::Music => self.home.0,
             Pill::Right => view.0 - RIGHT - w / 2.,
@@ -329,7 +456,7 @@ impl Body {
 
     /// Up to the middle of the window. From the bar it takes a breath first: it sinks a little and gathers itself.
     fn fly(&mut self, view: (f32, f32)) {
-        // (One in the title bar opens where it is.)
+        // (One on the top edge opens where it is.)
         if self.hung {
             return self.open(view);
         }
@@ -359,6 +486,15 @@ impl Body {
     }
 
     fn go_home(&mut self) {
+        // (Up there it only closes; carried off a little way, it goes back.)
+        if self.hung {
+            (self.wide, self.dwell) = (false, f32::NEG_INFINITY);
+            if self.mode != Mode::Up {
+                self.stick();
+            }
+            return;
+        }
+        self.loose();
         if matches!(self.mode, Mode::Dock | Mode::Home | Mode::Up) {
             return;
         }
@@ -372,26 +508,21 @@ impl Body {
     }
 
     fn homing(&mut self) {
-        let (x, y) = self.rest();
-        self.x.go(x, 0.5, 0.04);
-        // (Up there it meets the edge and stays: no bounce.)
-        if self.hung { self.y.go(y, 0.46, 0.) } else { self.y.go(y, 0.62, 0.14) }
+        self.x.go(self.home.0, 0.5, 0.04);
+        self.y.go(self.home.1, 0.62, 0.14);
     }
 
-    /// Down from the title bar, to its place in the bar.
+    /// Down from the top edge, to its place in the bar.
     fn unhang(&mut self) {
         if !std::mem::take(&mut self.hung) {
             return;
         }
-        match self.mode {
-            Mode::Up => {
-                (self.mode, self.wait) = (Mode::Home, 0.);
-                self.homing();
-            }
-            Mode::Home if self.wait <= 0. => self.homing(),
-            Mode::Form if self.anchored => self.go_home(),
-            _ => {}
+        self.loose();
+        if self.mode == Mode::Up {
+            self.mode = Mode::Form;
+            self.go_home();
         }
+        self.free = true;
     }
 
     /// Its form's size changed, or the window's: it settles anew where it stands.
@@ -415,7 +546,66 @@ impl Body {
             }
         };
         hold(&mut self.x, self.w.x * (1. + self.squash.x) / 2., view.0);
-        hold(&mut self.y, self.h.x * (1. - self.squash.x) / 2., view.1);
+        let half = self.h.x * (1. - self.squash.x) / 2.;
+        // (Held by the top edge it may go right up to it.)
+        if self.tied && self.y.x < half + EDGE { self.y.x = self.y.x.max(half) } else { hold(&mut self.y, half, view.1) }
+    }
+
+    /// What the edge has to do with it, one step on.
+    fn tie(&mut self, dt: f32) {
+        self.grip.to = if self.tied { 1. } else { 0. };
+        self.grip.step(dt);
+        if !self.tied {
+            self.strand.step(dt);
+            if self.strand.x.abs() < 0.3 && self.strand.v.abs() < 4. {
+                self.strand.snap(0.);
+            }
+            return;
+        }
+        // (Carried along the edge it draws its hold on it after it.)
+        if self.pulled.is_none() {
+            self.tie_x += (self.x.x - self.tie_x) * (1. - (-dt / 0.05).exp());
+        }
+        let gap = self.top.x.max(0.);
+        if !self.met {
+            self.strand.go(gap, 0.24, 0.);
+            self.strand.step(dt);
+            self.met = self.strand.x >= gap - 1.5;
+        }
+        if self.met {
+            (self.strand.x, self.strand.v) = (gap, 0.);
+        }
+        let t = clamp(gap / SNAP, 0., 1.);
+        self.girth.to = if self.met { mix(self.w.x * 0.47, 7., t.powf(0.55)) } else { 11. };
+        self.girth.step(dt);
+    }
+
+    /// What is drawn out from the edge now: how far down it ends, half its width, and how round it joins.
+    fn drawn_out(&self) -> Option<(f32, f32, f32)> {
+        if self.tied {
+            let end = if self.met { self.top.x + 6. } else { self.strand.x };
+            return (self.top.x > 0.6 && end > 1.).then(|| (end, self.girth.x.max(4.), if self.met { 30. * clamp(self.top.x / 36., 0.05, 1.) } else { end.min(24.) }));
+        }
+        (self.strand.x > 0.6).then(|| (self.strand.x, 6. + self.strand.x * 0.24, (self.strand.x * 1.1).min(26.)))
+    }
+
+    /// One face gives way to another: out first, then in.
+    fn turn(&mut self, dt: f32) {
+        let now = self.face as usize;
+        let busy = (0..5).any(|i| i != now && self.shown[i] > 0.25);
+        for (i, a) in self.shown.iter_mut().enumerate() {
+            let to = if i == now && !busy { 1. } else { 0. };
+            *a += (to - *a) * (1. - (-dt * if to > 0. { 13. } else { 26. }).exp());
+            if (to - *a).abs() < 0.004 {
+                *a = to;
+            }
+        }
+    }
+
+    /// Nothing about the top edge moves on it.
+    fn hangs_still(&self) -> bool {
+        let edge = if self.tied { self.met && (self.mode != Mode::Up || (self.top.x == 0. && self.top.to == 0.)) } else { self.strand.x == 0. };
+        edge && (self.grip.x - self.grip.to).abs() < 2e-3 && self.shown[self.face as usize] == 1. && !(self.mode == Mode::Up && self.over && !self.leaving && (0. ..PEEK_AFTER).contains(&self.dwell))
     }
 
     fn still(&self) -> bool {
@@ -424,7 +614,7 @@ impl Body {
 
     /// Nothing of it moves.
     fn settled(&self) -> bool {
-        matches!(self.mode, Mode::Dock | Mode::Form | Mode::Up) && (self.near.x - self.near.to).abs() < 2e-3 && !self.rising && self.wait <= 0. && self.still() && self.slack == (0., 0.) && self.squash.x.abs() < 4e-4 && self.squash.v.abs() < 4e-3 && (self.hot.x - self.hot.to).abs() < 2e-3
+        matches!(self.mode, Mode::Dock | Mode::Form | Mode::Up) && self.hangs_still() && !self.rising && self.wait <= 0. && self.still() && self.slack == (0., 0.) && self.squash.x.abs() < 4e-4 && self.squash.v.abs() < 4e-3 && (self.hot.x - self.hot.to).abs() < 2e-3
     }
 }
 
@@ -468,6 +658,14 @@ pub struct Fly {
     kept: Option<Vec<Pill>>,
     launch: Shown,
     swap: Option<Swap>,
+    /// The song as it last played (its pill still shows it on its way out of the top edge); the accounts on the left
+    /// one's stage; how far each of the right one's strips hangs; the accounts' pictures there, by user, and those asked
+    /// for.
+    pub(super) song: Option<crate::media::Playing>,
+    pub(super) stage: Vec<Actor>,
+    pub(super) strips: [Sp; 5],
+    pub(super) busts: std::collections::HashMap<i64, String>,
+    pub(super) busts_asked: std::collections::HashSet<i64>,
     /// The launch is over and gone home: its last word stands a moment before the pill is the windows' again.
     resting: Option<f32>,
     /// Play was pressed and its launch hasn't started yet: when, and what was asked.
@@ -498,6 +696,11 @@ impl Default for Fly {
             kept: None,
             launch: None,
             swap: None,
+            song: None,
+            stage: Vec::new(),
+            strips: [Sp::new(0., 0.4, 0.35); 5],
+            busts: Default::default(),
+            busts_asked: Default::default(),
             resting: None,
             asked: None,
             cmd: None,
@@ -524,7 +727,13 @@ impl Fly {
 
     /// The pill's form is open, or on its way there.
     pub fn shows(&self, p: Pill) -> bool {
-        self.bodies[p as usize].mode == Mode::Form
+        let b = &self.bodies[p as usize];
+        b.mode == Mode::Form || (b.mode == Mode::Up && b.wide)
+    }
+
+    /// It hangs on the window's top edge.
+    pub fn hangs(&self, p: Pill) -> bool {
+        self.bodies[p as usize].hung
     }
 
     /// It is a pill at rest.
@@ -565,53 +774,113 @@ impl Fly {
         self.launch.clone()
     }
 
-    /// The pills in the title bar, in the bar's order; how wide they are together.
+    /// The launch it shows next, or now.
+    pub(super) fn launch_coming(&self) -> Shown {
+        match self.swap.as_ref().and_then(|s| s.next.clone()) {
+            Some(next) => next,
+            None => self.launch.clone(),
+        }
+    }
+
+    /// The pills on the top edge, in the bar's order.
     fn up(&self) -> Vec<Pill> {
         Pill::ALL.into_iter().filter(|p| self.bodies[*p as usize].hung).collect()
     }
 
-    fn up_w(&self, pills: &[Pill]) -> f32 {
-        pills.iter().map(|p| self.bodies[*p as usize].home.2).sum::<f32>() + UP_GAP * pills.len().saturating_sub(1) as f32
-    }
-
-    /// Whether `p` finds room in the title bar beside the ones there.
+    /// Whether `p` finds room on the top edge beside the ones there, each an icon if need be.
     fn fits_up(&self, p: Pill) -> bool {
-        let with: Vec<Pill> = Pill::ALL.into_iter().filter(|q| *q == p || self.bodies[*q as usize].hung).collect();
-        self.up_w(&with) <= self.room.1 - self.room.0
+        let with: Vec<f32> = Pill::ALL.into_iter().filter(|q| *q == p || self.bodies[*q as usize].hung).map(|q| self.bodies[q as usize].faces[0].0).collect();
+        row(&with) <= self.room.1 - self.room.0
     }
 
-    /// The title bar's pills side by side, in the window's middle as far as its room lets them. The last ones go down
-    /// where it has become too narrow. Where one would stand that is carried there: `p` counted in.
+    /// The pill carried near enough to the top edge to be caught by it.
+    fn over_top(&self) -> Option<Pill> {
+        Pill::ALL.into_iter().find(|p| {
+            let b = &self.bodies[*p as usize];
+            b.mode == Mode::Drag && b.free && b.pulled.is_none() && b.top.x < if b.tied { CATCH + 26. } else { CATCH } && self.fits_up(*p)
+        })
+    }
+
+    /// The top edge's pills side by side, in the window's middle as far as the title bar's free room lets them: with too
+    /// little for all their lines the last ones are icons, and with too little for that they go down. One open or with
+    /// the mouse on it may lie over what else is in the title bar, but for the window's buttons. `extra`: one carried
+    /// there, counted in.
     fn seats(&mut self, extra: Option<Pill>) {
+        let room = self.room.1 - self.room.0;
         let mut pills: Vec<Pill> = Pill::ALL.into_iter().filter(|q| Some(*q) == extra || self.bodies[*q as usize].hung).collect();
-        while !pills.is_empty() && self.up_w(&pills) > self.room.1 - self.room.0 {
+        while !pills.is_empty() && row(&pills.iter().map(|p| self.bodies[*p as usize].faces[0].0).collect::<Vec<_>>()) > room {
             if let Some(p) = pills.pop() {
                 self.body(p).unhang();
             }
         }
-        let whole = self.up_w(&pills);
-        let mut x = clamp(self.view.0 / 2. - whole / 2., self.room.0, self.room.1 - whole);
-        for p in pills {
+        if pills.is_empty() {
+            return;
+        }
+        let mut lines: Vec<f32> = pills.iter().map(|p| self.bodies[*p as usize].faces[1].0).collect();
+        for i in (0..pills.len()).rev() {
+            let tight = row(&lines) > room;
+            if tight {
+                lines[i] = self.bodies[pills[i] as usize].faces[0].0;
+            }
+            self.body(pills[i]).tight = tight;
+        }
+        let wide = pills.iter().copied().find(|p| self.bodies[*p as usize].mode == Mode::Up && self.bodies[*p as usize].wide);
+        let mut sizes = Vec::with_capacity(pills.len());
+        for p in &pills {
+            let b = self.body(*p);
+            let face = b.face_now(wide.is_some_and(|w| w != *p));
+            // (One carried there isn't one of them yet: the room its line will take.)
+            sizes.push(b.size_of(if face == Face::Pill { if b.tight { Face::Bud } else { Face::Rest } } else { face }));
+            b.face = face;
+        }
+        let (lo, hi) = if sizes.iter().any(|s| s.1 > 41.) { (LEFT.min(self.room.0), (self.view.0 - BUTTONS).max(self.room.1)) } else { self.room };
+        let all = |sizes: &[(f32, f32)]| row(&sizes.iter().map(|s| s.0).collect::<Vec<_>>());
+        // (Never wider than there is room for: the one that is more than a line gives.)
+        let over = all(&sizes) - (hi - lo);
+        if let Some(s) = sizes.iter_mut().find(|s| s.1 > 41.).filter(|_| over > 0.) {
+            s.0 = (s.0 - over).max(58.);
+        }
+        let whole = all(&sizes);
+        let mut x = clamp(self.view.0 / 2. - whole / 2., lo, hi - whole);
+        for (p, (w, h)) in pills.into_iter().zip(sizes) {
             let b = self.body(p);
-            let w = b.home.2;
-            let seat = (x + w / 2.).round();
+            b.seat = (x + w / 2.).round();
             x += w + UP_GAP;
-            if (b.seat, b.w.to) == (seat, w) {
-                continue;
-            }
-            let moved = std::mem::replace(&mut b.seat, seat) != seat;
-            match b.mode {
-                Mode::Up => {
-                    b.x.go(seat, 0.42, 0.);
-                    b.w.go(w, 0.42, 0.);
+            if b.mode == Mode::Up || b.pulled.is_some() {
+                let (dur, up) = if h > 41. { (0.44, 0.24) } else { (0.4, 0.26) };
+                if (b.w.to, b.h.to) != (w, h) {
+                    // (What is in it stands still at the middle of its top; only its edges swing.)
+                    b.w.go(w, dur, 0.18);
+                    b.h.go(h, dur, up);
                 }
-                Mode::Home if b.hung && b.wait <= 0. => b.homing(),
-                _ => {}
+                if b.mode == Mode::Up && b.x.to != b.seat {
+                    b.x.go(b.seat, 0.4, 0.);
+                }
             }
-            if moved && b.hung && b.anchored && b.mode == Mode::Form && !b.rising {
-                let view = self.view;
-                self.body(p).open(view);
+        }
+    }
+
+    /// Which of those hung on the top edge the mouse at `at` is on (told by where they are: what covers a face as it
+    /// comes or goes would hide the pill under it from the mouse). True when that changed.
+    fn point(&mut self, at: Option<(f32, f32)>) -> bool {
+        let mut changed = false;
+        for p in Pill::ALL {
+            let b = &self.bodies[p as usize];
+            // (One carried is under it all along, and still is as it is let go.)
+            let over = b.mode == Mode::Drag || at.is_some_and(|at| (at.0 - b.x.x).abs() <= b.w.x / 2. && (at.1 - b.y.x).abs() <= b.h.x / 2.);
+            if over != b.over {
+                self.point_at(p, over);
+                changed = true;
             }
+        }
+        changed
+    }
+
+    /// The mouse came onto one hung on the top edge, or left it.
+    fn point_at(&mut self, p: Pill, over: bool) {
+        let b = self.body(p);
+        if std::mem::replace(&mut b.over, over) != over {
+            b.dwell = 0.;
         }
     }
 
@@ -635,13 +904,49 @@ impl Fly {
         }
     }
 
+    /// What is on the open ones moves: the accounts come up onto the stage one after the other, one that is new too;
+    /// those that are gone are taken off it.
+    pub(super) fn cast(&mut self, ids: &[String]) {
+        self.stage.retain(|a| ids.contains(&a.id));
+        for id in ids {
+            if !self.stage.iter().any(|a| a.id == *id) {
+                self.stage.push(Actor { id: id.clone(), rise: Sp::new(0., 0.5, 0.28), grow: Sp::new(0., 0.3, 0.3) });
+            }
+        }
+        self.stage.sort_by_key(|a| ids.iter().position(|i| *i == a.id));
+    }
+
+    fn play(&mut self, dt: f32) {
+        let on = self.bodies[Pill::Left as usize].shown[Face::Open as usize];
+        for (i, a) in self.stage.iter_mut().enumerate() {
+            a.rise.to = if on > 0.12 + 0.13 * i.min(5) as f32 { 1. } else { 0. };
+            a.rise.step(dt);
+            a.grow.step(dt);
+            if on == 0. {
+                a.rise.snap(0.);
+                a.grow.snap(0.);
+            }
+        }
+        for s in &mut self.strips {
+            s.step(dt);
+        }
+    }
+
+    fn played(&self) -> bool {
+        let still = |s: &Sp, by: f32| (s.x - s.to).abs() < by && s.v.abs() < by * 20.;
+        self.stage.iter().all(|a| still(&a.rise, 2e-3) && still(&a.grow, 4e-3)) && self.strips.iter().all(|s| still(s, 0.05))
+    }
+
     /// One step of time.
     fn step(&mut self, dt: f32) {
+        self.play(dt);
         let k = 1. - (-dt / 0.011).exp();
         self.smooth.0 += (self.mouse.0 - self.smooth.0) * k;
         self.smooth.1 += (self.mouse.1 - self.smooth.1) * k;
         let (view, smooth) = (self.view, self.smooth);
-        let can = Pill::ALL.map(|p| self.fits_up(p));
+        // (From the first step it is near enough those up there make room for it.)
+        let over_top = self.over_top();
+        self.seats(over_top);
         if let Some(s) = self.swap.as_mut() {
             s.left -= dt;
             let half = s.left <= s.whole / 2.;
@@ -658,7 +963,39 @@ impl Fly {
         self.words.step(dt);
         for b in &mut self.bodies {
             let (hx, hy, _) = b.home;
-            if b.mode == Mode::Drag {
+            if b.mode == Mode::Up {
+                b.x.step(dt);
+                b.top.step(dt);
+                // (Just hung or closed under the mouse it stays a line until the mouse comes back to it.)
+                b.dwell = if b.over && !b.leaving { (b.dwell + dt).min(1.) } else { 0. };
+                if b.top.to == 0. && (b.top.x < 0. && b.top.v < 0. || b.top.x.abs() < 0.05 && b.top.v.abs() < 2.) {
+                    // It meets the edge and goes flat: as wide as it was fast.
+                    let v = clamp(-b.top.v, 0., 900.);
+                    b.w.v += v * 0.5;
+                    b.h.v -= v * 0.14;
+                    b.top.snap(0.);
+                }
+            } else if let (Mode::Drag, Some(from)) = (b.mode, b.pulled) {
+                // Pulled down from the edge: it gives, less than it is pulled; far enough, and it snaps off.
+                let d = (smooth.1 - from.1).max(0.);
+                let top = d * 0.8;
+                b.top.v = (top - b.top.x) / dt;
+                b.top.x += (top - b.top.x) * (1. - (-dt / 0.02).exp());
+                let x = b.seat + (smooth.0 - from.0) * clamp(d / SNAP, 0., 1.) * 0.8;
+                let x = clamp(x, b.w.x / 2. + EDGE, view.0 - b.w.x / 2. - EDGE);
+                b.x.x += (x - b.x.x) * (1. - (-dt / 0.03).exp());
+                b.x.to = b.x.x;
+                b.tie_x += (b.seat - b.tie_x) * (1. - (-dt / 0.05).exp());
+                if d > SNAP {
+                    b.loose();
+                    (b.hung, b.free, b.face) = (false, true, Face::Pill);
+                    b.y.x = b.top.x + b.h.x / 2.;
+                    b.grab = (clamp(from.0 - b.seat, 18. - b.home.2 / 2., b.home.2 / 2. - 18.), 0.);
+                    b.lag = (Sp::home(b.x.x - (smooth.0 - b.grab.0), 0.3, 0.), Sp::home(b.y.x - smooth.1, 0.3, 0.));
+                    b.w.go(b.home.2, 0.34, 0.2);
+                    b.h.go(BAR_PILL_H, 0.34, 0.2);
+                }
+            } else if b.mode == Mode::Drag {
                 let (mut x, mut y) = (smooth.0 - b.grab.0, smooth.1 - b.grab.1);
                 if !b.free {
                     let (dx, dy) = (x - hx, y - hy);
@@ -704,9 +1041,36 @@ impl Fly {
             }
             b.w.step(dt);
             b.h.step(dt);
-            if b.mode != Mode::Dock {
+            if b.hung {
+                (b.w.x, b.h.x) = (b.w.x.max(24.), b.h.x.max(22.));
+                // (Still drawn out from how fast it came, it is so from its top down.)
+                b.y.snap(b.top.x + b.h.x * (1. - b.squash.x) / 2.);
+                // (Sent up at the window's side it grows inwards.)
+                let half = b.w.x / 2.;
+                b.x.x = clamp(b.x.x, half + EDGE, view.0 - half - EDGE);
+            } else if b.mode != Mode::Dock {
                 b.keep_in(view);
+                b.top.snap(b.y.x - b.h.x / 2.);
+                if b.mode == Mode::Drag {
+                    if over_top == Some(b.pill) {
+                        if !b.tied {
+                            (b.tied, b.met, b.tie_x) = (true, false, b.x.x);
+                            b.strand.x = b.strand.x.max(0.);
+                            b.girth.snap(11.);
+                        }
+                    } else {
+                        b.loose();
+                    }
+                } else {
+                    // (Sent somewhere else while the edge had hold of it.)
+                    b.loose();
+                }
             }
+            b.tie(dt);
+            if !b.hung {
+                b.face = Face::Pill;
+            }
+            b.turn(dt);
             let r = 1. - (-dt / 0.018).exp();
             b.speed.0 += ((b.x.x - b.was.0) / dt - b.speed.0) * r;
             b.speed.1 += ((b.y.x - b.was.1) / dt - b.speed.1) * r;
@@ -714,7 +1078,7 @@ impl Fly {
             // (What makes a card longer comes after it is open; on its way back it closes from its whole height.)
             let whole = if matches!(b.mode, Mode::Home | Mode::Drag) { b.form.1 } else { b.form.1.min(b.base[b.card as usize]) };
             b.whole = if b.pill == Pill::Music && b.mode != Mode::Dock { whole + (b.whole - whole) * (-dt / 0.06).exp() } else { whole };
-            b.q = clamp((b.h.x - BAR_PILL_H) / (b.whole - BAR_PILL_H).max(1.), 0., 1.2);
+            b.q = if b.hung { 0. } else { clamp((b.h.x - BAR_PILL_H) / (b.whole - BAR_PILL_H).max(1.), 0., 1.2) };
             b.follow_goal(dt);
             b.off = sm(1., 30., (b.x.x - hx).hypot(b.y.x - hy));
             // Drawn out along its way the faster it goes, less so as a form.
@@ -727,20 +1091,21 @@ impl Fly {
             let v = b.pull.0.hypot(b.pull.1);
             let s = 0.045 * (1. - (-v / 1500.).exp()) * (1. - 0.86 * b.q.min(1.));
             let (c, n) = if v > 1. { (b.pull.0 / v, b.pull.1 / v) } else { (0., 0.) };
-            b.squash.to = s * (c * c - n * n);
+            b.squash.to = if b.hung { 0. } else { s * (c * c - n * n) };
             b.squash.step(dt);
             b.hot.to = if b.mode == Mode::Drag && b.free && smooth.1 > hy - ZONE { 1. } else { 0. };
             b.hot.step(dt);
-            b.near.to = if b.mode == Mode::Drag && b.free && b.y.x < UP_ZONE && can[b.pill as usize] { 1. } else { 0. };
-            b.near.step(dt);
-            if b.mode == Mode::Home && b.wait <= 0. && b.still() {
-                if b.hung { b.hang() } else { b.dock() }
+            if b.mode == Mode::Home && b.wait <= 0. && b.still() && b.strand.x == 0. && b.shown[0] == 1. {
+                b.dock();
+            }
+            if b.leaving && b.top.x < -b.h.x - LIP {
+                b.dock();
             }
         }
         // Over and gone home: a moment for its last word, then the windows again.
         if let Some(t) = self.resting.as_mut() {
             let b = &self.bodies[Pill::Left as usize];
-            if matches!(b.mode, Mode::Dock | Mode::Up) && self.swap.is_none() {
+            if (b.mode == Mode::Dock || b.mode == Mode::Up && !b.wide) && self.swap.is_none() {
                 *t -= dt;
                 if *t <= 0. {
                     self.resting = None;
@@ -775,11 +1140,16 @@ impl Fly {
         }
         self.front(p);
         let b = self.body(p);
+        // (Taken from the top edge: it is pulled at first.)
+        if b.mode == Mode::Up {
+            (b.mode, b.pulled, b.free, b.wide, b.dwell) = (Mode::Drag, Some(from), false, false, 0.);
+            return true;
+        }
         // The place it is held by stays under the mouse as a form closes to a pill.
         let (hw, docked) = (b.home.2, b.mode == Mode::Dock);
         let k = clamp(hw / b.w.x.max(1.), 0., 1.);
         b.grab = (clamp((from.0 - b.x.x) * k, 18. - hw / 2., hw / 2. - 18.), clamp((from.1 - b.y.x) * BAR_PILL_H / b.h.x.max(1.), -9., 9.));
-        (b.free, b.mode, b.rising, b.wait, b.hung) = (!docked, Mode::Drag, false, 0., false);
+        (b.free, b.mode, b.rising, b.wait) = (!docked, Mode::Drag, false, 0.);
         b.w.go(hw, 0.3, 0.12);
         b.h.go(BAR_PILL_H, 0.3, 0.12);
         if b.free {
@@ -798,30 +1168,34 @@ impl Fly {
         let b = self.body(p);
         if !press.drag {
             match b.mode {
+                Mode::Up if b.wide => self.home(p),
                 Mode::Dock | Mode::Home | Mode::Up => self.open(p),
-                Mode::Form if b.anchored && b.hung => {
-                    if mouse.1 < UP + BAR_PILL_H / 2. {
-                        self.home(p);
-                    }
-                }
                 Mode::Form if b.anchored && mouse.1 > b.home.1 - BAR_PILL_H / 2. => self.home(p),
                 _ => {}
             }
         } else if b.mode == Mode::Drag {
+            // (Not pulled far enough from the top edge: it goes back.)
+            if b.pulled.is_some() {
+                b.stick();
+                return;
+            }
             // Where the throw would carry it decides, not only where it is let go.
             let to = (b.x.x + b.speed.0 * 0.09, b.y.x + b.speed.1 * 0.09);
             b.x.v = clamp(b.speed.0, -2600., 2600.);
             b.y.v = clamp(b.speed.1, -2600., 2600.);
             let zone = b.home.1 - ZONE;
             if !b.free || smooth.1 > zone || to.1 > zone {
-                b.hung = false;
                 self.home(p);
-            } else if fits && (b.y.x < UP_ZONE || to.1 < UP) {
-                b.hung = true;
+            } else if fits && (b.tied || to.1 < BAR_PILL_H) {
+                // (Thrown there from further off it is caught on its way.)
+                if !b.tied {
+                    (b.met, b.tie_x) = (false, b.x.x);
+                    b.girth.snap(11.);
+                }
+                b.stick();
                 self.seats(None);
-                self.home(p);
             } else {
-                b.hung = false;
+                b.loose();
                 b.bloom(to, true, view);
             }
         }
@@ -843,6 +1217,16 @@ impl Fly {
         let view = self.view;
         self.front(p);
         self.body(p).open(view);
+        self.alone(p);
+    }
+
+    /// One open on the top edge closes the others there.
+    fn alone(&mut self, p: Pill) {
+        if self.bodies[p as usize].hung {
+            for q in Pill::ALL.into_iter().filter(|q| *q != p) {
+                self.body(q).wide = false;
+            }
+        }
     }
 
     fn home(&mut self, p: Pill) {
@@ -870,8 +1254,13 @@ impl Fly {
     }
 
     fn settled(&self) -> bool {
-        self.press.is_none() && self.words.settled() && self.swap.is_none() && self.resting.is_none() && self.bodies.iter().all(Body::settled)
+        self.press.is_none() && self.words.settled() && self.swap.is_none() && self.resting.is_none() && self.played() && self.bodies.iter().all(Body::settled)
     }
+}
+
+/// How wide things this wide are side by side on the top edge.
+fn row(widths: &[f32]) -> f32 {
+    widths.iter().sum::<f32>() + UP_GAP * widths.len().saturating_sub(1) as f32
 }
 
 impl Root {
@@ -943,7 +1332,8 @@ impl Root {
     /// Something in a pill's form led elsewhere in the app: a form opened on the bar goes back; one the person put
     /// somewhere stays there.
     pub(super) fn pill_led_away(&mut self, p: Pill, cx: &mut Context<Self>) {
-        if self.fly.body(p).anchored {
+        let b = self.fly.body(p);
+        if b.anchored || b.hung {
             self.pill_home(p, cx);
         }
     }
@@ -1006,9 +1396,11 @@ impl Root {
             f.resting = None;
             if !retry {
                 let form = launch.borrow().size(view);
+                let open = f.shows(Pill::Left);
                 match f.body(Pill::Left).mode {
                     // (Its form is open: one content gives way to the other in it.)
                     Mode::Form => f.change(0.2, Some(launch)),
+                    Mode::Up if open => f.change(0.2, Some(launch)),
                     Mode::Drag => {
                         f.swap = None;
                         f.launch = Some(launch);
@@ -1018,11 +1410,13 @@ impl Root {
                         f.front(Pill::Left);
                         f.body(Pill::Left).sizes = [form; 2];
                         f.body(Pill::Left).fly(view);
+                        f.alone(Pill::Left);
                     }
                 }
             } else if matches!(f.body(Pill::Left).mode, Mode::Dock | Mode::Up) {
                 f.front(Pill::Left);
                 f.body(Pill::Left).fly(view);
+                f.alone(Pill::Left);
             }
         }
         let shown = [self.fly.launch.clone(), self.fly.swap.as_ref().and_then(|s| s.next.clone().flatten())];
@@ -1042,7 +1436,7 @@ impl Root {
             return;
         }
         let b = f.body(Pill::Left);
-        if b.mode == Mode::Form && (b.pinned || b.anchored) && !b.hung {
+        if b.mode == Mode::Form && (b.pinned || b.anchored) {
             f.change(0.3, None);
         } else {
             b.go_home();
@@ -1062,7 +1456,7 @@ impl Root {
         if one {
             let f = &mut self.fly;
             let b = f.body(Pill::Left);
-            if b.mode == Mode::Form && (b.hung || !b.pinned && !b.anchored) {
+            if b.mode == Mode::Up || b.mode == Mode::Form && !b.pinned && !b.anchored {
                 b.go_home();
                 f.change(0.2, None);
             } else {
@@ -1072,10 +1466,18 @@ impl Root {
         self.over_changed(cx);
     }
 
+    /// An account signed in again: in the launch shown it can be tried again.
+    pub(crate) fn launch_signed(&mut self, id: &str) {
+        if let Some(l) = &self.fly.launch {
+            for it in l.borrow_mut().items.iter_mut().filter(|i| i.id == id) {
+                it.signed = true;
+            }
+        }
+    }
+
     /// Try again: these accounts, into the game they were opened for.
-    pub(super) fn launch_retry(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(place) = self.fly.launch.as_ref().and_then(|l| l.borrow().items.iter().find(|i| i.id == id).map(|i| i.place)) else { return };
-        let ids = vec![id.to_string()];
+    pub(super) fn launch_retry(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let Some(place) = self.fly.launch.as_ref().and_then(|l| l.borrow().items.iter().find(|i| ids.contains(&i.id)).map(|i| i.place)) else { return };
         let mut cmd = match self.fly.cmd.clone() {
             // (As it was asked: the same private server's link, the same player's server.)
             Some(c @ (Cmd::Launch { .. } | Cmd::JoinServer { .. })) => c,
@@ -1150,7 +1552,14 @@ impl Root {
                 }
             }
         }
-        // ── The title bar's ──
+        // ── The top edge's ──
+        if song.is_some() {
+            self.fly.song = song.clone();
+        }
+        let faces = self.top_sizes(view, window, cx);
+        for p in Pill::ALL {
+            self.fly.body(p).faces = faces[p as usize];
+        }
         let was = self.fly.room;
         if let Some(r) = capsule::noted(TOP_ROOM_KEY) {
             self.fly.room = (f32::from(r.left()) + 8., f32::from(r.right()) - 8.);
@@ -1158,38 +1567,55 @@ impl Root {
         if self.fly.kept.is_none() && self.fly.room.1 > self.fly.room.0 && self.fly.bodies.iter().all(|b| b.pill == Pill::Music || b.home.2 > 0.) {
             let kept = crate::prefs::get(KEPT_UP).and_then(|v| serde_json::from_value::<Vec<String>>(v).ok()).unwrap_or_default();
             let mut kept: Vec<Pill> = Pill::ALL.into_iter().filter(|p| kept.iter().any(|k| k == p.key())).collect();
+            kept.sort_by_key(|p| *p as usize);
             // (No song plays: its pill comes up with the next one, below.)
             for p in &kept {
                 let b = self.fly.body(*p);
-                if b.home.2 > 0. && b.mode == Mode::Dock {
-                    b.hung = true;
-                    b.hang();
+                b.hung = b.home.2 > 0. && b.mode == Mode::Dock && (*p != Pill::Music || song.is_some());
+                if b.hung {
+                    b.mode = Mode::Up;
                 }
             }
-            kept.sort_by_key(|p| *p as usize);
             self.fly.seats(None);
             for p in &kept {
                 let b = self.fly.body(*p);
-                if b.mode == Mode::Up {
+                if b.hung {
                     b.hang();
                 }
             }
             self.fly.kept = Some(kept);
         }
         if self.fly.kept.is_some() {
-            self.fly.seats(None);
+            let over_top = self.fly.over_top();
+            self.fly.seats(over_top);
         }
         if was != self.fly.room {
             window.request_animation_frame();
         }
-        // (The song's pill gone with its song: its form goes with it. It comes back up there with the next one.)
+        // (The song's pill gone with its song: its form goes with it. From the top edge it is drawn up into it, and comes
+        // back down out of it with the next one.)
         if song.is_some() && self.fly.body(Pill::Music).mode == Mode::Dock && self.fly.body(Pill::Music).home.2 > 60. && self.fly.kept.as_ref().is_some_and(|k| k.contains(&Pill::Music)) && self.fly.fits_up(Pill::Music) {
             self.fly.body(Pill::Music).hung = true;
+            self.fly.body(Pill::Music).mode = Mode::Up;
             self.fly.seats(None);
-            self.fly.body(Pill::Music).hang();
+            let b = self.fly.body(Pill::Music);
+            b.hang();
+            b.top.snap(-b.h.x - LIP);
+            b.top.go(0., 0.5, 0.);
         }
-        if song.is_none() && self.fly.body(Pill::Music).mode != Mode::Dock {
-            self.fly.body(Pill::Music).dock();
+        if song.is_some() && self.fly.body(Pill::Music).leaving {
+            let b = self.fly.body(Pill::Music);
+            b.leaving = false;
+            b.top.go(0., 0.4, 0.);
+        }
+        let b = self.fly.body(Pill::Music);
+        if song.is_none() && b.mode == Mode::Up {
+            if !std::mem::replace(&mut b.leaving, true) {
+                (b.wide, b.dwell) = (false, 0.);
+                b.top.go(-160., 0.7, 0.);
+            }
+        } else if song.is_none() && b.mode != Mode::Dock {
+            b.dock();
             if self.fly.press.as_ref().is_some_and(|p| p.pill == Pill::Music) {
                 self.fly.press = None;
             }
@@ -1258,7 +1684,7 @@ impl Root {
         let mut order: Vec<Pill> = Pill::ALL.into_iter().filter(|p| self.fly.out(*p)).collect();
         order.sort_by_key(|p| self.fly.bodies[*p as usize].z);
         for p in &order {
-            layer = layer.child(self.fly_slot(*p, cx)).children(self.fly_seat(*p));
+            layer = layer.child(self.fly_slot(*p, cx));
         }
         for p in order {
             layer = layer.children(self.fly_body(p, window, cx));
@@ -1285,7 +1711,29 @@ impl Root {
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                let (moved, up, down) = (this.clone(), this.clone(), this);
+                let (moved, up, down, over, gone) = (this.clone(), this.clone(), this.clone(), this.clone(), this);
+                let point = |r: &Entity<Root>, at: Option<(f32, f32)>, cx: &mut App| {
+                    let f = &r.read(cx).fly;
+                    if f.press.is_none() && f.up().is_empty() {
+                        return;
+                    }
+                    r.update(cx, |r, cx| {
+                        // (Under a dialog nothing there answers the mouse.)
+                        if r.fly.point(at.filter(|_| !r.busy_told)) {
+                            r.over_changed(cx);
+                        }
+                    });
+                };
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        point(&over, Some((f32::from(e.position.x), f32::from(e.position.y))), cx);
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        point(&gone, None, cx);
+                    }
+                });
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                     if phase != DispatchPhase::Capture || moved.read(cx).fly.press.is_none() {
                         return;
@@ -1317,7 +1765,7 @@ impl Root {
                         return;
                     }
                     let at = (f32::from(e.position.x), f32::from(e.position.y));
-                    let outside = |b: &Body| b.anchored && b.mode == Mode::Form && ((at.0 - b.x.x).abs() > b.w.x / 2. || (at.1 - b.y.x).abs() > b.h.x / 2.);
+                    let outside = |b: &Body| (b.anchored && b.mode == Mode::Form || b.mode == Mode::Up && b.wide) && ((at.0 - b.x.x).abs() > b.w.x / 2. || (at.1 - b.y.x).abs() > b.h.x / 2.);
                     let gone: Vec<Pill> = down.read(cx).fly.bodies.iter().filter(|b| outside(b)).map(|b| b.pill).collect();
                     if !gone.is_empty() {
                         down.update(cx, |r, cx| gone.into_iter().for_each(|p| r.pill_home(p, cx)));
@@ -1364,19 +1812,6 @@ impl Root {
                     .group_hover(group, move |d| if shut > 0.9 { d.bg(line(0.42)) } else { d })
                     .when(near > 0.01, |d| d.border_1().border_color(line(0.4 * near))),
             )
-    }
-
-    /// Its place in the title bar, while a pill carried near the top edge would stay there.
-    fn fly_seat(&self, p: Pill) -> Option<Div> {
-        let b = &self.fly.bodies[p as usize];
-        let near = clamp(b.near.x, 0., 1.);
-        if near < 0.01 {
-            return None;
-        }
-        let light = crate::theme::light();
-        let line = |a: f32| if light { ca(TEXT, a) } else { hsla(0., 0., 1., a) };
-        let (w, h) = (b.home.2 * mix(0.7, 1., near), BAR_PILL_H);
-        Some(div().absolute().left(px(b.seat - w / 2.)).top(px(UP - h / 2.)).w(px(w)).h(px(h)).rounded(px(h / 2.)).opacity(near).bg(line(0.1)).border_1().border_color(line(0.4)))
     }
 
     /// Roblox's mark on its way from the pill to its form's head. Laid out once, at its largest, on the pixel the form's
@@ -1441,8 +1876,14 @@ impl Root {
         let (left, top) = (corner(x - w / 2.), corner(y - h / 2.));
         let [inset, small] = on.map(|at| ((at.0 - left) / scale, (at.1 - top) / scale));
         let (left, top) = (left / scale, top / scale);
-        let show = Show { q, gone: matches!(mode, Mode::Home | Mode::Drag), inset, small, scale };
-        let alpha = self.fly.swap_alpha(p);
+        let show = Show { q, gone: matches!(mode, Mode::Home | Mode::Drag), inset, small, scale, flat: false };
+        let widens = b.w.to.max(1.);
+        let (hung, held_up, flat, shown, face, opened, seat_at) = (b.hung, b.tied, b.flat(), b.shown, b.face, b.opened(), b.x.x);
+        let r = mix(r, mix(20., 28., sm(0., 0.6, opened)).min(h / 2.), flat);
+        let strand = b.drawn_out().map(|d| (d, b.tie_x));
+        let swap = self.fly.swap_alpha(p);
+        // (What it shows as a pill, or as its form; its faces on the top edge are drawn over it, below.)
+        let alpha = swap * shown[0];
         let light = crate::theme::light();
         let launch = if p == Pill::Left { self.fly.launch.clone() } else { None };
 
@@ -1452,27 +1893,65 @@ impl Root {
         // (The picture both have, from its place in the pill to its place in the form.)
         let mut hero: Option<AnyElement> = None;
         let mut full = false;
-        let content: AnyElement = match (p, &launch) {
-            (Pill::Left, Some(l)) => {
-                let (picture, body, covered) = self.launch_form(l, &show, (w, h, r), form, alpha, window, cx);
-                (hero, full) = (picture, covered);
-                if covered {
-                    dark = true;
-                    tint = hsla(0., 0., 0.05, 1.);
+        let content = if shown[0] <= 0.004 {
+            None
+        } else {
+            Some(match (p, &launch) {
+                (Pill::Left, Some(l)) => {
+                    let (picture, body, covered) = self.launch_form(l, &show, (w, h, r), form, alpha, window, cx);
+                    (hero, full) = (picture, covered);
+                    if covered {
+                        dark = true;
+                        tint = hsla(0., 0., 0.05, 1.);
+                    }
+                    body
                 }
-                body
-            }
-            (Pill::Left, None) => {
-                hero = Some(self.pill_mark(&show, (x - hw / 2. - left, y - BAR_PILL_H / 2. - top), (words.0 - left, words.1 - top), if card { (18., 25., 44.) } else { (18., 31., 44.) }));
-                if card { self.left_card(&show, cx) } else { self.left_form(&show, form, window, cx) }
-            }
-            (Pill::Music, _) => {
-                let (body, picture, ground) = (if card { self.music_card(&show, form, cx) } else { self.music_form(&show, (w, h, r), form, cx) })?;
-                (hero, full, tint, dark) = (Some(picture), true, ground, true);
-                body
-            }
-            (Pill::Right, _) => self.right_form(&show, form, card, cx),
+                (Pill::Left, None) => {
+                    hero = Some(self.pill_mark(&show, (x - hw / 2. - left, y - BAR_PILL_H / 2. - top), (words.0 - left, words.1 - top), if card { (18., 25., 44.) } else { (18., 31., 44.) }));
+                    if card { self.left_card(&show, cx) } else { self.left_form(&show, form, window, cx) }
+                }
+                (Pill::Music, _) => {
+                    let (body, picture, ground) = (if card { self.music_card(&show, form, cx) } else { self.music_form(&show, (w, h, r), form, cx) })?;
+                    (hero, full, tint, dark) = (Some(picture), true, ground, true);
+                    body
+                }
+                (Pill::Right, _) => self.right_form(&show, form, card, cx),
+            })
         };
+        // ── Its faces on the top edge ──
+        // (They hang from the middle of its own top, wherever its sides are.)
+        let mut faces: Vec<AnyElement> = Vec::new();
+        let mut faced = false;
+        if shown[0] < 0.996 {
+            let (ground, night) = self.top_ground(p, cx);
+            let over = clamp(1. - shown[0], 0., 1.);
+            (tint, dark) = if over > 0.5 || hung { (ground, night) } else { (tint, dark) };
+            faced = night;
+            for (i, f) in Face::HUNG.into_iter().enumerate() {
+                let much = shown[i + 1];
+                if much <= 0.004 {
+                    continue;
+                }
+                let size = self.fly.bodies[p as usize].faces[i];
+                // (A larger one comes in once there is width for it, or its words would be cut by the sides.)
+                let much = if f == face && i > 1 { much * sm(0.7, 0.96, w / widens) } else { much };
+                let keep = |v: f32, was: f32| if (v * scale - was).abs() < 0.7 { was } else { (v * scale).round() };
+                let at = {
+                    let b = &mut self.fly.bodies[p as usize];
+                    b.face_on[i] = keep(seat_at - size.0 / 2., b.face_on[i]);
+                    b.face_on[i] / scale - left
+                };
+                let el = self.top_face(p, f, size, (at, w, h, r), opened, much * swap, scale, window, cx);
+                faces.push(div().absolute().left(px(at)).top_0().w(px(size.0)).h(px(size.1)).opacity(much * swap).child(el).when(f != face || much < 0.6, |d| {
+                    // (Nothing on a face half there is pressed; it still is the pill that is.)
+                    let press = cx.listener(move |r, e: &MouseDownEvent, window, cx| {
+                        r.pill_down(p, e.position, window, cx);
+                        cx.stop_propagation();
+                    });
+                    d.child(div().absolute().inset_0().occlude().cursor_pointer().on_mouse_down(MouseButton::Left, press))
+                }).into_any_element());
+            }
+        }
         let words = (1. - if full { sm(0., 0.09, q) } else { sm(0.02, 0.3, q) }) * alpha;
         let pill_words = (words > 0.01).then(|| match &launch {
             Some(l) => self.launch_pill(l, hw, cx),
@@ -1488,6 +1967,7 @@ impl Root {
         let dh = (16. * (1. - t).powf(0.8)).min(dw);
         // (On a light page a dark form comes from a light pill, whose words are dark: it darkens as they go.)
         let bright = match (light, dark) {
+            (true, true) if faced => 0.,
             (true, true) => 1. - sm(0., 0.12, q),
             (true, false) => 1.,
             _ => 0.,
@@ -1495,21 +1975,51 @@ impl Root {
         let (solid, pale) = (tint.to_rgb(), c(RAISED_2).to_rgb());
         let solid = if dark && bright > 0. { Rgba { r: mix(solid.r, pale.r, bright), g: mix(solid.g, pale.g, bright), b: mix(solid.b, pale.b, bright), a: 1. } } else { solid };
         let out = off.max(q);
+        // (Flat against the top edge its own upper corners are out of sight, and it flows out into the edge.)
+        let up_by = 30. * flat;
+        // (Those beside it up there make one strip with it, and one shadow.)
+        let strip = if hung { Pill::ALL.into_iter().filter(|o| self.fly.hangs(*o)).map(|o| self.fly.bodies[o as usize].opened()).fold(0., f32::max) } else { 0. };
+        let mut beside = [[0f32; 8]; 2];
+        let mut joins = [0f32; 2];
+        let mut foot_most = 0f32;
+        if flat > 0.01 && mode == Mode::Up {
+            for (i, o) in [(0, Pill::ALL[..p as usize].iter().rev().find(|o| self.fly.hangs(**o))), (1, Pill::ALL[p as usize + 1..].iter().find(|o| self.fly.hangs(**o)))] {
+                let Some(o) = o else { continue };
+                let b = &self.fly.bodies[*o as usize];
+                if b.mode != Mode::Up || b.flat() < 0.01 {
+                    continue;
+                }
+                let (x, w, h, foot, flat_o, open) = (b.x.x, b.w.x, b.h.x, b.top.x + b.h.x, b.flat(), b.opened());
+                let (ground, night) = self.top_ground(*o, cx);
+                let t = ground.to_rgb();
+                beside[i] = [x, w / 2., foot, mix(20., 28., sm(0., 0.6, open)).min(h / 2.), t.r, t.g, t.b, if light && !night { 1. } else { 0. }];
+                joins[i] = 11. * flat.min(flat_o);
+                foot_most = foot_most.max(foot);
+            }
+        }
+        let ((end, girth, round), tie_x) = strand.unwrap_or(((0., 0., 0.), 0.));
         let look = DropLook {
-            at: [x, y],
-            half_size: [w / 2., h / 2.],
+            at: [x, y - up_by / 2.],
+            half_size: [w / 2., (h + up_by) / 2.],
             rest_at: [mix(hx, x, 0.25 * t), hy + BAR_PILL_H / 2. - dh],
             rest_half: [dw.max(0.01), dh.max(0.01)],
             tint: [solid.r, solid.g, solid.b, sm(0., 0.5, out)],
             radius: r,
             neck,
             unit: 1.,
-            open: q,
-            off: out,
+            open: if hung { strip } else { q },
+            off: if hung || held_up { mix(1., mix(0.45, 1., strip), flat) } else { out },
             light: bright,
             day: if light { 1. } else { 0. },
             // (A form that is all picture lets nothing through.)
             glass: if full && p == Pill::Left { 1. - sm(0.1, 0.5, q) } else { 1. },
+            lip: LIP * flat,
+            strand_x: tie_x,
+            strand_end: [if self.fly.bodies[p as usize].met { x } else { tie_x }, end],
+            strand_half: girth,
+            strand_round: round,
+            joins,
+            beside,
             seen: 1.,
         };
         // BLOXKEEP_SHOT_SOLID: as before there was glass, to measure what it costs.
@@ -1517,12 +2027,15 @@ impl Root {
         let look = DropLook { glass: if std::env::var_os("BLOXKEEP_SHOT_SOLID").is_some() { 0. } else { look.glass }, ..look };
         let (rx, ry) = (w / 2. + 90., h / 2. + 90.);
         let foot = if neck > 0. { hy + BAR_PILL_H } else { 0. };
-        let area = (
+        let mut area = (
             (x - rx).min(if neck > 0. { hx - dw - 30. } else { x - rx }),
             y - ry,
             (x + rx).max(if neck > 0. { hx + dw + 30. } else { x + rx }),
-            (y + ry).max(foot),
+            (y + ry).max(foot).max(if foot_most > 0. { foot_most + 90. } else { 0. }),
         );
+        if girth > 0. {
+            area = (area.0.min(tie_x - girth - 60.), area.1.min(0.), area.2.max(tie_x + girth + 60.), area.3.max(end + 30.));
+        }
         let shape = canvas(
             |_, _, _| {},
             move |_, _, window, _| window.paint_drop(Bounds::new(point(px(area.0), px(area.1)), size(px(area.2 - area.0), px(area.3 - area.1))), look),
@@ -1539,9 +2052,9 @@ impl Root {
             r.pill_down(p, e.position, window, cx);
             cx.stop_propagation();
         });
-        let glass = 1. - sm(0.3, 1., out);
+        let glass = if hung || shown[0] < 1. { 0. } else { 1. - sm(0.3, 1., out) };
         // (The bar's own shadow at its place there; the drop's takes over as it leaves.)
-        let shade = if out < 1. {
+        let shade = if out < 1. && !hung {
             let song = if p == Pill::Music { self.music_shade(cx) } else { None };
             bar_shade(song, 1. - out)
         } else {
@@ -1552,6 +2065,7 @@ impl Root {
         let edge = if dark { hsla(0., 0., 1., 0.17) } else { c(LINE) };
         // (While it moves nothing in it takes a press but itself.)
         let busy = held || rising || mode == Mode::Home || (q < 0.8 && mode != Mode::Up);
+        let corner_up = r * (1. - (flat * 2.).min(1.));
         let body = div()
             .id(("fly", p as usize))
             .absolute()
@@ -1559,7 +2073,8 @@ impl Root {
             .top(px(top))
             .w(px(w))
             .h(px(h))
-            .rounded(px(r))
+            .rounded_b(px(r))
+            .rounded_t(px(corner_up))
             .shadow(shade)
             .overflow_hidden()
             .occlude()
@@ -1567,7 +2082,7 @@ impl Root {
             .on_mouse_down(MouseButton::Left, press)
             .when(glass > 0.004, |d| {
                 // (The bar's pills count as on the page: their glass is the frosted picture.)
-                d.child(crate::scene::on_page(true)).child(div().absolute().inset_0().opacity(glass).children(bar_skin(r, None))).child(crate::scene::on_page(false))
+                d.child(crate::scene::on_page(true)).child(div().absolute().inset_0().opacity(glass).children(bar_skin(r, None, self.frame.under))).child(crate::scene::on_page(false))
             })
             .when_some(pill_words, |d, words_el| {
                 d.child(div().absolute().left(px(small.0)).top(px(small.1)).w(px(hw)).h(px(BAR_PILL_H)).opacity(words).font_features(tnum()).text_size(px(BAR_VALUE)).text_color(crate::kit::mix(c(TEXT_2), c(TEXT), 0.7 * out)).child(words_el))
@@ -1575,7 +2090,7 @@ impl Root {
             .children(hero.map(|h| div().absolute().inset_0().when(!full || p == Pill::Music, |d| d.opacity(alpha)).child(h)))
             // (Its form is laid out, unseen, from the moment it is held or sent up: the first look at its words costs
             // several frames, which would be missed as it opens.)
-            .when(q >= 0.1 || matches!(mode, Mode::Drag | Mode::Form), |d| {
+            .when_some(content.filter(|_| q >= 0.1 || matches!(mode, Mode::Drag | Mode::Form)), |d, content| {
                 d.child(
                     div()
                         .absolute()
@@ -1587,7 +2102,8 @@ impl Root {
                         .child(content),
                 )
             })
-            .when(rim > 0.01, |d| {
+            .children(faces)
+            .when(rim > 0.01 && !hung, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -1604,7 +2120,7 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fly, Mode, Pill};
+    use super::{Face, Fly, Mode, Pill};
 
     const VIEWS: [(f32, f32); 4] = [(1280., 800.), (860., 500.), (1920., 1040.), (2560., 1400.)];
 
@@ -1724,59 +2240,153 @@ mod tests {
         }
     }
 
-    /// The title bar's pills stand side by side, open downwards from there, and go down once it is too narrow.
+    /// Hangs `p` near the middle of the top edge.
+    fn put_up(f: &mut Fly, p: Pill) {
+        let (x, y, _) = f.bodies[p as usize].home;
+        f.hold(p, (x, y), false);
+        f.carry((f.view.0 / 2., 30.));
+        run(f, 0.5);
+        assert!(f.bodies[p as usize].tied && f.bodies[p as usize].met, "{p:?} is not caught");
+        f.let_go();
+        run(f, 2.);
+        let b = &f.bodies[p as usize];
+        assert!(b.mode == Mode::Up && b.hung && b.top.x == 0. && b.face == Face::Rest && f.settled(), "{p:?}: {:?} {}", b.mode, b.top.x);
+    }
+
+    fn is(f: &Fly, p: Pill, face: Face) {
+        let b = &f.bodies[p as usize];
+        let s = b.faces[face as usize - 1];
+        assert!(b.face == face && (b.w.x - s.0).abs() < 1. && (b.h.x - s.1).abs() < 1. && b.shown[face as usize] == 1., "{p:?}: {:?} {} {} for {face:?}", b.face, b.w.x, b.h.x);
+    }
+
+    /// Caught by the top edge they hang there side by side; one open, the others are icons; too narrow, they become
+    /// icons one after the other, then go down.
     #[test]
     fn up_there() {
         let mut f = fly((1920., 1040.));
         for p in Pill::ALL {
-            let (x, y, _) = f.bodies[p as usize].home;
-            f.hold(p, (x, y), false);
-            f.carry((960., 4.));
-            run(&mut f, 0.5);
-            f.let_go();
-            run(&mut f, 2.);
+            put_up(&mut f, p);
+            is(&f, p, Face::Rest);
         }
         assert_eq!(f.up(), Pill::ALL.to_vec());
-        for w in f.bodies.windows(2) {
-            assert!(w[0].x.x + w[0].w.x / 2. < w[1].x.x - w[1].w.x / 2.);
+        let apart = |f: &Fly| f.bodies.windows(2).all(|w| (w[1].x.x - w[1].w.x / 2. - w[0].x.x - w[0].w.x / 2. - super::UP_GAP).abs() < 1.);
+        assert!(apart(&f));
+        // The mouse on one: more of it, and back.
+        f.point_at(Pill::Music, true);
+        run(&mut f, 0.03);
+        is(&f, Pill::Music, Face::Rest);
+        run(&mut f, 2.);
+        is(&f, Pill::Music, Face::Peek);
+        f.point_at(Pill::Music, false);
+        run(&mut f, 2.);
+        is(&f, Pill::Music, Face::Rest);
+        // Pressed it opens and the others make room; another one pressed then takes over; pressed again it closes.
+        for p in Pill::ALL {
+            let b = &f.bodies[p as usize];
+            f.hold(p, (b.x.x, b.y.x), false);
+            f.let_go();
+            run(&mut f, 2.);
+            for q in Pill::ALL {
+                is(&f, q, if q == p { Face::Open } else { Face::Bud });
+            }
+            assert!(apart(&f) && f.shows(p) && f.settled());
         }
-        let b = &f.bodies[0];
-        f.hold(Pill::Left, (b.x.x, b.y.x), false);
+        let b = &f.bodies[2];
+        f.hold(Pill::Right, (b.x.x, 20.), false);
         f.let_go();
         run(&mut f, 2.);
-        let b = &f.bodies[0];
-        assert!(b.mode == Mode::Form && b.card && b.y.x > super::UP, "{:?}", b.mode);
-        f.home(Pill::Left);
+        Pill::ALL.into_iter().for_each(|p| is(&f, p, Face::Rest));
+        // (Narrower: the last ones are icons.)
+        f.room = (170., 170. + 240. + 58. * 2. + 12. + 5.);
         run(&mut f, 2.);
-        assert_eq!(f.up().len(), 3);
-        // (A narrower title bar: the last of them go down, the rest stay.)
-        f.room = (170., 170. + f.bodies[0].home.2 + 20.);
-        f.seats(None);
-        run(&mut f, 2.);
+        is(&f, Pill::Left, Face::Rest);
+        is(&f, Pill::Right, Face::Bud);
+        f.room = (170., 170. + 60.);
+        run(&mut f, 3.);
         assert_eq!(f.up(), vec![Pill::Left]);
         assert!(f.bodies[2].mode == Mode::Dock && f.settled());
     }
 
+    /// Hung, or closed, with the mouse on it: a line, until the mouse comes back to it.
+    #[test]
+    fn under_the_mouse() {
+        let mut f = fly((1280., 800.));
+        let (x, y, _) = f.bodies[0].home;
+        f.hold(Pill::Left, (x, y), false);
+        for at in [(500., 300.), (640., 30.)] {
+            f.carry(at);
+            f.point(Some(at));
+            run(&mut f, 0.5);
+        }
+        f.let_go();
+        run(&mut f, 2.);
+        f.point(Some((641., 24.)));
+        run(&mut f, 1.);
+        is(&f, Pill::Left, Face::Rest);
+        for (at, face) in [((640., 300.), Face::Rest), ((640., 20.), Face::Peek), ((640., 60.), Face::Peek)] {
+            f.point(Some(at));
+            run(&mut f, 1.5);
+            is(&f, Pill::Left, face);
+        }
+        for face in [Face::Open, Face::Rest] {
+            f.hold(Pill::Left, (f.bodies[0].x.x, 20.), false);
+            f.let_go();
+            run(&mut f, 2.);
+            is(&f, Pill::Left, face);
+        }
+        assert!(f.settled());
+    }
+
+    /// Pulled a little it goes back, its neighbour where it was; pulled far enough it snaps off, and is a pill again.
+    #[test]
+    fn pulled_down() {
+        for view in [(1280., 800.), (1920., 1040.)] {
+            for far in [30., 100.] {
+                let mut f = fly(view);
+                put_up(&mut f, Pill::Left);
+                put_up(&mut f, Pill::Music);
+                let (x, by) = (f.bodies[0].x.x, f.bodies[1].x.x);
+                f.hold(Pill::Left, (x, 20.), false);
+                f.carry((x + 40., 20. + far));
+                run(&mut f, 0.6);
+                let b = &f.bodies[0];
+                assert!(b.pulled.is_some() && b.tied && b.top.x > far * 0.7 && b.drawn_out().is_some() && (f.bodies[1].x.x - by).abs() < 1.);
+                f.let_go();
+                run(&mut f, 2.);
+                is(&f, Pill::Left, Face::Rest);
+                assert!((f.bodies[0].x.x - x).abs() < 1. && f.settled());
+            }
+            let mut f = fly(view);
+            put_up(&mut f, Pill::Left);
+            let x = f.bodies[0].x.x;
+            f.hold(Pill::Left, (x, 20.), false);
+            f.carry((x, 20. + super::SNAP + 60.));
+            run(&mut f, 1.);
+            let b = &f.bodies[0];
+            assert!(b.pulled.is_none() && !b.tied && !b.hung && b.face == Face::Pill && b.strand.x.abs() < 2.);
+            // (And back up, still held.)
+            f.carry((x, 30.));
+            run(&mut f, 1.);
+            assert!(f.bodies[0].tied);
+            f.carry((view.0 / 2., view.1 * 0.5));
+            run(&mut f, 0.5);
+            f.let_go();
+            run(&mut f, 2.);
+            assert!(f.bodies[0].mode == Mode::Form && !f.bodies[0].hung && f.settled());
+        }
+    }
+
     /// The song's words make its card longer: the one on the bar grows up from it, the one put somewhere down from its
-    /// top as far as the window lets it, the words in it with it and nothing else moving; also from the title bar.
+    /// top as far as the window lets it, the words in it with it and nothing else moving.
     #[test]
     fn grows_from_its_edge() {
         for view in VIEWS {
-            for way in 0..4 {
+            for way in 0..3 {
                 let mut f = fly(view);
-                let (x, y, _) = f.bodies[1].home;
                 let short = f.bodies[1].sizes;
                 match way {
                     0 => f.body(Pill::Music).open(view),
-                    1 | 2 => f.body(Pill::Music).bloom((view.0 / 2., if way == 1 { 160. } else { view.1 }), true, view),
-                    _ => {
-                        f.hold(Pill::Music, (x, y), false);
-                        f.carry((view.0 / 2., 4.));
-                        run(&mut f, 0.5);
-                        f.let_go();
-                        run(&mut f, 2.);
-                        f.body(Pill::Music).open(view);
-                    }
+                    _ => f.body(Pill::Music).bloom((view.0 / 2., if way == 1 { 160. } else { view.1 }), true, view),
                 }
                 run(&mut f, 2.);
                 let edges = |f: &Fly| (f.bodies[1].y.x - f.bodies[1].h.x / 2., f.bodies[1].y.x + f.bodies[1].h.x / 2.);
@@ -1904,6 +2514,7 @@ mod tests {
                         f.room.1 = 200. + roll(view.0 as u64) as f32;
                         f.seats(None);
                     }
+                    9 if roll(2) == 0 => f.point_at(p, roll(2) == 0),
                     0 | 1 => {
                         let b = &f.bodies[p as usize];
                         let on = (b.x.x + b.w.x * 0.3, b.y.x);
@@ -1926,7 +2537,8 @@ mod tests {
             f.let_go();
             f.check_held(|| false);
             run(&mut f, 3.);
-            assert!(f.settled(), "round {round}");
+            let b = f.bodies.iter().find(|b| !b.settled());
+            assert!(f.settled(), "round {round}: {:?}", b.map(|b| (b.pill, b.mode, b.face, b.shown, b.hung, b.tied, b.over)));
         }
     }
 }

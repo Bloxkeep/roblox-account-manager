@@ -1489,6 +1489,10 @@ impl D3D11Renderer {
                 a = a.min(look.rest_at[i] - look.rest_half[i]);
                 b = b.max(look.rest_at[i] + look.rest_half[i]);
             }
+            if look.strand_half > 0. {
+                a = a.min(if i == 0 { look.strand_x - look.strand_half - look.strand_round } else { 0. });
+                b = b.max(if i == 0 { look.strand_x + look.strand_half + look.strand_round } else { look.strand_end[1] });
+            }
             from[i] = (((a * k - reach) / GRID).floor() * GRID).clamp(0., most);
             to[i] = (((b * k + reach) / GRID).ceil() * GRID).clamp(0., most);
         }
