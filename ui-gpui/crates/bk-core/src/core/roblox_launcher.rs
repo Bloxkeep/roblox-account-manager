@@ -84,10 +84,10 @@ pub fn is_bloxkeep_program(path: &str) -> bool {
 /// Starts what stands in for the links' program (`fallback_launcher`) with the link. Roblox from the Microsoft Store
 /// starts inside its package: its client started on its own shows only an empty GameLaunchHelper window (class
 /// GDKActivationWindow, 0×0) that ends a few seconds later, and no Roblox.
-fn start_fallback(exe: &str, args: &[String], uri: &str) -> Res<()> {
+fn start_fallback(exe: &str, args: &[String], uri: &str) -> Res<Option<StartedClient>> {
     if installs::is_store_client(exe) {
         log::note("Roblox start: opened Roblox from the Microsoft Store inside its package.");
-        return start_in_store_package(&installs::find_store_client().unwrap_or_else(|| exe.to_string()), uri);
+        return start_in_store_package(&installs::find_store_client().unwrap_or_else(|| exe.to_string()), uri).map(|()| None);
     }
     let all: Vec<String> = args.iter().map(|a| a.replace("%1", uri)).collect();
     let mut refs: Vec<&str> = all.iter().map(String::as_str).collect();
@@ -233,18 +233,34 @@ fn not_found(text: String) -> Fail {
     Fail::user(text)
 }
 
+/// A Roblox client Bloxkeep started itself, held (roblox_exit::hold_started) so its end is noticed and its exit code read
+/// however soon it comes. None for a launcher's program or a link Windows opened: the client is started by another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StartedClient {
+    pub pid: i32,
+    /// FILETIME.
+    pub created: i64,
+}
+
+/// What `launch` started: the link's browser tracker id, and the client when Bloxkeep started that itself.
+#[derive(Clone, Debug)]
+pub struct Launched {
+    pub tracker: String,
+    pub client: Option<StartedClient>,
+}
+
 /// `launch_via`: "auto" = whatever Windows opens roblox-player: links with; "bloxstrap"/"fishstrap"/"voidstrap" = that
 /// launcher, keeping its mods; "roblox" = the official client; "direct" = the newest RobloxPlayerBeta.exe;
 /// "other:<Name>" and "custom" get the link as their first argument, as Windows would.
 /// Returns the link's browser tracker id, new per launch: it is on the client's command line, so its window can be
 /// told apart (roblox_processes::launch_tracker_of).
 /// `client`: a client to start as it is, past the choice: the build the windows open run on (roblox_installs::kept_copy).
-pub fn launch(ticket: &str, target: Option<&GameTarget>, launch_via: &str, custom_launcher: &str, client: Option<&str>) -> Res<String> {
+pub fn launch(ticket: &str, target: Option<&GameTarget>, launch_via: &str, custom_launcher: &str, client: Option<&str>) -> Res<Launched> {
     let tracker = new_browser_tracker_id();
     let uri = build_launch_uri(ticket, target, Some(&tracker));
     if let Some(client) = client {
-        start(client, &[&uri])?;
-        return Ok(tracker);
+        let client = start(client, &[&uri])?;
+        return Ok(Launched { tracker, client });
     }
     let mut launch_via = launch_via.to_string();
     // Windows would only show its own error for a client missing its DLL: another build opens instead, or this is said.
@@ -263,9 +279,9 @@ pub fn launch(ticket: &str, target: Option<&GameTarget>, launch_via: &str, custo
     if let Some(other) = other_name(&launch_via) {
         let exe = installs::find_bootstrapper(&other).ok_or_else(|| not_found(l::f("{0} is not installed.", &[&other])))?;
         start(&exe, &[&uri])?;
-        return Ok(tracker);
+        return Ok(Launched { tracker, client: None });
     }
-    match launch_via.as_str() {
+    let client = match launch_via.as_str() {
         "custom" => {
             // One on the network (a vault from elsewhere, say) is treated as gone: never looked at, never started.
             if !custom_launcher_ready(custom_launcher) {
@@ -274,9 +290,9 @@ pub fn launch(ticket: &str, target: Option<&GameTarget>, launch_via: &str, custo
             // Picked before Bloxkeep refused its own programs there: opened as Default would.
             if is_bloxkeep_program(custom_launcher) {
                 log::note("Roblox start: the program picked to open Roblox is Bloxkeep's own; opened as Default instead.");
-                open_auto(&uri)?;
+                open_auto(&uri)?.1
             } else {
-                start(custom_launcher, &[&uri])?;
+                start(custom_launcher, &[&uri])?
             }
         }
         "bloxstrap" | "corestrap" | "fishstrap" | "voidstrap" => {
@@ -288,39 +304,84 @@ pub fn launch(ticket: &str, target: Option<&GameTarget>, launch_via: &str, custo
                 _ => "Voidstrap",
             };
             let exe = installs::find_bootstrapper(name).ok_or_else(|| not_found(l::f("{0} is not installed.", &[&name])))?;
-            start(&exe, &["-player", &uri])?;
+            start(&exe, &["-player", &uri])?
         }
         "roblox" => {
             let exe = installs::find_official_client().ok_or_else(|| not_found(l::t("The official Roblox client is not installed.")))?;
-            start(&exe, &[&uri])?;
+            start(&exe, &[&uri])?
         }
         "direct" => {
             // Roblox VNG's client only when no other is on the PC: always the last choice.
             let exe = installs::find_any_client().or_else(installs::find_vng_client).ok_or_else(|| {
                 not_found(l::t("RobloxPlayerBeta.exe was not found. Pick another option under Settings › Launching › Open Roblox with, or reinstall Roblox."))
             })?;
-            start(&exe, &[&uri])?;
+            start(&exe, &[&uri])?
         }
         "vng" => {
             let exe = installs::find_vng_client()
                 .ok_or_else(|| not_found(l::t("Roblox VNG isn't installed. Pick another option under Settings › Launching › Open Roblox with.")))?;
-            start(&exe, &[&uri])?;
+            start(&exe, &[&uri])?
         }
         "store" => {
             let exe = installs::find_store_client().ok_or_else(|| {
                 not_found(l::t("Roblox from the Microsoft Store isn't installed. Pick another option under Settings › Launching › Open Roblox with."))
             })?;
             start_in_store_package(&exe, &uri)?;
+            None
         }
-        _ => {
-            open_auto(&uri)?;
-        }
-    }
-    Ok(tracker)
+        _ => open_auto(&uri)?.1,
+    };
+    Ok(Launched { tracker, client })
 }
 
-/// Default: whatever Windows opens roblox-player: links with. Returns the program's name (for error.log).
-fn open_auto(uri: &str) -> Res<String> {
+/// Roblox's own install in place of Bloxkeep's build, which ends as it starts on this PC (roblox_builds::fails_here).
+/// Started as Windows opens a link from the website, not as `start` does (Explorer as its parent, variables added): a
+/// person's PC where every client Bloxkeep started ended at once played the ones opened from outside Bloxkeep.
+pub fn launch_own_install(ticket: &str, target: Option<&GameTarget>) -> Res<Launched> {
+    let tracker = new_browser_tracker_id();
+    let client = open_own_install(&build_launch_uri(ticket, target, Some(&tracker)))?.1;
+    Ok(Launched { tracker, client })
+}
+
+fn open_own_install(uri: &str) -> Res<(String, Option<StartedClient>)> {
+    let exe = installs::live_beside(installs::find_official_client()).ok_or_else(not_installed)?;
+    let client = shell_start(&exe, uri)?;
+    Ok((file_name(&exe), client))
+}
+
+/// `exe` with one argument (no spaces or quotes in it: a launch link), started by Windows' shell from the temp folder.
+pub(crate) fn shell_start(exe: &str, arg: &str) -> Res<Option<StartedClient>> {
+    use std::os::windows::io::{AsHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::GetProcessId;
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let (verb, file, params, dir) = (wide("open"), wide(exe), wide(arg), wide(&std::env::temp_dir().to_string_lossy()));
+    // SAFETY: a plain struct, its size given; the strings are NUL-terminated and outlive the call; the process handle it
+    // gives is ours, owned at once.
+    unsafe {
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = file.as_ptr();
+        info.lpParameters = params.as_ptr();
+        info.lpDirectory = dir.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        if ShellExecuteExW(&mut info) == 0 {
+            return Err(fail_of("Win32Exception", std::io::Error::last_os_error()));
+        }
+        if info.hProcess.is_null() {
+            return Ok(None);
+        }
+        let process = OwnedHandle::from_raw_handle(info.hProcess);
+        let pid = GetProcessId(info.hProcess) as i32;
+        Ok(crate::core::roblox_exit::hold_started(pid, process.as_handle()).map(|created| StartedClient { pid, created }))
+    }
+}
+
+/// Default: whatever Windows opens roblox-player: links with. Returns the program's name (for error.log), and the client if it
+/// is one Bloxkeep started.
+fn open_auto(uri: &str) -> Res<(String, Option<StartedClient>)> {
         if !links_open() {
             // No handler, yet a client may remain: another Roblox's uninstaller takes the links with it (seen
             // 2026-10-19: VNG installed over Bloxstrap, then removed). Whatever is left opens it.
@@ -330,8 +391,8 @@ fn open_auto(uri: &str) -> Res<String> {
                     file_name(&exe),
                     file_name(&dir_name(&exe).unwrap_or_default())
                 ));
-                start_fallback(&exe, &args, uri)?;
-                return Ok(file_name(&exe));
+                let client = start_fallback(&exe, &args, uri)?;
+                return Ok((file_name(&exe), client));
             }
             // A FileNotFoundException, like the other options' "not installed": its sentence is shown as it is.
             if let Some(vng) = installs::protocol_handler_path()
@@ -353,8 +414,8 @@ fn open_auto(uri: &str) -> Res<String> {
                 file_name(&dir_name(&links).unwrap_or_default()),
                 file_name(&dir_name(&live).unwrap_or_default())
             ));
-            start(&live, &[uri])?;
-            return Ok(file_name(&live));
+            let client = start(&live, &[uri])?;
+            return Ok((file_name(&live), client));
         }
     // Bloxkeep holds the links (roblox_links): the program it replaced, never the link again (that would start Bloxkeep).
     if crate::core::roblox_links::held() {
@@ -363,7 +424,7 @@ fn open_auto(uri: &str) -> Res<String> {
     note_links();
     // Not in Bloxkeep's folder (see Program.Main): the launcher may keep running as long as Roblox does.
     shell_open(uri)?;
-    Ok("the link's handler".into())
+    Ok(("the link's handler".into(), None))
 }
 
 /// A link from the website, Bloxkeep holding the links (roblox_links::open): Roblox opens the way Default opens it,
@@ -375,6 +436,9 @@ pub fn open_link(uri: &str) -> Res<String> {
         log::note("Roblox start: the link handler's Roblox is missing RobloxPlayerBeta.dll; opened directly instead.");
         start(&exe, &[uri])?;
         return Ok(file_name(&exe));
+    }
+    if crate::core::roblox_builds::meant_for("auto") && crate::core::roblox_builds::fails_here() {
+        return open_own_install(uri).map(|o| o.0);
     }
     // The links were Roblox's own: Bloxkeep's build of Roblox (roblox_builds), which never runs Roblox's updater, so a
     // Play on the website can't close the Roblox windows open. Its mods as the windows Bloxkeep opens get them.
@@ -389,7 +453,7 @@ pub fn open_link(uri: &str) -> Res<String> {
         start(&exe, &[uri])?;
         return Ok(format!("Bloxkeep's copy with the mods ({})", file_name(&exe)));
     }
-    open_auto(uri)
+    open_auto(uri).map(|o| o.0)
 }
 
 /// A link from the website with mods on (Roblox › Mods): Bloxkeep's copy of Roblox's build with them, as the windows
@@ -423,14 +487,14 @@ fn link_mods_client() -> Option<String> {
 
 /// The command Bloxkeep replaced, run for the link as Windows would have run it ("%1" the link); with none, whatever
 /// Roblox is left here.
-fn start_before(uri: &str) -> Res<String> {
+fn start_before(uri: &str) -> Res<(String, Option<StartedClient>)> {
     let parts = crate::core::roblox_links::before().and_then(|c| split_command(&c)).filter(|(exe, _)| installs::file_exists(exe));
     let (exe, args) = match parts {
         Some(p) => p,
         None => fallback_launcher().ok_or_else(not_installed)?,
     };
-    start_fallback(&exe, &args, uri)?;
-    Ok(file_name(&exe))
+    let client = start_fallback(&exe, &args, uri)?;
+    Ok((file_name(&exe), client))
 }
 
 /// A registry command as its program and its arguments, quotes taken off ("\"C:\…\Bloxstrap.exe\" -player \"%1\"").
@@ -523,7 +587,13 @@ fn shell_open(uri: &str) -> Res<()> {
     Ok(())
 }
 
-fn start(exe: &str, args: &[&str]) -> Res<()> {
+/// Starts the program; a Roblox client is held (StartedClient), a launcher's isn't.
+fn start(exe: &str, args: &[&str]) -> Res<Option<StartedClient>> {
+    use std::os::windows::io::{AsHandle, BorrowedHandle};
+    let client = eq_ci(&file_name(exe), "RobloxPlayerBeta.exe");
+    let hold = |pid: i32, process: BorrowedHandle<'_>| {
+        client.then(|| crate::core::roblox_exit::hold_started(pid, process)).flatten().map(|created| StartedClient { pid, created })
+    };
     let dir = dir_name(exe).unwrap_or_default();
     // (Under the desktop's process, not Bloxkeep's: in Task Manager a Roblox window is its own app, its memory not
     // counted as Bloxkeep's. See start_beside_shell.)
@@ -533,13 +603,13 @@ fn start(exe: &str, args: &[&str]) -> Res<()> {
     let debug_port = crate::core::roblox_site::take_pending_debug_port();
     let env: Vec<(&str, String)> = crate::core::roblox_site::webview_env_with(debug_port).into_iter().collect();
     if let Some(started) = crate::core::win_kit::start_beside_shell(exe, args, &dir, &env) {
-        return started.map(drop).map_err(|e| fail_of("Win32Exception", e));
+        return started.map(|(pid, _, process)| hold(pid as i32, process.as_handle())).map_err(|e| fail_of("Win32Exception", e));
     }
     let mut cmd = Command::new(exe);
     cmd.args(args).current_dir(dir);
     cmd.envs(env.iter().map(|(k, v)| (*k, v.as_str())));
     // The child is not waited for; dropping it leaves it running.
-    cmd.spawn().map(drop).map_err(|e| fail_of("Win32Exception", e))
+    cmd.spawn().map(|child| hold(child.id() as i32, child.as_handle())).map_err(|e| fail_of("Win32Exception", e))
 }
 
 /// The ticket in a launch link, and any long token-like run (a wrapped line may cut "gameinfo:" off).

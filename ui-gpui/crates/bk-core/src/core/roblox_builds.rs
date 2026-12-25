@@ -268,10 +268,32 @@ pub fn turn_off() {
     OFF.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether windows opened this way start Bloxkeep's builds: "Roblox" and "Directly", and "Default" when the links
+/// A suite about these builds, with a %LOCALAPPDATA% of its own (roblox_installs::set_local).
+pub(crate) fn turn_on() {
+    OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The folder of the build a client file is in.
+pub fn folder_of(exe: &str) -> Option<String> {
+    roblox_installs::dir_name(exe).map(|d| roblox_installs::file_name(&d))
+}
+
+/// The build windows would open on ends as it starts on this PC (App::own_build_quit), and Roblox's own install is here
+/// to open them instead. Over once another build comes, which is tried again.
+pub fn fails_here() -> bool {
+    let Some(fails) = crate::core::prefs::lock().own_build_fails.clone() else { return false };
+    current_client().and_then(|c| folder_of(&c)).is_some_and(|f| f.eq_ignore_ascii_case(&fails)) && roblox_installs::find_official_client().is_some()
+}
+
+/// Whether windows opened this way start Bloxkeep's builds: the option is for them (`meant_for`) and they run here.
+pub fn applies_to(launch_via: &str) -> bool {
+    meant_for(launch_via) && !fails_here()
+}
+
+/// Whether this launch option is one for Bloxkeep's builds: "Roblox" and "Directly", and "Default" when the links
 /// open Roblox's own client (or nothing: Roblox isn't installed). Launchers (Bloxstrap and the like, a hand-picked one),
 /// the Store edition and Roblox VNG keep their own copies of Roblox.
-pub fn applies_to(launch_via: &str) -> bool {
+pub fn meant_for(launch_via: &str) -> bool {
     if OFF.load(std::sync::atomic::Ordering::Relaxed) {
         return false;
     }

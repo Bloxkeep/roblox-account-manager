@@ -505,9 +505,9 @@ pub fn local_app_data() -> std::path::PathBuf {
 /// Bloxkeep: Task Manager groups a program under the app that started it and counts its memory there, so every Roblox
 /// window Bloxkeep opened showed inside Bloxkeep (2 GB "Bloxkeep" while a window loaded its game). Started this way it
 /// is an app of its own, as when the person opens Roblox. Bloxkeep's own environment; the rights are Explorer's (the
-/// same person's, not raised), with `env`'s variables added (replacing any of the same name). Its pid and creation
-/// time; None when there is no shell to start it under (then the caller starts it itself).
-pub fn start_beside_shell(exe: &str, args: &[&str], dir: &str, env: &[(&str, String)]) -> Option<std::io::Result<(u32, i64)>> {
+/// same person's, not raised), with `env`'s variables added (replacing any of the same name). Its pid, creation time
+/// and handle; None when there is no shell to start it under (then the caller starts it itself).
+pub fn start_beside_shell(exe: &str, args: &[&str], dir: &str, env: &[(&str, String)]) -> Option<std::io::Result<(u32, i64, std::os::windows::io::OwnedHandle)>> {
     use windows_sys::Win32::{
         Foundation::FILETIME,
         System::Threading::{
@@ -612,8 +612,8 @@ pub fn start_beside_shell(exe: &str, args: &[&str], dir: &str, env: &[(&str, Str
                     let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
                     GetProcessTimes(pi.hProcess, &mut created, &mut exited, &mut kernel, &mut user);
                     CloseHandle(pi.hThread);
-                    CloseHandle(pi.hProcess);
-                    Ok((pi.dwProcessId, ((created.dwHighDateTime as i64) << 32) | created.dwLowDateTime as i64))
+                    let process = <std::os::windows::io::OwnedHandle as std::os::windows::io::FromRawHandle>::from_raw_handle(pi.hProcess);
+                    Ok((pi.dwProcessId, ((created.dwHighDateTime as i64) << 32) | created.dwLowDateTime as i64, process))
                 } else {
                     Err(std::io::Error::last_os_error())
                 });
