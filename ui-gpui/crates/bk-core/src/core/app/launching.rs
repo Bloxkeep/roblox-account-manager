@@ -28,7 +28,7 @@ use crate::core::{
     roblox_api::{self, ServerInfo, is_fail_kind, realm},
     roblox_flags, roblox_game_settings, roblox_installs, roblox_launcher,
     roblox_log_watcher::ClientState,
-    roblox_cookie_jar, roblox_processes, rt, system_memory,
+    roblox_cookie_jar, roblox_exit, roblox_processes, rt, system_memory,
     vault::Vault,
     win_kit::{self, Rect, Size},
     window_desk::{Arrangement, Lift, choose_tiles},
@@ -256,6 +256,8 @@ pub struct LaunchingState {
     /// Of those, the ones that ended held on Roblox's human check (`wait_opens_itself`): the clients that ran then and
     /// aren't what Roblox opened in its place.
     pub opens_itself: RefCell<Vec<(Rc<PendingLaunch>, HashSet<i32>)>>,
+    /// The client Bloxkeep started itself for each launch still pending, and the build of its own it is (its folder).
+    pub started: RefCell<Vec<(Rc<PendingLaunch>, (roblox_launcher::StartedClient, Option<String>))>>,
     /// Launches whose window didn't come within PENDING_TIMEOUT: one appearing within LATE_TIMEOUT more is still
     /// claimed for it (see track_processes).
     pub late: RefCell<Vec<Rc<PendingLaunch>>>,
@@ -1495,6 +1497,9 @@ impl App {
                         log::note_file(&format!("Roblox pid={pid} window details: {window}"));
                     }
                     self.window_came_up();
+                    if get_by(&self.launching.started.borrow(), &launch).is_some_and(|(client, build)| client.pid == pid && build.is_some()) {
+                        self.own_build_opened();
+                    }
                 }
                 changed = true;
             }
@@ -1505,6 +1510,16 @@ impl App {
                 let itself = old.is_some();
                 let grace = if itself { OPENS_ITSELF_GRACE } else { super::controller::PENDING_GONE_GRACE };
                 let old = old.unwrap_or_default();
+                let started = get_by(&self.launching.started.borrow(), &launch);
+                // Started by Bloxkeep and gone before any look at the processes found it: its held handle says when. Without
+                // it nothing but PENDING_TIMEOUT ended the wait, and the next accounts waited those two minutes too.
+                if let Some((client, _)) = &started
+                    && seen_alive(self, &launch).is_none()
+                    && let Some(ended) = roblox_exit::ended_at(client.pid)
+                {
+                    set_seen_alive(self, &launch, win_kit::filetime_to_stamp(ended).min(now));
+                    self.controller.pending_seen_pid.borrow_mut().insert(LaunchRef(launch.clone()), client.pid);
+                }
                 if let Some(new) = pids.iter().copied().find(|p| !launch.before.contains(p) && !claimed.contains(p) && !old.contains(p)) {
                     set_seen_alive(&self, &launch, now);
                     self.controller.pending_seen_pid.borrow_mut().insert(LaunchRef(launch.clone()), new);
@@ -1538,10 +1553,17 @@ impl App {
                     // neither, it ended itself (handing its launch on, or giving up as it started).
                     if let Some(pid) = self.controller.pending_seen_pid.borrow_mut().remove(&LaunchRef(launch.clone())) {
                         let ran_for = Duration::from_secs_f64(now.secs_since(launch.started_at.get()).max(0.0));
+                        let ended = roblox_exit::ended_at(pid);
+                        let how = roblox_exit::take(pid).map_or("exit code unknown (no handle on it)".to_string(), |e| roblox_exit::meaning(e.code));
+                        let ran = started.as_ref().filter(|(c, _)| c.pid == pid).zip(ended).map(|((c, _), at)| (at - c.created).max(0) as f64 / 10_000_000.);
+                        let how = ran.map_or(how.clone(), |ran| format!("ran {ran:.1} s, {how}"));
+                        if let (Some(ran), Some((_, Some(build)))) = (ran, &started) {
+                            self.own_build_quit(build, &launch, ran);
+                        }
                         crate::threads::run(move || {
                             let found = crate::core::roblox_crash_info::describe(pid, ran_for);
                             log::note(&format!(
-                                "Launch: the Roblox that quit ({pid}, within {} s of the launch) left: {}.",
+                                "Launch: the Roblox that quit ({pid}, within {} s of the launch): {how}; it left {}.",
                                 ran_for.as_secs(),
                                 found.as_deref().unwrap_or("no crash report, no Windows error record")
                             ));
@@ -1571,6 +1593,15 @@ impl App {
                 }
             }
         }
+        // (Claimed, dropped or called off: no longer held for its launch.)
+        let waiting = pending(self);
+        self.launching.started.borrow_mut().retain(|(l, (client, _))| {
+            let keep = has_launch(&waiting, l);
+            if !keep {
+                roblox_exit::let_go(client.pid);
+            }
+            keep
+        });
         // Late launches, oldest first, take a window named for them, else only one no pending launch could be taking and that
         // isn't signed in as someone else: with none pending, any window opened by hand would do (Start menu, no tracker id).
         let mut late = self.launching.late.borrow().clone();
@@ -1785,6 +1816,8 @@ impl App {
         // Roblox build never closes the windows open, so nothing is held back or updated first: this window opens on the
         // new build, the ones open keep theirs.
         let own_client = if crate::core::roblox_builds::applies_to(launch_via) { self.own_client(account.id, ct).await? } else { None };
+        // Those end as they start on this PC (own_build_quit): Roblox's own install, opened as the website opens it.
+        let own_install = own_client.is_none() && crate::core::roblox_builds::meant_for(launch_via) && crate::core::roblox_builds::fails_here();
         let chosen_via = launch_via.to_string();
         let launch_via = if own_client.is_some() { chosen_via.clone() } else { roblox_installs::updating_option(launch_via, self.roblox_version_dto().up_to_date) };
         if launch_via != chosen_via {
@@ -1864,7 +1897,8 @@ impl App {
         }
         // Mods (Roblox › Mods) laid into Roblox's own builds, and the ones turned off taken out (core/roblox_mods.rs).
         // (Roblox's own folder is never written: a window with mods opens from Bloxkeep's copy of the build.)
-        let mods = super::super::roblox_mods::applies_to(&launch_via);
+        // (None on the way past a build that doesn't start here: that copy would be started the same way.)
+        let mods = !own_install && super::super::roblox_mods::applies_to(&launch_via);
         let mut mod_client = None;
         if mods && kept_build.is_none() {
             let client = flags_client(&launch_via, &settings.custom_launcher);
@@ -1896,11 +1930,17 @@ impl App {
         let start_from = client.map(str::to_string).or_else(|| roblox_installs::client_for(&launch_via, &custom));
         self.clean_sign_in(account.id, start_from.as_deref(), &mut tray_copies, ct).await?;
         let auto_solve_captcha = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
-        let debug_port = if auto_solve_captcha { crate::core::roblox_site::pick_debug_port() } else { 0 };
+        // (Roblox's own install opened as the website opens it takes no variables, so no port for the solver either.)
+        let as_website = own_install && client.is_none();
+        let debug_port = if auto_solve_captcha && !as_website { crate::core::roblox_site::pick_debug_port() } else { 0 };
         if debug_port != 0 {
             crate::core::roblox_site::set_pending_debug_port(debug_port);
         }
-        let tracker = roblox_launcher::launch(&ticket, target.as_ref(), &launch_via, &custom, client)?;
+        let roblox_launcher::Launched { tracker, client: started } = if as_website {
+            roblox_launcher::launch_own_install(&ticket, target.as_ref())?
+        } else {
+            roblox_launcher::launch(&ticket, target.as_ref(), &launch_via, &custom, client)?
+        };
         log::note(&format!(
             "Roblox start: account {} via {launch_via}{}, {}{}{}, {} Roblox already running.",
             short(account.id),
@@ -1908,7 +1948,7 @@ impl App {
                 .as_deref()
                 .and_then(roblox_installs::dir_name)
                 .map(|d| format!(" on Bloxkeep's build {}{}", roblox_installs::file_name(&d), if mod_client.is_some() { " (with mods)" } else { "" }))
-                .unwrap_or_default(),
+                .unwrap_or_else(|| if as_website { " on Roblox's own install, as the website opens it".to_string() } else { String::new() }),
             match &target {
                 None => "home screen".to_string(),
                 Some(t) => format!("place {}", t.place_id),
@@ -1948,6 +1988,10 @@ impl App {
         });
         if of_launch {
             self.steps_started(&launch);
+        }
+        if let Some(started) = started {
+            let build = own_client.as_deref().and_then(crate::core::roblox_builds::folder_of);
+            self.launching.started.borrow_mut().push((launch.clone(), (started, build)));
         }
         self.controller.pending.borrow_mut().push(launch);
         self.note_activity(

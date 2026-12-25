@@ -96,7 +96,7 @@ Bloxkeep posts through a webhook: a link that lets a program post to one channel
 
 ## Status message
 
-**Keep a status message up to date**, with **Every 2 / 5 / 10 / 15 / 30 / 60 min**. It never pings. When Bloxkeep is locked or closed, it says so.
+**Keep a status message up to date**, with **Every 2 / 5 / 10 / 15 / 30 / 60 min**. It never pings. It is one message, edited in place, so it moves up as the channel fills: turn the switch off and on again for a new one at the bottom, and the old one is deleted. When Bloxkeep is locked or closed, it says so.
 
 ## Pings
 

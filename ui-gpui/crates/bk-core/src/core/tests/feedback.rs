@@ -106,6 +106,11 @@ impl Drop for StandInServer {
 
 /// The head and body of one HTTP request (Content-Length bodies, as ureq sends them).
 pub(crate) fn read_request(stream: &mut TcpStream) -> Option<Got> {
+    read_request_at(stream).map(|(_, got)| got)
+}
+
+/// A request with the path it asked for.
+pub(crate) fn read_request_at(stream: &mut TcpStream) -> Option<(String, Got)> {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
     let head_end = loop {
@@ -122,7 +127,7 @@ pub(crate) fn read_request(stream: &mut TcpStream) -> Option<Got> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let method = first.next()?.to_string();
-    first.next()?;
+    let path = first.next()?.to_string();
     let headers: Vec<(String, String)> =
         lines.filter_map(|l| l.split_once(':').map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))).collect();
     let length: usize = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
@@ -135,7 +140,7 @@ pub(crate) fn read_request(stream: &mut TcpStream) -> Option<Got> {
         body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(length);
-    Some(Got { method, headers, body })
+    Some((path, Got { method, headers, body }))
 }
 
 pub(crate) fn write_response(stream: &mut TcpStream, status: u16, body: &str) {

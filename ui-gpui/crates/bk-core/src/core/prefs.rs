@@ -283,6 +283,9 @@ pub struct State {
     pub multi_roblox_at_start: bool,
     /// A Roblox client seen running on this PC (its file): see roblox_installs::note_running.
     pub seen_roblox: Option<String>,
+    /// The build of Bloxkeep's own (its folder) that ends as it starts on this PC, so windows open on Roblox's own
+    /// install instead until another build comes: see app/own_builds.rs own_build_quit.
+    pub own_build_fails: Option<String>,
     pub game_feeds: FeedPrefs,
     pub wikis: WikiPrefs,
     /// Keys this build doesn't know (a newer one wrote them): saved back untouched rather than dropped.
@@ -345,6 +348,7 @@ impl Default for State {
             foreign_restore: None,
             multi_roblox_at_start: false,
             seen_roblox: None,
+            own_build_fails: None,
             game_feeds: FeedPrefs::default(),
             wikis: WikiPrefs::default(),
             extra: IndexMap::new(),
@@ -478,7 +482,7 @@ const KNOWN: &[&str] = &[
     "multiRobloxAtStart", "seenRoblox", "discordPresence", "customTheme", "vaults", "lastVault", "askVault", "countOnline", "onlineId",
     "knownVaultIds", "foreignRestore", "savedThemes", "gameFeeds", "wikis",
     // Read and written here, but not in the C#'s list: kept out of `extra`, where a stale copy (remoteKey, a secret) sat.
-    "globalHotkeys", "boardName", "boardNameChosen", "firstOpenTold", "remoteControl", "remoteKey",
+    "globalHotkeys", "boardName", "boardNameChosen", "firstOpenTold", "ownBuildFails", "remoteControl", "remoteKey",
 ];
 
 /// String length as C# counts it (UTF-16 units).
@@ -726,6 +730,9 @@ pub fn load() {
     }
     if is_true(&root, "multiRobloxAtStart") {
         s.multi_roblox_at_start = true;
+    }
+    if let Some(fails) = text(&root, "ownBuildFails").filter(|f| crate::core::roblox_builds::is_build_name(f) && len16(f) <= 80) {
+        s.own_build_fails = Some(fails.to_string());
     }
     if let Some(seen) = text(&root, "seenRoblox").filter(|p| len16(p) <= 1024) {
         s.seen_roblox = Some(seen.to_string());
@@ -1203,6 +1210,7 @@ fn snapshot(s: &State, language: &str) -> Map<String, Value> {
     put("multiWorked", json!(s.multi_worked));
     put("multiRobloxAtStart", json!(s.multi_roblox_at_start));
     put("seenRoblox", json!(s.seen_roblox));
+    put("ownBuildFails", json!(s.own_build_fails));
     put("knownVaultIds", json!(ordinal_sorted(&s.known_vault_ids)));
     put("foreignRestore", json!(s.foreign_restore));
     let feeds = &s.game_feeds;

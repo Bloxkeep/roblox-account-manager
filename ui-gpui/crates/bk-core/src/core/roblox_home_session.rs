@@ -143,7 +143,7 @@ impl RobloxHomeSession {
         let exe = Path::new(&alias).join("RobloxPlayerBeta.exe").to_string_lossy().into_owned();
         if let Some(started) = crate::core::win_kit::start_beside_shell(&exe, &[], &alias, &crate::core::roblox_site::webview_env().into_iter().collect::<Vec<_>>()) {
             return match started {
-                Ok((pid, created)) => {
+                Ok((pid, created, _)) => {
                     self.client_paths.insert((pid as i32, created), true);
                     Ok(())
                 }

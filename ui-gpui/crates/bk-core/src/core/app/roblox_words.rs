@@ -65,6 +65,12 @@ impl App {
         handed_to_tray_by(&lines)
     }
 
+    /// A client of this launch began a Roblox log: it got as far as running.
+    pub fn left_a_log(&self, launch: &PendingLaunch) -> bool {
+        let logs = self.controller.logs.borrow();
+        !logs.ended_since(launch.started_at.get(), &launch.before).is_empty() || !logs.unfollowed_logs_since(launch.started_at.get()).is_empty()
+    }
+
     /// A window came up: the run of quits (note_quit) is over.
     pub fn window_came_up(&self) {
         QUITS_IN_A_ROW.with(|q| q.set(0));

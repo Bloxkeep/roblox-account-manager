@@ -171,6 +171,37 @@ pub const LOGO: &str = "https://raw.githubusercontent.com/Bloxkeep/roblox-accoun
 static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| crate::net::builder().timeout(Duration::from_secs(15)).redirects(0).build());
 // PORT: PooledConnectionLifetime (5 min) has no ureq setting; ureq keeps idle connections in its own pool.
 
+/// Deletes a message the webhook posted. `Sent`: it is deleted.
+pub fn delete(url: &str, message_id: &str) -> DiscordResult {
+    let Some(target) = try_normalize(Some(url)).filter(|_| is_id(Some(message_id))) else { return DiscordResult::of(DiscordOutcome::MessageGone) };
+    let resp = match HTTP.request("DELETE", &format!("{}/messages/{message_id}", reached(target))).set("User-Agent", "Bloxkeep").call() {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+        // (Only the kind: ureq's message names the link.)
+        Err(e) => return DiscordResult::with_error(DiscordOutcome::Offline, Some(format!("{:?}", e.kind()))),
+    };
+    let status = resp.status();
+    match status {
+        200..=299 => DiscordResult::of(DiscordOutcome::Sent),
+        // The message or the whole webhook is gone: nothing left to delete.
+        404 => DiscordResult::of(DiscordOutcome::MessageGone),
+        429 => {
+            let seconds = resp.header("Retry-After").and_then(|s| s.trim().parse::<f64>().ok()).filter(|s| s.is_finite()).unwrap_or(5.0);
+            DiscordResult { wait: Duration::from_secs_f64(seconds.clamp(1.0, 600.0)), ..DiscordResult::of(DiscordOutcome::RateLimited) }
+        }
+        s if s >= 500 => DiscordResult::with_error(DiscordOutcome::Offline, Some(format!("HTTP {status}"))),
+        _ => DiscordResult::with_error(DiscordOutcome::Rejected, Some(format!("HTTP {status}"))),
+    }
+}
+
+/// Where a webhook's link is reached: Discord, or BLOXKEEP_DISCORD_URL (the checks' own little server, on this PC only:
+/// a link is a secret).
+fn reached(target: String) -> String {
+    match std::env::var("BLOXKEEP_DISCORD_URL").ok().filter(|u| u.starts_with("http://127.0.0.1:")) {
+        Some(here) => target.replacen("https://discord.com", &here, 1),
+        None => target,
+    }
+}
+
 // discord.com, discordapp.com and their canary./ptb. hosts, an optional API version, then the webhook's id and token.
 // (.NET's `$` also matches before a final "\n": `\n?\z` here.)
 static WEBHOOK_PATTERN: LazyLock<Regex> =
@@ -462,6 +493,7 @@ pub fn send(url: &str, payload: &mut Map<String, Value>, edit_message_id: Option
         }
         _ => ("application/json; charset=utf-8".to_string(), json_text.into_bytes()),
     };
+    let target = reached(target);
     let edit_id = edit_message_id.unwrap_or("");
     let address = if edit {
         format!("{target}/messages/{edit_id}")

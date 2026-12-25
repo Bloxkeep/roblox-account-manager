@@ -455,6 +455,8 @@ struct Swap {
 /// The pills out of the bar and the launch shown (Root's own).
 pub struct Fly {
     bodies: [Body; 3],
+    /// The pills the bar leaves out and this layer draws, as both were last told (`bar_changed`).
+    told: [bool; 3],
     press: Option<Press>,
     mouse: (f32, f32),
     smooth: (f32, f32),
@@ -485,6 +487,7 @@ impl Default for Fly {
     fn default() -> Self {
         Self {
             bodies: [Body::new(Pill::Left), Body::new(Pill::Music), Body::new(Pill::Right)],
+            told: [false; 3],
             press: None,
             mouse: (0., 0.),
             smooth: (0., 0.),
@@ -534,9 +537,20 @@ impl Fly {
         self.launch.is_some()
     }
 
-    /// The bar leaves this pill out: it is somewhere else, or drawn over its place with a launch in it.
+    /// The bar leaves this pill out, and it is drawn here. (Not `away` itself: a pill that lands does so as this layer
+    /// is drawn, after the bar was; left to neither, it would be gone for a frame.)
     pub fn out(&self, p: Pill) -> bool {
-        self.bodies[p as usize].mode != Mode::Dock || (p == Pill::Left && (self.launch.is_some() || self.swap.is_some()))
+        self.told[p as usize]
+    }
+
+    /// The pill is more than a pill: its picture is drawn apart from its words, on its way to its place in the form.
+    pub(super) fn grows(&self, p: Pill) -> bool {
+        self.bodies[p as usize].q > 0.004
+    }
+
+    /// The pills that are somewhere else than in the bar, or drawn over their place with a launch in them.
+    pub(super) fn away(&self) -> [bool; 3] {
+        Pill::ALL.map(|p| self.bodies[p as usize].mode != Mode::Dock || (p == Pill::Left && (self.launch.is_some() || self.swap.is_some())))
     }
 
     pub(super) fn view(&self) -> (f32, f32) {
@@ -868,7 +882,10 @@ impl Root {
         }
     }
 
-    fn bar_changed(&self, cx: &mut App) {
+    /// The bar and this layer both go by where the pills are now, from the same frame on. (Not while either is drawn:
+    /// shell.rs `over_part` asks for it at the next frame then.)
+    pub(super) fn bar_changed(&mut self, cx: &mut App) {
+        self.fly.told = self.fly.away();
         if let Some(status) = self.parts.as_ref().map(|p| p.status.entity_id()) {
             App::notify(cx, status);
         }
@@ -1007,7 +1024,6 @@ impl Root {
                 f.front(Pill::Left);
                 f.body(Pill::Left).fly(view);
             }
-            self.bar_changed(cx);
         }
         let shown = [self.fly.launch.clone(), self.fly.swap.as_ref().and_then(|s| s.next.clone().flatten())];
         for l in shown.into_iter().flatten() {
@@ -1081,7 +1097,6 @@ impl Root {
             self.fly = Fly { seen, ..Default::default() };
             return None;
         }
-        let was_out = Pill::ALL.map(|p| self.fly.out(p));
         self.follow_launch(cx);
         self.launch_ended(cx);
         if self.fly.launch.is_none() && self.fly.swap.is_none() {
@@ -1160,7 +1175,6 @@ impl Root {
                 }
             }
             self.fly.kept = Some(kept);
-            self.bar_changed(cx);
         }
         if self.fly.kept.is_some() {
             self.fly.seats(None);
@@ -1173,7 +1187,6 @@ impl Root {
             self.fly.body(Pill::Music).hung = true;
             self.fly.seats(None);
             self.fly.body(Pill::Music).hang();
-            self.bar_changed(cx);
         }
         if song.is_none() && self.fly.body(Pill::Music).mode != Mode::Dock {
             self.fly.body(Pill::Music).dock();
@@ -1223,9 +1236,7 @@ impl Root {
         }
 
         // ── Time ──
-        if self.fly.check_held(button_down) {
-            self.bar_changed(cx);
-        }
+        self.fly.check_held(button_down);
         let now = Instant::now();
         let dt = self.fly.last.map_or(0., |t| now.duration_since(t).as_secs_f32()).min(0.05);
         if dt > 0. {
@@ -1244,9 +1255,7 @@ impl Root {
 
         // ── Drawing ──
         let mut layer = div().absolute().inset_0().child(self.fly_mouse(cx));
-        // (One that came home in this frame is drawn here once more: the bar, drawn before this, has it from the next one
-        // on, and without this it was gone for a frame. See `over_part`.)
-        let mut order: Vec<Pill> = Pill::ALL.into_iter().filter(|p| self.fly.out(*p) || was_out[*p as usize]).collect();
+        let mut order: Vec<Pill> = Pill::ALL.into_iter().filter(|p| self.fly.out(*p)).collect();
         order.sort_by_key(|p| self.fly.bodies[*p as usize].z);
         for p in &order {
             layer = layer.child(self.fly_slot(*p, cx)).children(self.fly_seat(*p));
@@ -1427,7 +1436,8 @@ impl Root {
         let (form, card, mode, rising) = (b.form, b.card, b.mode, b.rising || b.wait > 0.);
         let words = b.words();
         // (The card's corner as GPUI will round it: a half goes towards zero.)
-        let corner = |v: f32| ((v * scale).abs() - 0.5).ceil().copysign(v);
+        // (The hundredth: its place is worked out from its middle, and comes back a hair off a half.)
+        let corner = |v: f32| ((v * scale).abs() - 0.51).ceil().copysign(v);
         let (left, top) = (corner(x - w / 2.), corner(y - h / 2.));
         let [inset, small] = on.map(|at| ((at.0 - left) / scale, (at.1 - top) / scale));
         let (left, top) = (left / scale, top / scale);
@@ -1530,6 +1540,14 @@ impl Root {
             cx.stop_propagation();
         });
         let glass = 1. - sm(0.3, 1., out);
+        // (The bar's own shadow at its place there; the drop's takes over as it leaves.)
+        let shade = if out < 1. {
+            let song = if p == Pill::Music { self.music_shade(cx) } else { None };
+            bar_shade(song, 1. - out)
+        } else {
+            Vec::new()
+        };
+        let hero = hero.filter(|_| self.fly.grows(p) || launch.is_some());
         let rim = sm(0.3, 0.8, q);
         let edge = if dark { hsla(0., 0., 1., 0.17) } else { c(LINE) };
         // (While it moves nothing in it takes a press but itself.)
@@ -1542,9 +1560,8 @@ impl Root {
             .w(px(w))
             .h(px(h))
             .rounded(px(r))
+            .shadow(shade)
             .overflow_hidden()
-            // (As it nears its place it is the bar's pill again, on the same shadow.)
-            .when(glass > 0.004, |d| d.shadow(bar_shadow(if p == Pill::Music { self.music_shade(cx) } else { None }, glass)))
             .occlude()
             .map(|d| if held { d.cursor_grabbing() } else if q > 0.5 { d.cursor_grab() } else { d.cursor_pointer() })
             .on_mouse_down(MouseButton::Left, press)
@@ -1686,6 +1703,24 @@ mod tests {
                 assert!(f.bodies[p as usize].mode == Mode::Dock);
                 is(&f, (w, super::BAR_PILL_H));
             }
+        }
+    }
+
+    /// A pill that lands is drawn here until the bar has been told it is back: never by neither.
+    #[test]
+    fn handed_over() {
+        let mut f = fly((1280., 800.));
+        for p in Pill::ALL {
+            let (x, y, _) = f.bodies[p as usize].home;
+            f.hold(p, (x, y), false);
+            f.let_go();
+            f.told = f.away();
+            assert!(f.out(p));
+            f.home(p);
+            run(&mut f, 2.);
+            assert!(f.bodies[p as usize].mode == Mode::Dock && f.out(p) && !f.away()[p as usize]);
+            f.told = f.away();
+            assert!(!f.out(p));
         }
     }
 

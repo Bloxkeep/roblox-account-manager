@@ -4703,7 +4703,8 @@ impl Root {
                         .flex_none()
                         .items_center()
                         .gap(px(6.))
-                        .child(icon("roblox", 13., ca(TEXT, 0.6)))
+                        // (Growing into its form, the pill has it drawn over these words, fly.rs `pill_mark`.)
+                        .child(icon("roblox", 13., ca(TEXT, if only.is_some() && self.fly.grows(capsule::Pill::Left) { 0. } else { 0.6 })))
                         .child(value(words).when(windows == 0, |d| d.text_color(ca(TEXT, 0.6))))
                         .when_some(tip, |d, tip| d.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())),
                 )
@@ -4973,7 +4974,7 @@ impl Root {
     fn music_shade(&self, cx: &mut Context<Self>) -> Option<Hsla> {
         let now = self.music(cx);
         let (song, _) = bar_song(now.as_ref())?;
-        images::tone(song.cover.as_deref()?, cx).map(|t| ca(t, 0.38))
+        song_shade(song.cover.as_deref(), cx)
     }
 
     /// Spotify's back, play/pause and next for a place that shows its song (the status bar, the profile's song).
@@ -5277,7 +5278,6 @@ fn bar_line_moved(now: Option<&crate::media::Playing>) -> bool {
 /// it sits on a soft shadow, `shade` when it has its own colour (the song's cover), as the mock-up has it
 /// (artifacts/mock/con-nhong.html).
 fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: f32, shade: Option<Hsla>, inner: AnyElement) -> Stateful<Div> {
-    let light = crate::theme::light();
     let group = SharedString::from(format!("{id}-g"));
     let r = BAR_PILL_H / 2.;
     div()
@@ -5291,20 +5291,24 @@ fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: 
         .overflow_hidden()
         .opacity(alpha)
         .cursor_pointer()
-        .shadow(bar_shadow(shade, 1.))
+        .shadow(bar_shade(shade, 1.))
         .child(capsule::note_at(id))
         .children(bar_skin(r, Some(group)))
         .child(bar_words(to, pad_l, pad_r, inner))
 }
 
-/// The shadow a pill of the bar sits on, `seen` of it (the pill's glass lets it through: with none it is a lighter pill).
-fn bar_shadow(shade: Option<Hsla>, seen: f32) -> Vec<BoxShadow> {
+/// The shadow under a pill, `on` of it (0 to 1). It shows through the pill's glass too, and darkens it.
+fn bar_shade(shade: Option<Hsla>, on: f32) -> Vec<BoxShadow> {
     let light = crate::theme::light();
-    let of = |color: Hsla| Hsla { a: color.a * seen, ..color };
     vec![
-        BoxShadow { color: of(hsla(0., 0., 0., if light { 0.12 } else { 0.3 })), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false },
-        BoxShadow { color: of(shade.unwrap_or(hsla(0., 0., 0., if light { 0.18 } else { 0.45 }))), offset: point(px(0.), px(8.)), blur_radius: px(22.), spread_radius: px(-8.), inset: false },
+        BoxShadow { color: hsla(0., 0., 0., if light { 0.12 } else { 0.3 }).opacity(on), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false },
+        BoxShadow { color: shade.unwrap_or(hsla(0., 0., 0., if light { 0.18 } else { 0.45 })).opacity(on), offset: point(px(0.), px(8.)), blur_radius: px(22.), spread_radius: px(-8.), inset: false },
     ]
+}
+
+/// A song's pill's own: of its cover's colour.
+fn song_shade(cover: Option<&str>, cx: &mut App) -> Option<Hsla> {
+    cover.and_then(|p| images::tone(p, cx)).map(|t| ca(t, 0.38))
 }
 
 /// A pill's things, laid out at `to` wide.
@@ -6198,17 +6202,18 @@ impl Root {
 
     fn over_part(&mut self, me: EntityId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let toast = self.toast_layer(window, cx);
-        let out = capsule::Pill::ALL.map(|p| self.fly.out(p));
+        let told = capsule::Pill::ALL.map(|p| self.fly.out(p));
         let pet = self.pet_layer(window, cx);
         let pills = self.fly_layer(window, cx);
-        // The status bar leaves out a pill that is out of it: drawn before this part, it is told to draw again when that
-        // changes. Both draw again then, in one frame: the pill leaves the one as it comes into the other.
-        if capsule::Pill::ALL.map(|p| self.fly.out(p)) != out
-            && let Some((status, over)) = self.parts.as_ref().map(|p| (p.status.entity_id(), p.over.entity_id()))
-        {
+        // The status bar leaves out a pill that is out of it, and was drawn before this part: a pill that left or came
+        // back just now goes from the one to the other at the next frame, in both at once.
+        if self.fly.away() != told || self.fly.away() != capsule::Pill::ALL.map(|p| self.fly.out(p)) {
+            let this = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
-                cx.notify(status);
-                cx.notify(over);
+                let _ = this.update(cx, |r, cx| {
+                    r.bar_changed(cx);
+                    r.over_changed(cx);
+                });
             });
         }
         #[cfg(feature = "shot")]

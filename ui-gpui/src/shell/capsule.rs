@@ -29,6 +29,10 @@ impl Pill {
     }
 }
 
+/// The song's small round picture in its pill: its size, and how far in it stands (inside the ring).
+const SONG_IN: f32 = BAR_RING - 4.;
+const SONG_AT: f32 = BAR_RING_IN + 2.;
+
 /// Each form's size (the windows' own grows with its windows, `left_form_size`).
 const LEFT_W: f32 = 560.;
 pub(super) const MUSIC: (f32, f32) = (520., 220.);
@@ -600,13 +604,13 @@ impl Root {
         let _ = w;
         let k = sm(0.04, 0.27, show.q);
         // (With the words under it, its foot is straight too.)
-        let (round, straight) = (mix(12., r, sm(0., 0.35, k)), mix(12., 0., sm(0.1, 0.6, k)));
+        let (round, straight) = (mix(SONG_IN / 2., r, sm(0., 0.35, k)), mix(SONG_IN / 2., 0., sm(0.1, 0.6, k)));
         let foot = mix(round, straight, sm(0., r, h - side));
         let picture = div()
             .absolute()
-            .left(px(mix(show.small.0 + 4., 0., k)))
-            .top(px(mix(show.small.1 + 4., 0., k)))
-            .size(px(mix(24., h.min(side), k)))
+            .left(px(mix(show.small.0 + SONG_AT, 0., k)))
+            .top(px(mix(show.small.1 + SONG_AT, 0., k)))
+            .size(px(mix(SONG_IN, h.min(side), k)))
             .map(|d| match cover {
                 Some(p) => d.child(img(p).size_full().rounded_tl(px(round)).rounded_bl(px(foot)).rounded_tr(px(straight)).rounded_br(px(straight)).object_fit(ObjectFit::Cover)),
                 None => d.bg(white(0.08 * k)).rounded_tl(px(round)).rounded_bl(px(foot)).flex().items_center().justify_center().child(icon(s.player.icon(), mix(12., 56., k), c(s.player.colour()))),
@@ -745,12 +749,12 @@ impl Root {
         const COVER: f32 = 84.;
         // (The cover comes from the pill's small round one.)
         let k = sm(0.04, 0.6, show.q);
-        let side = mix(24., COVER, k);
-        let round = mix(12., 14., k);
+        let side = mix(SONG_IN, COVER, k);
+        let round = mix(SONG_IN / 2., 14., k);
         let picture = div()
             .absolute()
-            .left(px(mix(show.small.0 + 4., show.inset.0 + show.px(20.), k)))
-            .top(px(mix(show.small.1 + 4., show.inset.1 + show.px(18.), k)))
+            .left(px(mix(show.small.0 + SONG_AT, show.inset.0 + show.px(20.), k)))
+            .top(px(mix(show.small.1 + SONG_AT, show.inset.1 + show.px(18.), k)))
             .size(px(side))
             .map(|d| match cover {
                 Some(p) => d.child(img(p).size_full().rounded(px(round)).object_fit(ObjectFit::Cover)),

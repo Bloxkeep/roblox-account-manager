@@ -90,12 +90,14 @@ pub struct DiscordState {
     pub batch_due: Cell<Stamp>,
     pub next_try: Cell<Stamp>,
     pub next_board: Cell<Stamp>,
+    /// Switched on again: the next status message is a new one, and the one before it is deleted once that is there.
+    pub board_anew: Cell<bool>,
     pub last_sent: Cell<Option<Stamp>>,
     /// Summaries after a scheduled preset's stop, by preset: each one covers that preset's accounts.
     pub summaries_due: RefCell<HashMap<Guid, Stamp>>,
     /// A status message id that came back after the vault locked, handed over at the next unlock. The link is a
-    /// vault secret: only its hash (`webhook_key`) stays in memory while locked.
-    pub board_posted: RefCell<Option<(String, String)>>,
+    /// vault secret: only its hash (`webhook_key`) stays in memory while locked. With the id it takes the place of.
+    pub board_posted: RefCell<Option<(String, String, String)>>,
     /// Summaries that went out after the vault locked (their days); noted as sent at the next unlock.
     pub summaries_sent: RefCell<Vec<(String, Option<String>, Option<String>)>>,
     pub error: RefCell<Option<String>>,
@@ -115,6 +117,7 @@ impl Default for DiscordState {
             batch_due: Cell::new(stamp_min()),
             next_try: Cell::new(stamp_min()),
             next_board: Cell::new(stamp_min()),
+            board_anew: Cell::new(false),
             last_sent: Cell::new(None),
             summaries_due: RefCell::default(),
             board_posted: RefCell::default(),
@@ -398,8 +401,10 @@ impl App {
         });
         let enabled_arg = p.enabled;
         let board_arg = p.board;
-        let enabled_now = self.vault_mut(|v| {
+        self.sync_discord_vault(Stamp::utc_now()); // before what is set below: a vault just unlocked starts its waits over
+        let (enabled_now, board_on, board_again) = self.vault_mut(|v| {
             let d = &mut v.discord;
+            let was = (d.enabled, d.board);
             let mut switched_on = false;
             if let Some(enabled) = enabled_arg {
                 switched_on = enabled && !d.enabled;
@@ -476,9 +481,20 @@ impl App {
             }
             d.quiet_from = quiet_from.clone();
             d.quiet_to = quiet_to.clone();
-            d.enabled
+            let board_on = d.enabled && d.board;
+            (d.enabled, board_on, board_on && !(was.0 && was.1))
         })?;
-        if board_arg.is_some() {
+        if board_again {
+            self.discord.board_anew.set(true);
+            log::note(&format!("Discord: the status message is on, updated every {} min.", minutes.unwrap_or(d.board_minutes)));
+        } else if d.enabled && d.board && !board_on {
+            log::note("Discord: the status message is off.");
+        }
+        let another_wait = minutes.is_some_and(|m| m != d.board_minutes);
+        if another_wait && board_on && !board_again {
+            log::note(&format!("Discord: the status message is updated every {} min from now.", minutes.unwrap_or(d.board_minutes)));
+        }
+        if board_arg.is_some() || board_again || another_wait {
             self.discord.next_board.set(Stamp::utc_now()); // the first update right away
         }
         if !enabled_now {
@@ -943,14 +959,16 @@ impl App {
         self.discord.vault.set(token);
         self.reset_discord_queue();
         self.discord.next_board.set(now.plus_secs(20.0));
+        self.discord.board_anew.set(false);
         // Sent while the vault was locking: this vault edits that status message and counts those summaries as sent.
         let Ok((url, board_id)) = self.vault(|v| (v.discord.webhook_url.clone(), v.discord.board_message_id.clone())) else { return };
         let key = webhook_key(&url);
         let posted = self.discord.board_posted.borrow_mut().take();
-        if let Some((url_key, id)) = posted {
-            if url_key == key && board_id.is_empty() {
+        if let Some((url_key, id, before)) = posted {
+            if url_key == key && board_id == before {
                 let _ = self.vault_mut(|v| v.discord.board_message_id = id);
                 self.persist_soon();
+                self.delete_old_board(url, before);
             }
         }
         let sent: Vec<(String, Option<String>, Option<String>)> = self.discord.summaries_sent.borrow_mut().drain(..).collect();
@@ -984,7 +1002,7 @@ impl App {
             message = self.with_dropped(&message, dropped);
         }
         let board = item.kind == "board";
-        let edit = if board && !d.board_message_id.is_empty() { Some(d.board_message_id.clone()) } else { None };
+        let edit = if board && !self.discord.board_anew.get() && !d.board_message_id.is_empty() { Some(d.board_message_id.clone()) } else { None };
         let url = self.url_for(&d, item.route);
         self.discord.sending.set(true);
         let app = self.clone();
@@ -1038,7 +1056,7 @@ impl App {
             if !self.has_open_vault() && result.outcome == DiscordOutcome::Sent {
                 if board && edit.is_none() {
                     if let Some(posted) = &result.message_id {
-                        *self.discord.board_posted.borrow_mut() = Some((webhook_key(&url), posted.clone()));
+                        *self.discord.board_posted.borrow_mut() = Some((webhook_key(&url), posted.clone(), d.board_message_id.clone()));
                     }
                 }
                 if item.daily_day.is_some() || item.weekly_day.is_some() {
@@ -1053,6 +1071,13 @@ impl App {
             if let Some(id) = result.message_id.clone().filter(|id| *id != d.board_message_id) {
                 self.vault_mut(|v| v.discord.board_message_id = id)?;
                 self.persist_soon();
+            }
+            if edit.is_none() {
+                self.discord.board_anew.set(false);
+                log::note("Discord: a new status message was posted.");
+                if result.message_id.is_some() {
+                    self.delete_old_board(url.clone(), d.board_message_id.clone());
+                }
             }
         }
         // Noted as sent only once it went out (or never will), so one dropped from the queue (a lock, sending off) goes again.
@@ -1141,6 +1166,33 @@ impl App {
         }
         self.push_state();
         Ok(())
+    }
+
+    /// The status message a new one took the place of, deleted (none, or gone already: nothing to do). Tried a few times;
+    /// one that can't be deleted only stays in the channel, and the log says so.
+    fn delete_old_board(&self, url: String, id: String) {
+        if id.is_empty() {
+            return;
+        }
+        rt::spawn(async move {
+            for left in (0..4).rev() {
+                let (u, i) = (url.clone(), id.clone());
+                let result = rt::blocking(move || webhook::delete(&u, &i)).await;
+                let wait = match result.outcome {
+                    DiscordOutcome::Sent | DiscordOutcome::MessageGone => {
+                        log::note("Discord: the status message before it was deleted.");
+                        return;
+                    }
+                    DiscordOutcome::RateLimited if left > 0 => result.wait,
+                    DiscordOutcome::Offline if left > 0 => Duration::from_secs(15),
+                    _ => {
+                        log::note(&format!("Discord: the status message before it couldn't be deleted ({:?}{}).", result.outcome, result.error.map(|e| format!(", {e}")).unwrap_or_default()));
+                        return;
+                    }
+                };
+                rt::sleep(wait).await;
+            }
+        });
     }
 
     /// Messages dropped while offline, said in a small line at the end of the next one.

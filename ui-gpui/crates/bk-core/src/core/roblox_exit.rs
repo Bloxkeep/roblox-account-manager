@@ -4,14 +4,15 @@
 // Task Manager's): no reading of its memory, no ending it.
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 use std::sync::{LazyLock, Mutex};
 
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, FILETIME},
+    Foundation::{CloseHandle, DuplicateHandle, FILETIME},
     System::{
         ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
         SystemInformation::GetSystemTimeAsFileTime,
-        Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        Threading::{GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
     },
 };
 
@@ -25,6 +26,14 @@ static HELD: LazyLock<Mutex<HashMap<i32, (usize, i64)>>> = LazyLock::new(|| Mute
 
 fn held() -> std::sync::MutexGuard<'static, HashMap<i32, (usize, i64)>> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The clients Bloxkeep started itself and still waits for: held although no process list ever named them (one that ends
+/// as it starts is gone before the first look), until `let_go` or `take`.
+static STARTED: LazyLock<Mutex<HashSet<i32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn started() -> std::sync::MutexGuard<'static, HashSet<i32>> {
+    STARTED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn close(handle: usize) {
@@ -69,10 +78,49 @@ pub fn watch(pid: i32, created: i64) {
     map.insert(pid, (handle as usize, started));
 }
 
-/// Lets go of every held client not in `pids` (ended and already taken, or never a client of ours).
+/// Holds a client Bloxkeep has just started, from the handle its start gave (so it is held even when it ended already):
+/// a handle of its own with the least rights. Its creation time (FILETIME); None when Windows refused.
+pub fn hold_started(pid: i32, process: BorrowedHandle<'_>) -> Option<i64> {
+    let mut own = std::ptr::null_mut();
+    // SAFETY: `process` is open for the whole call; the copy goes in the map and is closed by `take` or `keep_only`.
+    let copied = unsafe {
+        DuplicateHandle(GetCurrentProcess(), process.as_raw_handle(), GetCurrentProcess(), &mut own, PROCESS_QUERY_LIMITED_INFORMATION, 0, 0)
+    } != 0;
+    if !copied {
+        return None;
+    }
+    let created = times(own).map_or(0, |t| t.0);
+    if let Some((old, _)) = held().insert(pid, (own as usize, created)) {
+        close(old);
+    }
+    started().insert(pid);
+    Some(created)
+}
+
+/// When a held client ended (FILETIME); None while it runs, or when it isn't held.
+pub fn ended_at(pid: i32) -> Option<i64> {
+    let map = held();
+    let h = map.get(&pid)?.0 as *mut c_void;
+    let mut code = 0u32;
+    // SAFETY: an out value on the stack; the handle stays in the map, which is locked meanwhile.
+    let read = unsafe { GetExitCodeProcess(h, &mut code) } != 0;
+    if !read || code == STILL_ACTIVE {
+        return None;
+    }
+    times(h).map(|t| t.1).filter(|&e| e > 0)
+}
+
+/// A client Bloxkeep started is no longer waited for: held on only as any other is (`keep_only`).
+pub fn let_go(pid: i32) {
+    started().remove(&pid);
+}
+
+/// Lets go of every held client not in `pids` (ended and already taken, or never a client of ours), but for the ones
+/// Bloxkeep started and still waits for.
 pub fn keep_only(pids: &HashSet<i32>) {
+    let waited = started().clone();
     let mut map = held();
-    let gone: Vec<i32> = map.keys().filter(|p| !pids.contains(p)).copied().collect();
+    let gone: Vec<i32> = map.keys().filter(|p| !pids.contains(p) && !waited.contains(p)).copied().collect();
     for pid in gone {
         if let Some((handle, _)) = map.remove(&pid) {
             close(handle);
@@ -93,6 +141,7 @@ pub struct Exit {
 
 /// Its exit code and the rest, then the handle goes.
 pub fn take(pid: i32) -> Option<Exit> {
+    let_go(pid);
     let (handle, _) = held().remove(&pid)?;
     let h = handle as *mut c_void;
     let mut code = 0u32;

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::App;
+use super::controller::PendingLaunch;
 use super::launching::{delay, short};
 use crate::core::base::{Cancel, Guid, Res, Stamp};
 use crate::core::models::stamp_min;
@@ -21,6 +22,11 @@ const ASK_AT_LAUNCH: Duration = Duration::from_secs(60);
 const WAIT_AT_MOST: Duration = Duration::from_secs(10 * 60);
 /// How often the builds are looked at for one lost behind Bloxkeep's back (roblox_build_watch).
 const LOOK_EVERY: f64 = 5.0;
+/// Clients of one of Bloxkeep's builds that ended as they started, in a row, before windows open on Roblox's own install.
+const QUITS_TO_LEAVE: u32 = 2;
+/// A client still running after this long did start: its end is another matter.
+const ENDS_AS_IT_STARTS: f64 = 15.0;
+
 /// How long a build a window is being opened on isn't cleared out: from picking it to its client running, the sign-in
 /// ticket and the waits between included.
 const OPENING_FOR: f64 = 180.0;
@@ -39,11 +45,57 @@ pub struct OwnBuildsState {
     told: RefCell<HashSet<String>>,
     /// The hold on an old build (roblox_hold.rs), as read from its file once (None inside: none).
     hold: RefCell<Option<Option<Hold>>>,
+    /// The build whose clients end as they start, and how many did in a row (own_build_quit).
+    quits: RefCell<(String, u32)>,
 }
 
 impl App {
     fn own_builds_used(&self) -> bool {
-        roblox_builds::applies_to(&self.launch_option().0)
+        // (Also while they fail here: a new one is fetched all the same, and tried.)
+        roblox_builds::meant_for(&self.launch_option().0)
+    }
+
+    /// A client of Bloxkeep's build `folder` quit before its window, `ran` seconds after it started. A person's PC
+    /// (1.1.12): all 40 clients Bloxkeep started ended at once, on two builds, with no Roblox log, crash report or Windows
+    /// error, while the Roblox opened outside Bloxkeep played. After QUITS_TO_LEAVE such ends in a row (one, when a
+    /// build before it failed so) windows open on Roblox's own install, until another build comes. Only with no other
+    /// Roblox open as it started: beside one, a client may end because it hands its start on (App::note_quit).
+    pub(super) fn own_build_quit(&self, folder: &str, launch: &PendingLaunch, ran: f64) {
+        if ran > ENDS_AS_IT_STARTS || !launch.before.is_empty() || !launch.tray_copies.is_empty() || self.left_a_log(launch) {
+            return;
+        }
+        let in_a_row = {
+            let mut quits = self.own_builds.quits.borrow_mut();
+            if !quits.0.eq_ignore_ascii_case(folder) {
+                *quits = (folder.to_string(), 0);
+            }
+            quits.1 += 1;
+            quits.1
+        };
+        let failed_before = prefs::lock().own_build_fails.clone();
+        if failed_before.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(folder)) || (failed_before.is_none() && in_a_row < QUITS_TO_LEAVE) {
+            return;
+        }
+        if roblox_installs::find_official_client().is_none() {
+            log::warn(&format!("Roblox builds: Bloxkeep's build {folder} ends as it starts on this PC ({in_a_row} in a row); Roblox's own install isn't here to open windows instead."));
+            return;
+        }
+        log::warn(&format!(
+            "Roblox builds: Bloxkeep's build {folder} ends as it starts on this PC ({in_a_row} in a row); windows open on Roblox's own install, as from the website, until another build comes."
+        ));
+        prefs::lock().own_build_fails = Some(folder.to_string());
+        prefs::save();
+        self.controller.installs_read_at.set(stamp_min()); // the client shown is Roblox's own now
+        self.push_state();
+    }
+
+    /// A window came up on one of Bloxkeep's builds: they run on this PC.
+    pub(crate) fn own_build_opened(&self) {
+        self.own_builds.quits.borrow_mut().1 = 0;
+        if prefs::lock().own_build_fails.take().is_some() {
+            log::note("Roblox builds: a window opened on Bloxkeep's build again; windows go on opening on those.");
+            prefs::save();
+        }
     }
 
     /// How long a new Roblox build is held back (hours; 0 none), as set.
