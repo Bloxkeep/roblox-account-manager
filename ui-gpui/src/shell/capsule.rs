@@ -41,7 +41,7 @@ pub(super) const MUSIC: (f32, f32) = (520., 220.);
 pub(super) const RIGHT: (f32, f32) = (440., 384.);
 /// The small cards they open as where they stand: up to CARD_ROWS windows in the left one, which is narrower with none.
 pub(super) const MUSIC_CARD: (f32, f32) = (420., 236.);
-pub(super) const RIGHT_CARD: (f32, f32) = (380., 250.);
+pub(super) const RIGHT_CARD: (f32, f32) = (380., 316.);
 const LEFT_CARD_W: f32 = 520.;
 const LEFT_CARD_NONE: f32 = 420.;
 const CARD_HEAD: f32 = 94.;
@@ -99,9 +99,49 @@ pub(super) struct Show {
     /// Where the form's words and the pill's stand in the body, as large as it is now.
     pub inset: (f32, f32),
     pub small: (f32, f32),
+    /// As they are, between pixels: the glass's own corner, the pill's and the form's words. What moves and grows with
+    /// the glass (its picture) is laid by these: by whole pixels, its place and its size each rounded, it shakes in it.
+    pub glass: (f32, f32),
+    pub small_at: (f32, f32),
+    pub inset_at: (f32, f32),
     pub scale: f32,
     /// Its upper corners are straight: it hangs on the window's top edge.
     pub flat: bool,
+}
+
+/// The song's picture from the pill to its place in the form: `at`, its corner and size in the body, between pixels.
+/// Read from a copy made for `side`, the size it comes to rest at; until that is made, the pill's own small one.
+fn song_cover(url: &str, side: f32, at: (f32, f32, f32, f32), round: Corners<Pixels>, cx: &mut App) -> Option<AnyElement> {
+    let src = images::pic_at(url, side, side, cx)?;
+    Some(
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, cx| {
+                let picture = match &src {
+                    ImageSource::Custom(load) => load(window, cx).and_then(|p| p.ok()),
+                    ImageSource::Image(p) => p.clone().use_render_image(window, cx),
+                    _ => None,
+                };
+                if let Some(p) = picture {
+                    let _ = window.paint_placed_image(Bounds::new(point(b.origin.x + px(at.0), b.origin.y + px(at.1)), size(px(at.2), px(at.3))), round, p, 0);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element(),
+    )
+}
+
+/// The music app's mark in place of a picture there is none of, on its way as the picture is: laid out once, at `big`,
+/// and carried and scaled from there.
+fn song_mark(s: &crate::media::Playing, big: f32, size_now: f32, middle: (f32, f32)) -> impl IntoElement {
+    let scale = size_now / big;
+    icon(s.player.icon(), big, c(s.player.colour()))
+        .absolute()
+        .left_0()
+        .top_0()
+        .with_transformation(Transformation::scale(size(scale, scale)).with_translation(point(px(middle.0 - big / 2.), px(middle.1 - big / 2.))))
 }
 
 impl Show {
@@ -594,7 +634,6 @@ impl Root {
     /// `body`: how large it is drawn now, and its corner.
     pub(super) fn music_form(&mut self, show: &Show, body: (f32, f32, f32), form: (f32, f32), cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement, Hsla)> {
         let s = self.music(cx)?;
-        let cover = s.cover.as_deref().and_then(|p| images::pic(p, cx));
         let tone = s.cover.as_deref().and_then(|p| images::tone(p, cx));
         let ground = song_ground(tone);
         let white = |a: f32| hsla(0., 0., 1., a);
@@ -604,47 +643,28 @@ impl Root {
         let inner = MUSIC.0 - side - 24. - 22.;
 
         // The cover: the pill's small round one grown into the form's whole left end, its right corners straight then.
-        let (w, h, r) = body;
-        let _ = w;
+        let (_, h, r) = body;
         let k = sm(0.04, 0.27, show.q);
-        // (With the words under it, its foot is straight too.)
-        let (round, straight) = (mix(SONG_IN / 2., r, sm(0., 0.35, k)), mix(SONG_IN / 2., 0., sm(0.1, 0.6, k)));
-        let foot = mix(round, straight, sm(0., r, h - side));
         // (It lies inside the glass's bright rim, which goes round it as round the rest of the card.)
-        let rim = show.px(SONG_RIM);
-        let across = h.min(side) - rim;
+        let rim = SONG_RIM;
+        let (across, tall) = (h.min(side) - rim, (h - rim).min(side) - rim);
+        // (With the words under it the card goes on below its foot: its corner there stays within the card's own,
+        // touching it, and is square once the card's has gone past.)
+        let r = (r - rim).max(0.);
+        let foot = (r - (h - 2. * rim - tall)).max(0.);
+        let (turn, square) = (sm(0., 0.35, k), sm(0.1, 0.6, k));
+        let (from, to) = (SONG_IN / 2., |a: f32, b: f32| px(mix(a, b, turn)));
+        let round = Corners { top_left: to(from, r), bottom_left: to(from, foot), top_right: px(from * (1. - square)), bottom_right: px(from * (1. - square)) };
+        let place = (mix(show.small_at.0 + SONG_AT, show.glass.0 + rim, k), mix(show.small_at.1 + SONG_AT, show.glass.1 + rim, k), mix(SONG_IN, across, k), mix(SONG_IN, tall, k));
+        let cover = s.cover.as_deref().and_then(|p| song_cover(p, side, place, round, cx));
         let picture = div()
             .absolute()
-            .left(px(mix(show.small.0 + SONG_AT, rim, k)))
-            .top(px(mix(show.small.1 + SONG_AT, rim, k)))
-            .w(px(mix(SONG_IN, across, k)))
-            .h(px(mix(SONG_IN, across - rim * (1. - sm(0., rim, h - side)), k)))
+            .inset_0()
             .map(|d| match cover {
-                // (Open, it is cut as the card itself is, whatever its foot is doing: longer or shorter, no corner of
-                // it shows past the card's, and it never changes size.)
-                Some(p) if k >= 1. => {
-                    let d = div().absolute().left(px(rim)).top(px(rim)).w(px((w - 2. * rim).max(0.))).h(px((h - 2. * rim).max(0.))).overflow_hidden().rounded(px((r - rim).max(0.)));
-                    d.child(
-                        canvas(
-                            move |_, window, cx| p.use_render_image(window, cx),
-                            move |b, p, window, _| {
-                                let Some(p) = p else { return };
-                                let own = p.size(0);
-                                let (pw, ph) = (own.width.0 as f32, own.height.0 as f32);
-                                let k = across / pw.min(ph).max(1.);
-                                let (pw, ph) = (pw * k, ph * k);
-                                let whole = Bounds::new(point(b.origin.x - px((pw - across) / 2.), b.origin.y - px((ph - across) / 2.)), size(px(pw), px(ph)));
-                                window.with_content_mask(Some(ContentMask { bounds: Bounds::new(b.origin, size(px(across), b.size.height)) }), |window| {
-                                    // (By no angle that shows: a turned picture is cut to its box pixel by pixel.)
-                                    window.paint_turned_image(whole, 1e-6, p, 0).ok();
-                                });
-                            },
-                        )
-                        .size_full(),
-                    )
-                }
-                Some(p) => d.child(img(p).size_full().rounded_tl(px(round)).rounded_bl(px(foot)).rounded_tr(px(straight)).rounded_br(px(straight)).object_fit(ObjectFit::Cover)),
-                None => d.bg(white(0.08 * k)).rounded_tl(px(round)).rounded_bl(px(foot)).flex().items_center().justify_center().child(icon(s.player.icon(), mix(12., 56., k), c(s.player.colour()))),
+                Some(p) => d.child(p),
+                None => d
+                    .child(div().absolute().left(px(place.0)).top(px(place.1)).w(px(place.2)).h(px(place.3)).bg(white(0.08 * k)).rounded_tl(round.top_left).rounded_bl(round.bottom_left))
+                    .child(song_mark(&s, 56., mix(12., 56., k), (place.0 + place.2 / 2., place.1 + place.3 / 2.))),
             })
             .into_any_element();
 
@@ -771,7 +791,6 @@ impl Root {
     /// The song over the pill's own place: its cover, title and artist, where it is, and the keys.
     pub(super) fn music_card(&mut self, show: &Show, form: (f32, f32), cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement, Hsla)> {
         let s = self.music(cx)?;
-        let cover = s.cover.as_deref().and_then(|p| images::pic(p, cx));
         let tone = s.cover.as_deref().and_then(|p| images::tone(p, cx));
         let ground = song_ground(tone);
         let white = |a: f32| hsla(0., 0., 1., a);
@@ -782,14 +801,16 @@ impl Root {
         let k = sm(0.04, 0.6, show.q);
         let side = mix(SONG_IN, COVER, k);
         let round = mix(SONG_IN / 2., 14., k);
+        let place = (mix(show.small_at.0 + SONG_AT, show.inset_at.0 + show.px(20.), k), mix(show.small_at.1 + SONG_AT, show.inset_at.1 + show.px(18.), k));
+        let cover = s.cover.as_deref().and_then(|p| song_cover(p, COVER, (place.0, place.1, side, side), Corners::all(px(round)), cx));
         let picture = div()
             .absolute()
-            .left(px(mix(show.small.0 + SONG_AT, show.inset.0 + show.px(20.), k)))
-            .top(px(mix(show.small.1 + SONG_AT, show.inset.1 + show.px(18.), k)))
-            .size(px(side))
+            .inset_0()
             .map(|d| match cover {
-                Some(p) => d.child(img(p).size_full().rounded(px(round)).object_fit(ObjectFit::Cover)),
-                None => d.rounded(px(round)).bg(white(0.08 * k)).flex().items_center().justify_center().child(icon(s.player.icon(), mix(12., 30., k), c(s.player.colour()))),
+                Some(p) => d.child(p),
+                None => d
+                    .child(div().absolute().left(px(place.0)).top(px(place.1)).size(px(side)).rounded(px(round)).bg(white(0.08 * k)))
+                    .child(song_mark(&s, 30., mix(12., 30., k), (place.0 + side / 2., place.1 + side / 2.))),
             })
             .into_any_element();
         let inner = MUSIC_CARD.0 - 40.;
@@ -853,8 +874,8 @@ impl Root {
         cx.notify();
     }
 
-    pub(super) fn widgets_pressed(&mut self, cx: &mut Context<Self>) {
-        crate::widgets::toggle(self, cx);
+    pub(super) fn widgets_pressed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        crate::widgets::toggle(self, window, cx);
         self.over_changed(cx);
     }
 
@@ -873,7 +894,7 @@ impl Root {
 
     // ── The versions ──────────────────────────────────────────────────────────────────────────────────────────────
     /// Roblox's version, Multi-Roblox, the mini window and the widgets as tiles (the three that turn on are yellow while
-    /// on, as Control Center's), and Bloxkeep's own version along the foot. The small card: four tiles, no widgets.
+    /// on, as Control Center's), and Bloxkeep's own version along the foot.
     pub(super) fn right_form(&self, show: &Show, form: (f32, f32), card: bool, cx: &mut Context<Self>) -> AnyElement {
         let st = self.state_in(cx);
         let (multi, _, multi_warn) = multi_now(&st);
@@ -938,15 +959,13 @@ impl Root {
             .child(mark("grid", widgets))
             .child(name(self.tr("pill.widgets")))
             .child(sub(self.tr(if widgets { "pill.on" } else { "pill.off" }), widgets, false))
-            .on_click(cx.listener(|r, _, _, cx| r.widgets_pressed(cx)));
+            .on_click(cx.listener(|r, _, window, cx| r.widgets_pressed(window, cx)));
         // Bloxkeep's version: What's new; an update in and waiting, Update (it restarts the app, asked first).
         let news = sub(self.tr(if ready { "bar.update" } else { "pill.news" }), false, false).when(ready, |d| d.text_color(c(FACE)));
-        let app = if card {
-            tile("pill-app", false).child(div().flex_none().size(px(30.)).child(crate::crisp::mark(30.))).child(name(if version.is_empty() { "Bloxkeep".to_string() } else { format!("Bloxkeep {version}") })).child(news)
-        } else {
-            div()
+        let (foot, logo) = if card { (56., 34.) } else { (72., 42.) };
+        let app = div()
             .id("pill-app")
-            .h(px(72.))
+            .h(px(foot))
             .rounded(px(18.))
             .px(px(14.))
             .flex()
@@ -956,7 +975,7 @@ impl Root {
             .bg(ca(WHITE, 0.065))
             .hover(|d| d.bg(ca(WHITE, 0.1)))
             .text_color(c(TEXT))
-            .child(div().flex_none().size(px(42.)).child(crate::crisp::mark(42.)))
+            .child(div().flex_none().size(px(logo)).child(crate::crisp::mark(logo)))
             .child(
                 div()
                     .min_w_0()
@@ -965,11 +984,10 @@ impl Root {
                     .child(news),
             )
             .child(icon("chevronRight", 16., ca(TEXT, 0.6)))
-        }
-        .on_click(cx.listener(|r, _, _, cx| r.app_pressed(cx)));
+            .on_click(cx.listener(|r, _, _, cx| r.app_pressed(cx)));
         if card {
             let row = |i: usize, a: Stateful<Div>, b: Stateful<Div>| div().flex().gap(px(10.)).child(show.on(i, div()).child(no_pick(a))).child(show.on(i + 1, div()).child(no_pick(b)));
-            return div().size_full().p(px(16.)).flex().flex_col().gap(px(10.)).font_features(tnum()).child(row(0, roblox, multi_tile)).child(row(2, mini, app)).into_any_element();
+            return div().size_full().p(px(16.)).flex().flex_col().gap(px(10.)).font_features(tnum()).child(row(0, roblox, multi_tile)).child(row(2, mini, desk)).child(show.on(4, div()).child(no_pick(app))).into_any_element();
         }
         div()
             .relative()

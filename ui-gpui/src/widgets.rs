@@ -247,9 +247,23 @@ pub fn on() -> bool {
     }
 }
 
-/// The switch in the bar.
-pub fn toggle(r: &mut Root, cx: &mut Context<Root>) {
-    crate::prefs::set(ON, json!(!on()));
+/// The switch, pressed in the app's window `from`. They come up on the screen that one is on: on another, where they
+/// stood before, whoever pressed it sees nothing happen.
+pub fn toggle(r: &mut Root, from: &Window, cx: &mut Context<Root>) {
+    let now = !on();
+    crate::prefs::set(ON, json!(now));
+    if now && let Some(app) = crate::hwnd_of(from) {
+        let (_, size) = pieces(&view_of(r, cx));
+        // SAFETY: a query about our own window into this frame's own value.
+        let app = unsafe {
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(app as HWND, &mut r);
+            r
+        };
+        if let Some((x, y)) = place_beside(kept_place(), ((app.left + app.right) / 2, (app.top + app.bottom) / 2), size) {
+            crate::prefs::set(PLACE, json!([x, y]));
+        }
+    }
     follow(r, cx);
     cx.notify();
 }
@@ -825,6 +839,17 @@ struct At {
 
 fn kept_place() -> Option<(i32, i32)> {
     crate::prefs::get(PLACE).and_then(|v| Some((v.get(0)?.as_i64()? as i32, v.get(1)?.as_i64()? as i32)))
+}
+
+/// Where they are to go to be on the same screen as the point `app`: its top right corner. None: they stand on it already.
+fn place_beside(kept: Option<(i32, i32)>, app: (i32, i32), size: (f32, f32)) -> Option<(i32, i32)> {
+    let of = |r: RECT| (r.left, r.top, r.right, r.bottom);
+    let (screen, work, scale) = screen_of(Some(app), (0., 0.));
+    if of(screen_of(kept, size).0) == of(screen) {
+        return None;
+    }
+    let px = |v: f32| (v * scale).round() as i32;
+    Some(on_screen((work.right - px(size.0), work.top), (px(size.0), px(size.1)), work, px(ROOM)))
 }
 
 /// Puts the window where it belongs at its size: where it was dragged to, else the top right corner; its pieces wholly on
@@ -1736,6 +1761,35 @@ mod tests {
             DestroyWindow(h);
         }
         assert!(!LIFTED.with(Cell::get));
+    }
+
+    /// Switched on they come up on the screen the app is on, and stay where they were dragged to on that one.
+    #[test]
+    fn they_come_up_on_the_apps_screen() {
+        unsafe extern "system" fn each(_: windows_sys::Win32::Graphics::Gdi::HMONITOR, _: windows_sys::Win32::Graphics::Gdi::HDC, r: *mut RECT, to: LPARAM) -> i32 {
+            // SAFETY: `to` is the list below, for as long as the call lasts; `r` is Windows' own.
+            unsafe { (*(to as *mut Vec<RECT>)).push(*r) };
+            1
+        }
+        let mut screens: Vec<RECT> = Vec::new();
+        // SAFETY: the list outlives the call.
+        unsafe { windows_sys::Win32::Graphics::Gdi::EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut screens as *mut _ as LPARAM) };
+        let size = (300., 200.);
+        let middle = |r: &RECT| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        for app in &screens {
+            for stood in &screens {
+                let kept = (stood.left + 40, stood.top + 60);
+                let same = (app.left, app.top) == (stood.left, stood.top);
+                match place_beside(Some(kept), middle(app), size) {
+                    None => assert!(same, "on another screen they are fetched"),
+                    Some((x, y)) => {
+                        assert!(!same, "where they were dragged to on the app's own screen they stay");
+                        let (on, _, _) = screen_of(Some((x, y)), size);
+                        assert_eq!((on.left, on.top), (app.left, app.top));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

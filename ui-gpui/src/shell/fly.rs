@@ -1869,7 +1869,18 @@ impl Root {
         let (left, top) = (corner(x - w / 2.), corner(y - h / 2.));
         let [inset, small] = on.map(|at| ((at.0 - left) / scale, (at.1 - top) / scale));
         let (left, top) = (left / scale, top / scale);
-        let show = Show { q, gone: matches!(mode, Mode::Home | Mode::Drag), inset, small, scale, flat: false };
+        let glass = (x - w / 2. - left, y - h / 2. - top);
+        let show = Show {
+            q,
+            gone: matches!(mode, Mode::Home | Mode::Drag),
+            inset,
+            small,
+            glass,
+            small_at: (x - hw / 2. - left, y - BAR_PILL_H / 2. - top),
+            inset_at: (words.0 + by.0 - left, words.1 + by.1 - top),
+            scale,
+            flat: false,
+        };
         let widens = b.w.to.max(1.);
         let (hung, held_up, flat, shown, face, opened, seat_at) = (b.hung, b.tied, b.flat(), b.shown, b.face, b.opened(), b.x.x);
         let r = mix(r, mix(20., 28., sm(0., 0.6, opened)).min(h / 2.), flat);
@@ -1934,7 +1945,7 @@ impl Root {
                     b.face_on[i] = keep(seat_at - size.0 / 2., b.face_on[i]);
                     b.face_on[i] / scale - left
                 };
-                let el = self.top_face(p, f, size, (at, w, h, r), opened, much * swap, scale, window, cx);
+                let el = self.top_face(p, f, size, (at, w, h, r), glass.0, opened, much * swap, scale, window, cx);
                 faces.push(div().absolute().left(px(at)).top_0().w(px(size.0)).h(px(size.1)).opacity(much * swap).child(el).when(f != face || much < 0.6, |d| {
                     // (Nothing on a face half there is pressed; it still is the pill that is.)
                     let press = cx.listener(move |r, e: &MouseDownEvent, window, cx| {

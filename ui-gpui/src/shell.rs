@@ -4903,7 +4903,7 @@ impl Root {
                 .child({
                     let on = crate::widgets::on();
                     let tip = self.tr(if on { "widget.hide" } else { "widget.show" });
-                    no_pick(IconButton::new("sys-widgets", "grid").size(BAR_KEY).on(on).tip(tip).on_click(cx.listener(|r, _, _, cx| crate::widgets::toggle(r, cx))))
+                    no_pick(IconButton::new("sys-widgets", "grid").size(BAR_KEY).on(on).tip(tip).on_click(cx.listener(|r, _, window, cx| crate::widgets::toggle(r, window, cx))))
                 })
                 .child(
                     div()

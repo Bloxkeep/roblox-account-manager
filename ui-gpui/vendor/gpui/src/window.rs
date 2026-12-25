@@ -1582,6 +1582,8 @@ pub struct Window {
     pub(crate) views_painted: u64,
     /// Bloxkeep: how far the picture being painted is turned (paint_turned_image), in radians.
     image_turn: f32,
+    /// Bloxkeep: the box the picture being painted fills (paint_placed_image), between pixels, and its corners.
+    image_box: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     /// Bloxkeep: the soft edges being painted under now (`with_mask_fade`), innermost last.
     pub(crate) mask_fade_stack: Vec<MaskFade<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -3226,6 +3228,7 @@ impl Window {
             rounded_clip_stack: Vec::new(),
             views_painted: 0,
             image_turn: 0.,
+            image_box: None,
             mask_fade_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
@@ -6861,10 +6864,21 @@ impl Window {
             [x0, y0, x1 - x0, y1 - y0]
         };
 
-        let content_mask = self.snapped_content_mask();
-        let corner_radii = corner_radii
+        let mut content_mask = self.snapped_content_mask();
+        let mut corner_radii = corner_radii
             .clamp_radii_for_quad_size(if turned { self.content_mask().bounds.size } else { visible_bounds.size })
             .scale(self.scale_factor());
+        let (mut visible_bounds_snapped, mut cut) = (visible_bounds_snapped, cut);
+        // (Bloxkeep: one in a box between pixels is cut by that box in the shader, its edges as soft as the box's place
+        // asks. A pixel more of it is laid out all round, its own edge gone on, for the half pixels those reach over.)
+        if let Some((own, radii)) = self.image_box {
+            let sf = self.scale_factor();
+            content_mask.bounds = own.scale(sf);
+            corner_radii = radii.clamp_radii_for_quad_size(own.size).scale(sf);
+            let (across, down) = (tile_width / visible_bounds_snapped.size.width.0, tile_height / visible_bounds_snapped.size.height.0);
+            visible_bounds_snapped = visible_bounds_snapped.dilate(ScaledPixels(1.));
+            cut = [-across, -down, tile_width + 2. * across, tile_height + 2. * down];
+        }
         let opacity = self.element_opacity();
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
@@ -6890,6 +6904,24 @@ impl Window {
         self.image_turn = turn;
         let painted = self.paint_image(bounds, bounds, Corners::default(), data, frame_index, false);
         self.image_turn = 0.;
+        painted
+    }
+
+    /// Bloxkeep: paints a picture filling `bounds` (its middle, what doesn't fit cut off) just where they are, between
+    /// pixels too: for one that moves or grows. `paint_image` takes each edge to a whole pixel on its own, so there its
+    /// place and its size go by steps that don't fall together, and it shakes. It isn't cut to the content mask, only
+    /// left out when it is wholly outside it.
+    pub fn paint_placed_image(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, data: Arc<RenderImage>, frame_index: usize) -> Result<()> {
+        let own = data.size(frame_index);
+        let (w, h) = (own.width.0.max(1) as f32, own.height.0.max(1) as f32);
+        let fit = (f32::from(bounds.size.width) / w).max(f32::from(bounds.size.height) / h);
+        let whole = size(px(w * fit), px(h * fit));
+        let middle = bounds.center();
+        let whole = Bounds::new(point(middle.x - whole.width / 2., middle.y - whole.height / 2.), whole);
+        self.image_box = Some((bounds, corner_radii));
+        // (Turned by no angle that shows: such a one is cut by its box in the shader.)
+        let painted = self.paint_turned_image(whole, 1e-6, data, frame_index);
+        self.image_box = None;
         painted
     }
 

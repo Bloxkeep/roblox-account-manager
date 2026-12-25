@@ -781,7 +781,8 @@ impl Root {
     }
 
     /// An account's picture and liquid, filling its box: painted anew at the motion's own pace, the form kept.
-    fn liquid_box(&mut self, l: &Rc<RefCell<Launch>>, i: usize, size: (f32, f32), row: bool, radius: (f32, f32), on: f32, bar: f32, alpha: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `place`: where in that box, between pixels, for one that moves and grows (its corner and size).
+    fn liquid_box(&mut self, l: &Rc<RefCell<Launch>>, i: usize, size: (f32, f32), row: bool, place: Option<(f32, f32, f32, f32)>, radius: (f32, f32), on: f32, bar: f32, alpha: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (flat, picture, hues) = {
             let l = l.borrow();
             self.launch_picture(l.items.get(i)?, cx)
@@ -789,6 +790,7 @@ impl Root {
         let l = l.clone();
         Some(
             crate::motion::here(move |b, seen, window, cx| {
+                let b = place.map_or(b, |(x, y, w, h)| Bounds::new(point(b.origin.x + px(x), b.origin.y + px(y)), gpui_kit::size(px(w), px(h))));
                 let now = Instant::now();
                 let mut launch = l.borrow_mut();
                 let turned = {
@@ -1059,7 +1061,8 @@ impl Root {
         let (pw, ph) = (mix(22., w, k), mix(22., h, k));
         let radius = mix(6., r, sm(0., 0.35, k));
         let (on, bar) = (sm(0.15, 0.85, k), sm(0.62, 0.92, show.q));
-        let picture = self.liquid_box(l, 0, (ONE.0, form.1), false, (radius, if show.flat { 0. } else { radius }), on, bar, alpha, cx).map(|p| div().absolute().left(px(mix(show.small.0 + 5., 0., k))).top(px(mix(show.small.1 + 5., 0., k))).w(px(pw)).h(px(ph)).child(p).into_any_element());
+        let place = (mix(show.small_at.0 + 5., show.glass.0, k), mix(show.small_at.1 + 5., show.glass.1, k), pw, ph);
+        let picture = self.liquid_box(l, 0, (ONE.0, form.1), false, Some(place), (radius, if show.flat { 0. } else { radius }), on, bar, alpha, cx).map(|p| div().absolute().inset_0().child(p).into_any_element());
         (picture, self.launch_one(l, show, (w, h), form, cx), true)
     }
 
@@ -1333,7 +1336,7 @@ impl Root {
         let white = |a: f32| hsla(0., 0., 1., a);
         let mut rows = div().px(px(PAD)).flex().flex_wrap().gap_x(px(10.)).gap_y(px(ROW_GAP));
         for (nth, i) in (page * per..n.min((page + 1) * per)).enumerate() {
-            let liquid = self.liquid_box(l, i, (w, ROW_H), true, (18., 18.), 1., 1., show.part(nth + 1), cx);
+            let liquid = self.liquid_box(l, i, (w, ROW_H), true, None, (18., 18.), 1., 1., show.part(nth + 1), cx);
             let l = l.borrow();
             let it = &l.items[i];
             let step = it.step();
