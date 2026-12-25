@@ -393,9 +393,29 @@ fn play(id: &'static str, moves: bool, bounds: Bounds<Pixels>, window: &mut Wind
     // (A theme's own time stands while the window rests; a room's still is that of its first second.)
     let theme = id.strip_prefix("theme").filter(|_| r.back.is_none());
     let t = if theme.is_some() { crate::living::time(clock.is_some()) } else { clock.unwrap_or(1.) };
+    #[cfg(feature = "shot")]
+    let from = Instant::now();
     let alive = r.paint(t, theme, bounds, window, cx);
+    #[cfg(feature = "shot")]
+    note_cost(id, from.elapsed());
     // (A card slow at the living water draws the whole painting at its pace: each picture of it has the water too.)
     clock.map(|_| if alive { crate::living::step() } else { r.step })
+}
+
+/// BLOXKEEP_SHOT_COST=<file>: how long the painting's parts take to lay in a picture, a line for every hundred.
+#[cfg(feature = "shot")]
+fn note_cost(id: &str, took: Duration) {
+    use std::io::Write;
+    thread_local!(static COST: std::cell::Cell<(u32, Duration)> = const { std::cell::Cell::new((0, Duration::ZERO)) });
+    let Some(file) = std::env::var_os("BLOXKEEP_SHOT_COST") else { return };
+    let (n, sum) = COST.with(|c| c.get());
+    let (n, sum) = (n + 1, sum + took);
+    if n == 100 {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+            let _ = writeln!(f, "{id}: {:.3} ms a picture", sum.as_secs_f64() * 10.);
+        }
+    }
+    COST.with(|c| c.set(if n == 100 { (0, Duration::ZERO) } else { (n, sum) }));
 }
 
 #[cfg(test)]
