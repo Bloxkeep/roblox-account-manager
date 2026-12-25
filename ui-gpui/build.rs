@@ -7,6 +7,7 @@ fn main() {
     pack_scenes();
     pack_effects();
     pack_isp_index();
+    pack_icons();
     // The window's thread gets 8 MB of stack, not Windows' 1 MB: a deep page is laid out by recursion.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/STACK:8388608");
@@ -49,6 +50,36 @@ fn lines_with(bad: &[&str], except: &str) -> Vec<String> {
     walk(std::path::Path::new("src"), bad, except, &mut found);
     walk(std::path::Path::new("crates"), bad, except, &mut found);
     found
+}
+
+/// The icons in the exe (src/assets.rs): a sorted list of each one's path under assets/ and its bytes. The first
+/// frame an icon is in draws it, on the window's thread: read from the disk there, a busy disk held the whole window.
+fn pack_icons() {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        for path in std::fs::read_dir(dir).expect("assets/icons").flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|x| x == "svg") {
+                println!("cargo:rerun-if-changed={}", path.display());
+                found.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(std::path::Path::new("assets/icons"), &mut files);
+    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap().replace('\\', "/");
+    let mut rows: Vec<(String, String)> = files
+        .iter()
+        .map(|p| {
+            let p = p.to_string_lossy().replace('\\', "/");
+            (p.trim_start_matches("assets/").to_string(), format!("{root}/{p}"))
+        })
+        .collect();
+    rows.sort();
+    let list: String = rows.iter().map(|(name, file)| format!("({name:?}, include_bytes!({file:?})),\n")).collect();
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("icons.rs");
+    std::fs::write(out, format!("&[\n{list}]")).unwrap();
 }
 
 /// Every web call starts from src/net.rs (Windows' proxy and certificates): the build stops on an agent made anywhere

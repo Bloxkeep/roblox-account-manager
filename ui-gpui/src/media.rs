@@ -121,6 +121,9 @@ pub enum Act {
     Back,
 }
 
+/// Where the stand-in's song was, and when.
+static SHOT_AT: std::sync::LazyLock<std::sync::Mutex<(u64, std::time::Instant)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new((63_000, std::time::Instant::now())));
+
 /// A stand-in for the hidden-window shots: BLOXKEEP_SHOT_MUSIC="Title|Artist[|paused]", its app from
 /// BLOXKEEP_SHOT_MUSIC_APP (spotify, applemusic or youtubemusic; Spotify when unset).
 pub fn shot_stand_in() -> Option<Playing> {
@@ -129,8 +132,12 @@ pub fn shot_stand_in() -> Option<Playing> {
     let title = parts.next()?.to_string();
     let artist = parts.next().unwrap_or_default().to_string();
     let playing = parts.next() != Some("paused");
+    let (from, since) = *SHOT_AT.lock().unwrap_or_else(|p| p.into_inner());
+    let at = if playing { from + since.elapsed().as_millis() as u64 } else { from };
+    let length = 145_000;
+    let position = std::env::var_os("BLOXKEEP_SHOT_MUSIC_PLACELESS").is_none().then_some((at.min(length), length));
     let player = std::env::var("BLOXKEEP_SHOT_MUSIC_APP").ok().and_then(|a| Player::of(&a.to_lowercase())).unwrap_or(Player::Spotify);
-    Some(Playing { player, title, artist, playing, cover: std::env::var("BLOXKEEP_SHOT_MUSIC_COVER").ok(), volume: Some(0.7), position: Some((63_000, 145_000)), read: std::time::Instant::now(), said: 0 })
+    Some(Playing { player, title, artist, playing, cover: std::env::var("BLOXKEEP_SHOT_MUSIC_COVER").ok(), volume: Some(0.7), position, read: std::time::Instant::now(), said: 0 })
 }
 
 #[cfg(all(windows, any(feature = "core", feature = "shot")))]
@@ -590,6 +597,10 @@ pub fn state_changes() -> u64 {
 
 /// Play/pause, next or back in the music app. Blocks for a moment: call it off the window.
 pub fn act(a: Act) {
+    // (A shot's keys are for its stand-in: the PC's own music app is never touched.)
+    if std::env::var_os("BLOXKEEP_SHOT_MUSIC").is_some() {
+        return;
+    }
     #[cfg(all(windows, any(feature = "core", feature = "shot")))]
     win::act(a);
     let _ = a;
@@ -597,6 +608,10 @@ pub fn act(a: Act) {
 
 /// The music app goes to `ms` of its song. Blocks for a moment: call it off the window.
 pub fn seek(ms: u64) {
+    if std::env::var_os("BLOXKEEP_SHOT_MUSIC").is_some() {
+        *SHOT_AT.lock().unwrap_or_else(|p| p.into_inner()) = (ms, std::time::Instant::now());
+        return;
+    }
     #[cfg(all(windows, any(feature = "core", feature = "shot")))]
     win::seek(ms);
     let _ = ms;
@@ -604,6 +619,9 @@ pub fn seek(ms: u64) {
 
 /// Sets how loud the music app is in Windows' mixer, 0 to 1. Blocks for a moment: call it off the window.
 pub fn set_volume(to: f32) {
+    if std::env::var_os("BLOXKEEP_SHOT_MUSIC").is_some() {
+        return;
+    }
     #[cfg(all(windows, any(feature = "core", feature = "shot")))]
     win::set_volume(to);
     let _ = to;

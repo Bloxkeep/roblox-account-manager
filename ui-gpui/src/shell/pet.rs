@@ -20,6 +20,8 @@ use crate::{
 
 /// The menu's width.
 const MENU: f32 = 352.;
+/// And its height.
+const MENU_TALL: f32 = 116.;
 /// How far the button goes down before what it holds is carried.
 const CARRY: f32 = 5.;
 
@@ -59,7 +61,7 @@ impl Root {
                 pills.push(brain::Ledge { x0: f32::from(b.left()), x1: f32::from(b.right()), y: f32::from(b.top()) });
             }
         }
-        let ground = brain::Ground { x0: RAIL + GAP, x1: w - GAP, foot: h - 6., pills };
+        let ground = brain::Ground { x0: RAIL + GAP, x1: w - GAP, foot: h - 6., pills, rests: Vec::new() };
         let open = self.accounts_in(cx).iter().filter(|a| crate::pages::accounts::is_local(a)).count();
         {
             let mut p = self.pet.pet.borrow_mut();
@@ -81,8 +83,23 @@ impl Root {
                 window.paint_live(
                     Rc::new(move |window, cx| {
                         let mut p = pet.borrow_mut();
+                        #[cfg(feature = "shot")]
+                        let began = std::time::Instant::now();
+                        let looked = look_round(&p, window);
+                        #[cfg(feature = "shot")]
+                        if std::env::var_os("BLOXKEEP_SHOT_CARD").is_some() {
+                            eprintln!("[pet] looked round in {} us, {}", began.elapsed().as_micros(), if looked.is_some() { "anew" } else { "the same" });
+                        }
+                        if let Some((found, free)) = looked {
+                            p.sees(found, free);
+                        }
                         let moving = looping();
-                        let next = if moving { p.go_on() } else { Duration::ZERO };
+                        let next = if moving {
+                            p.go_on()
+                        } else {
+                            p.set_down();
+                            Duration::ZERO
+                        };
                         if p.cats.is_empty() {
                             return;
                         }
@@ -167,7 +184,10 @@ impl Root {
     fn pet_menu(&self, (w, h): (f32, f32), cx: &mut Context<Self>) -> AnyElement {
         let (x, y) = self.pet.pet.borrow_mut().cat(self.pet.whose).map_or((w / 2., h), |c| (c.x, c.y));
         // (Over where it stands, a hop's height clear of it.)
-        let y = self.pet.pet.borrow().ground.at(x).max(y);
+        let p = self.pet.pet.borrow();
+        let on = p.cats.iter().find(|c| c.kind == self.pet.whose).and_then(|c| c.on);
+        let y = p.world.level(on).at(x).max(y);
+        drop(p);
         // One thing to do with it: its mark over its name.
         let act = |id: &'static str, mark: &'static str, words: String, f: fn(&mut Pet, usize, (f32, f32))| {
             hot(id)
@@ -187,6 +207,10 @@ impl Root {
                 .on_click(cx.listener(move |r, e: &ClickEvent, _, cx| {
                     r.pet_menu_shut(cx);
                     f(&mut r.pet.pet.borrow_mut(), r.pet.whose, xy(e.position()));
+                    if id == "pet-light" {
+                        r.toast = Some((r.tr("pet.lightOut"), "info".into()));
+                        cx.notify();
+                    }
                 }))
         };
         let head = match &self.pet.name {
@@ -248,7 +272,12 @@ impl Root {
                     .child(act("pet-bed", "petSleep", self.tr("pet.bed"), |p, k, _| on_one(p, k, |c, g| c.to_bed(g)))),
             );
         let left = (x - MENU / 2.).clamp(RAIL + GAP, (w - MENU - GAP).max(RAIL + GAP));
-        div().absolute().left(px(left)).bottom(px(h - y + brain::TALL + 26.)).child(pop("pet-pop", self.pet.menu, menu).rising()).into_any_element()
+        // (High up in the window there is no room over it: under what it stands on.)
+        let at = div().absolute().left(px(left));
+        if y - brain::TALL - 26. < MENU_TALL + 48. {
+            return at.top(px(y + 12.)).child(pop("pet-pop", self.pet.menu, menu)).into_any_element();
+        }
+        at.bottom(px(h - y + brain::TALL + 26.)).child(pop("pet-pop", self.pet.menu, menu).rising()).into_any_element()
     }
 
     /// A hidden shot's cat: BLOXKEEP_SHOT_PET=<what it is asked to do>, a second in.
@@ -310,10 +339,86 @@ impl Root {
 }
 
 fn on_one(p: &mut Pet, kind: usize, f: impl FnOnce(&mut brain::Cat, &brain::Ground)) {
-    let ground = p.ground.clone();
+    let on = p.cat(kind).and_then(|c| c.on);
+    let ground = p.world.level(on);
     if let Some(c) = p.cat(kind) {
         f(c, &ground);
     }
+}
+
+thread_local! {
+    /// The page as the pets last looked at it, summed up.
+    static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many views had been painted then, how wide and high the ground was, and when.
+    static LOOKED: std::cell::Cell<(u64, u64, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, 0, None)) };
+}
+
+/// What the page shows for them to stand on, when it isn't what it was. (Of the frame being painted: what lies under
+/// them is in it by now, and nothing has to tell of itself.)
+fn look_round(p: &Pet, window: &Window) -> Option<(Vec<brain::Found>, Vec<(f32, f32)>)> {
+    let k = 1. / window.scale_factor();
+    let base = &p.world.base;
+    // (Only they moved since: the page is as it was. What lies outside the pages, a menu or a notice, is not told of by
+    // that number: looked at now and then.)
+    let ground = [base.x0, base.x1, base.foot, base.pills.len() as f32].iter().fold(0u64, |s, v| (s.rotate_left(7) ^ v.to_bits() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let (views, was, at) = LOOKED.get();
+    if (views, was) == (window.views_painted(), ground) && at.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+        return None;
+    }
+    LOOKED.set((window.views_painted(), ground, Some(std::time::Instant::now())));
+    let mut seen = Vec::new();
+    let mut sum = 0u64;
+    let whole = window.viewport_size();
+    let whole = f32::from(whole.width) * f32::from(whole.height);
+    window.painted_so_far(|q| {
+        let (bounds, mask) = match q {
+            Painted::Box { bounds, mask, .. } | Painted::Mark { bounds, mask, .. } | Painted::Picture { bounds, mask, .. } => (bounds, mask),
+        };
+        let shown = bounds.intersect(&mask);
+        let [x0, y0, x1, y1] = [shown.left(), shown.top(), shown.right(), shown.bottom()].map(|v| v.0 * k);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        // (Its own top edge is out of sight: nothing to stand on there.)
+        let cut = bounds.top().0 * k < y0 - 1.;
+        let large = (x1 - x0) * (y1 - y0) > whole * 0.8;
+        let what = match q {
+            Painted::Box { fill, edge, .. } => {
+                if x1 - x0 < 24. || y1 - y0 < 26. || large || (fill < 0.02 && edge < 0.04) {
+                    return;
+                }
+                if cut && fill < 0.9 {
+                    return;
+                }
+                brain::Seen::Box { x0, y0: if cut { -1. } else { y0 }, x1, y1, whole: fill > 0.9 }
+            }
+            Painted::Mark { id, .. } => brain::Seen::Mark { x0, y0, x1, y1, id },
+            Painted::Picture { id, round, .. } => {
+                if large {
+                    return;
+                }
+                // (A card's own picture, as wide as it: one stands on it. Small ones are things to see.)
+                if round && x1 - x0 >= 110. && y1 - y0 >= 60. && !cut {
+                    seen.push(brain::Seen::Box { x0, y0, x1, y1, whole: true });
+                    return;
+                }
+                if y1 - y0 > 120. {
+                    return;
+                }
+                brain::Seen::Mark { x0, y0, x1, y1, id }
+            }
+        };
+        let bits = |v: f32| (v * 4.).round() as i32 as u32 as u64;
+        for v in [bits(x0) << 32 | bits(y0), bits(x1) << 32 | bits(y1)] {
+            sum = (sum.rotate_left(7) ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+        if let brain::Seen::Mark { id, .. } = what {
+            sum = (sum.rotate_left(7) ^ id).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+        seen.push(what);
+    });
+    sum = sum.rotate_left(7) ^ ground;
+    (SEEN.replace(sum) != sum || p.world.bare()).then(|| (brain::find(&seen, base), brain::free(&seen, base)))
 }
 
 /// The one ball there is, in the hand for `kind`.
@@ -400,6 +505,8 @@ fn pet_mouse(root: &Entity<Root>, pet: &Rc<RefCell<Pet>>, hitbox: &Hitbox, windo
             match (e.button, in_hand, ball, cat) {
                 (MouseButton::Left, Some(k), ..) => p.press = Some((k, Press::Ball)),
                 (MouseButton::Left, ..) if lit => return,
+                // (Wherever it is: the light is where the mouse is.)
+                (MouseButton::Right, ..) if lit => p.cats.iter_mut().for_each(|c| c.light_out()),
                 (MouseButton::Left, _, Some(k), _) => {
                     give_ball(p, k, at);
                     p.press = Some((k, Press::Ball));

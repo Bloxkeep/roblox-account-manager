@@ -1,23 +1,31 @@
 //! What happens to the logo on the lock card, a scene of its own for every season: a cat slaps it round, a reindeer's
-//! sleigh drops it a present, a bird sits on it… Each plays a few seconds after the card shows, then now and again.
+//! sleigh drops it a present, a bird sits on it… Each plays as soon as the card is there, then now and again.
 //!
 //! A scene is only a function of the time, so it can be drawn at any moment: its pieces behind the logo (`behind`) and
 //! before it (`before`), and how the logo itself stands (`logo`). Where nothing plays, the season's own creature is
 //! at rest in its place.
-use super::{Card, Put, string, swing};
+use super::{Card, DrawnOut, Put, string, swing};
 use crate::pages::deco::rings_a;
 use gpui_kit::{Bounds, px, size};
 use std::f32::consts::{PI, TAU};
 
-/// The scenes come round this often, the first one so long after the card shows.
+/// The scenes come round this often, each starting so far into its round.
 const ROUND: f32 = 18.;
 const FIRST: f32 = 5.;
+/// The time a card just shown starts at: its first scene is next (whoever only types a password sees it too).
+pub(super) const START: f32 = FIRST - 0.7;
+
+/// How long one pose takes to go over into the next.
+const TURNING: f32 = 0.15;
 
 /// The logo's middle and its half on the card (456 wide): its slot is 72 across, 40 under the card's top.
 const MID: (f32, f32) = (228., 76.);
 const HALF: f32 = 36.;
 /// The tops of the title's letters, where what lands beside the logo stands.
 const FLOOR: f32 = 138.;
+
+/// A pose's picture, where it is held and by what of it, its scale, and whether it looks the other way.
+type Stand = (&'static str, (f32, f32), (f32, f32), f32, bool);
 
 /// How the logo stands: turned, moved, and drawn out across and up (its foot stays where it is).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -49,6 +57,10 @@ fn since(t: f32) -> f32 {
 
 /// How far a scene has taken the logo over from its own bobbing, 0..1.
 pub(super) fn plays(t: f32) -> f32 {
+    // (Before the first one it stands where the opening left it.)
+    if t <= FIRST {
+        return 1.;
+    }
     let u = since(t);
     smooth(part(u, -0.8, 0.)) * (1. - smooth(part(u, 7.5, 8.5)))
 }
@@ -60,6 +72,19 @@ fn part(u: f32, from: f32, to: f32) -> f32 {
 
 fn smooth(k: f32) -> f32 {
     k * k * (3. - 2. * k)
+}
+
+/// The poses change at each of `at`: while one goes over into the next, the moment the old one stood at and how far
+/// that has got.
+fn turning(u: f32, at: &[f32]) -> Option<(f32, f32)> {
+    at.iter().find(|&&b| (0. ..TURNING).contains(&(u - b))).map(|&b| (b - 1e-3, (u - b) / TURNING))
+}
+
+/// Something that comes flying out of the distance for `comes` seconds, and is off into it from `goes` to `gone`: how
+/// large it is, and how solid. (It ended in the open sky at its full size: in a wide window that was in plain sight.)
+fn distance(u: f32, comes: f32, goes: f32, gone: f32) -> (f32, f32) {
+    let (near, off) = (part(u, 0., comes), part(u, goes, gone));
+    ((0.22 + 0.78 * smooth(near)) * (1. - 0.82 * smooth(off)), smooth(part(near, 0., 0.55)) * (1. - smooth(part(off, 0.45, 1.))))
 }
 
 fn mix(a: (f32, f32), b: (f32, f32), k: f32) -> (f32, f32) {
@@ -96,7 +121,7 @@ pub(super) fn logo(key: &str, t: f32, y: f32) -> Logo {
         "halloween" => cat_logo(u),
         "xmas" => present_logo(u),
         "winter" => snow_logo(u),
-        "party" => rocket_logo(u),
+        "party" => rocket_logo(u, clears(y)),
         "tet" => lion_logo(u),
         "valentine" => cupid_logo(u),
         "sakura" => bird_logo(u),
@@ -140,6 +165,30 @@ impl Card<'_> {
             }
             _ => {}
         }
+    }
+
+    /// What `draw` paints of a creature at the moment `u`: its old pose goes over into the new at each of `at`. Both
+    /// are drawn out to the same height on the same foot on the way, so it stretches or crouches from one into the
+    /// other, and is not seen twice. `stands`: the pose's picture as `act` takes it.
+    fn posed(&mut self, u: f32, at: &[f32], stands: impl Fn(&Card, f32) -> Stand, draw: impl Fn(&mut Card, f32)) {
+        let Some((before, k)) = turning(u, at) else { return draw(self, u) };
+        let (Some(old), Some(new)) = (self.stood(stands(self, before)), self.stood(stands(self, u))) else { return draw(self, u) };
+        let far = smooth(k);
+        let (to, tall) = (mix(old.0, new.0, far), old.1 + (new.1 - old.1) * far);
+        // (Both are seen for a third of the way only: longer, and it has two heads.)
+        for (u, (foot, high), a) in [(before, old, 1. - part(k, 0.5, 0.66)), (u, new, part(k, 0.34, 0.5))] {
+            self.drawn_out = DrawnOut { foot, to, tall: tall / high };
+            self.faded(smooth(a), |c| draw(c, u));
+        }
+        self.drawn_out = DrawnOut::default();
+    }
+
+    /// The middle of a pose's foot, and how high it is.
+    fn stood(&self, (name, at, by, k, flip): Stand) -> Option<((f32, f32), f32)> {
+        let p = self.set.get(&(name, flip))?;
+        let (wide, high) = (p.of * k, p.of * k * p.h / p.w);
+        let side = if flip { -1. } else { 1. };
+        (high > 0.).then_some(((at.0 + side * (0.5 - by.0) * wide, at.1 + (1. - by.1) * high), high))
     }
 
     /// A piece drawn `k` card units to a pixel of its drawing, held by `by` at `at`.
@@ -231,6 +280,7 @@ const HOME: f32 = BACK + 0.55;
 const SITS: f32 = HOME + 0.25;
 
 /// A pose's picture, where it is held, and its tail's joint and lean.
+#[derive(Clone, Copy)]
 struct Pose {
     name: &'static str,
     hold: (f32, f32),
@@ -269,7 +319,7 @@ impl Card<'_> {
             (LEAP, (x, y - 34. * small), lean, side < 0.)
         };
         let sits = (SIT, seat, 0.012 * swing(self.t, 1.), false);
-        let (pose, at, turn, back) = match u {
+        let stands = |u: f32| match u {
             u if u < 0. => sits,
             u if u < LEAPS => (CROUCH, (seat.0 - 6., seat.1 + 2.5 * (part(u, 0., LEAPS) * TAU).sin().abs()), 0., false),
             u if u < LANDS => air(seat, floor, part(u, LEAPS, LANDS), 46., 1.),
@@ -286,22 +336,30 @@ impl Card<'_> {
         };
         let k = CAT * g * small;
         if front {
-            if (RISES..TURNS).contains(&u) {
+            if (RISES..TURNS + TURNING).contains(&u) {
+                let solid = smooth(part(u, RISES, RISES + TURNING)) * (1. - smooth(part(u, TURNS, TURNS + TURNING)));
+                let (pose, at, turn, back) = stands(u.min(TURNS - 1e-3));
                 // The arm goes up, comes down on the logo, stays on a moment, and rests.
                 let up = 1.25 * smooth(part(u, RISES, SLAPS - 0.15));
                 let down = 1.3 * part(u, SLAPS, HITS).powi(2);
                 let arm = up - down - 0.4 * smooth(part(u, HITS, HITS + 0.35));
                 let shoulder = self.spot(pose.name, at, pose.hold, k, turn, back, SHOULDER);
-                self.act("cat-arm", shoulder, ARM, k, turn + arm, false);
+                self.faded(solid, |c| c.act("cat-arm", shoulder, ARM, k, turn + arm, false));
                 self.burst((MID.0 + HALF - 6., MID.1 - 16.), u - HITS, 0.5, 7, 30., &[0xffe27a, 0xffffff], Self::star);
             }
             return;
         }
-        let side = if back { -1. } else { 1. };
-        let wag = 0.2 * swing(self.t * if pose.name == "cat-swat" { 2.6 } else { 1.3 }, 0.);
-        let joint = self.spot(pose.name, at, pose.hold, k, turn, back, pose.tail);
-        self.act("cat-tail", joint, (0.265, 0.063), k * 0.94, side * (pose.tail_turn + wag) + turn, back);
-        self.act(pose.name, at, pose.hold, k, turn, back);
+        self.posed(u, &[0., LEAPS, LANDS, RISES, TURNS, BACK, HOME, SITS], |_, u| {
+            let (pose, at, _, back) = stands(u);
+            (pose.name, at, pose.hold, k, back)
+        }, |c, u| {
+            let (pose, at, turn, back) = stands(u);
+            let side = if back { -1. } else { 1. };
+            let wag = 0.2 * swing(c.t * if pose.name == "cat-swat" { 2.6 } else { 1.3 }, 0.);
+            let joint = c.spot(pose.name, at, pose.hold, k, turn, back, pose.tail);
+            c.act("cat-tail", joint, (0.265, 0.063), k * 0.94, side * (pose.tail_turn + wag) + turn, back);
+            c.act(pose.name, at, pose.hold, k, turn, back);
+        });
     }
 }
 
@@ -313,6 +371,9 @@ const SETTLES: f32 = KNOCKS + 0.55;
 const OPENS: f32 = SETTLES + 0.55;
 const PACKED: f32 = OPENS + 2.6;
 const SLEIGH: f32 = 0.42;
+/// The sleigh turns for the horizon, and is a speck there.
+const HEADS_OFF: f32 = 2.1;
+const SPECK: f32 = 4.;
 const REINS_SLEIGH: (f32, f32) = (0.082, 0.622);
 const REINS_DEER: (f32, f32) = (0.824, 0.651);
 /// The far legs first, each with where in the gallop it is.
@@ -334,40 +395,43 @@ impl Card<'_> {
             return;
         }
         let (w, room) = (self.w, self.room());
-        let (from, near) = self.comes_in(w + 190., 109. * room, u);
+        let from = self.comes_in(w + 190., 109. * room);
+        let (near, solid) = distance(u, 1.2, HEADS_OFF, SPECK);
         let k = SLEIGH * room * near;
         let path = |u: f32| {
             let q = u / 3.1;
             // (From nearer in a narrow window, and at the same place by the time it drops the present.)
             let nearer = (w + 190. - from) * (1. - u / DROPS).clamp(0., 1.);
-            (w + 190. - (w + 520.) * q - nearer, -34. * room - 40. * (2. * room - 1.).max(0.) * (q * PI).sin())
+            (w + 190. - (w + 520.) * q - nearer, -34. * room - 40. * (2. * room - 1.).max(0.) * (q.min(1.) * PI).sin() - 60. * room * (1. - part(u, 0., 1.2)).powi(2) - 150. * room * part(u, HEADS_OFF, SPECK).powi(2))
         };
         if u >= DROPS {
             self.present(u, path(DROPS));
         }
-        if u < 3.3 {
-            let (at, next) = (path(u), path(u + 0.05));
-            let lean = ((next.1 - at.1) / (next.0 - at.0)).atan() + 0.03 * (u * 9.).sin();
-            // The deer runs a little ahead, the reins between them.
-            let (sin, cos) = lean.sin_cos();
-            let deer = (at.0 - 34. * k * 2. * cos, at.1 - 34. * k * 2. * sin + 1.5 * (u * 11.).sin());
-            let (from, to) = ((at.0, at.1), deer);
-            self.p.line(&[from, (0.5 * (from.0 + to.0), 0.5 * (from.1 + to.1) + 3.), to], 1.4, 0x8a4a22, 1.);
-            for (joint, phase) in DEER_LEGS {
-                let hip = self.spot("reindeer", deer, REINS_DEER, k, lean, false, joint);
-                self.act("reindeer-leg", hip, DEER_LEG, k, lean + 0.5 * (u * 11. + phase).sin(), false);
-            }
-            self.act("reindeer", deer, REINS_DEER, k, lean, false);
-            self.act("sleigh", at, REINS_SLEIGH, k, lean + 0.03 * (u * 7.).sin(), false);
-            // Sparkles trail behind it.
-            for i in 0..16 {
-                let ago = i as f32 * 0.045 + 0.24;
-                if u > ago {
-                    let (x, y) = path(u - ago);
-                    let a = (1. - i as f32 / 16.) * (0.6 + 0.4 * (u * 17. + i as f32 * 2.).sin());
-                    self.star((x + 9. * (chance(i, 5.) - 0.5), y + 14. * (chance(i, 6.) - 0.3) + 10. * ago), 1.7, u * 2. + i as f32, 0xffe9a8, a);
+        if u < SPECK {
+            self.faded(solid, |c| {
+                let (at, next) = (path(u), path(u + 0.05));
+                let lean = ((next.1 - at.1) / (next.0 - at.0)).atan() + 0.03 * (u * 9.).sin();
+                // The deer runs a little ahead, the reins between them.
+                let (sin, cos) = lean.sin_cos();
+                let deer = (at.0 - 34. * k * 2. * cos, at.1 - 34. * k * 2. * sin + 1.5 * (u * 11.).sin());
+                let (from, to) = ((at.0, at.1), deer);
+                c.p.line(&[from, (0.5 * (from.0 + to.0), 0.5 * (from.1 + to.1) + 3. * near), to], 1.4 * near, 0x8a4a22, 1.);
+                for (joint, phase) in DEER_LEGS {
+                    let hip = c.spot("reindeer", deer, REINS_DEER, k, lean, false, joint);
+                    c.act("reindeer-leg", hip, DEER_LEG, k, lean + 0.5 * (u * 11. + phase).sin(), false);
                 }
-            }
+                c.act("reindeer", deer, REINS_DEER, k, lean, false);
+                c.act("sleigh", at, REINS_SLEIGH, k, lean + 0.03 * (u * 7.).sin(), false);
+                // Sparkles trail behind it.
+                for i in 0..16 {
+                    let ago = i as f32 * 0.045 + 0.24;
+                    if u > ago {
+                        let (x, y) = path(u - ago);
+                        let a = (1. - i as f32 / 16.) * (0.6 + 0.4 * (u * 17. + i as f32 * 2.).sin());
+                        c.star((x + 9. * near * (chance(i, 5.) - 0.5), y + 14. * near * (chance(i, 6.) - 0.3) + 10. * ago), 1.7 * near.max(0.5), u * 2. + i as f32, 0xffe9a8, a);
+                    }
+                }
+            });
         }
     }
 
@@ -385,17 +449,17 @@ impl Card<'_> {
             let (x, y) = arc(hit, rest, 34., q);
             ((x, y - hop), 0.5 * (q * PI).sin())
         };
-        let fade = 1. - smooth(part(u, PACKED - 0.35, PACKED));
+        let fade = 1. - smooth(part(u, PACKED - 0.55, PACKED));
         let shut = u < OPENS;
         let rattle = if shut { 0.09 * (u * 40.).sin() * part(u, SETTLES + 0.25, OPENS) } else { 0. };
-        self.act("present-box", at, (0.5, 1.), box_ * fade, turn + rattle, false);
+        self.faded((fade * 2.).min(1.), |c| c.act("present-box", at, (0.5, 1.), box_ * (0.4 + 0.6 * fade), turn + rattle, false));
         let lid = self.spot("present-box", at, (0.5, 1.), box_ * fade, turn + rattle, false, LID_ON_BOX);
         if shut {
             self.act("present-lid", lid, (0.5, 1.), box_, turn + rattle, false);
         } else {
             let q = part(u, OPENS, OPENS + 0.9);
             let (x, y) = arc(lid, (lid.0 + 62., lid.1 + 18.), 62., q);
-            self.act("present-lid", (x, y), (0.5, 1.), box_ * (1. - part(q, 0.8, 1.)), 1.1 * q, false);
+            self.faded(1. - smooth(part(q, 0.6, 1.)), |c| c.act("present-lid", (x, y), (0.5, 1.), box_ * (1. - 0.4 * part(q, 0.6, 1.)), 1.1 * q, false));
             self.p.glow(lid.0, lid.1, 44., 0xffe08a, 0.8 * (1. - part(u, OPENS, OPENS + 1.4)));
             self.burst(lid, u - OPENS, 1.5, 18, 74., &[0xffd257, 0xff6f7c, 0x7fe8b0, 0xffffff], Self::star);
         }
@@ -466,23 +530,29 @@ impl Card<'_> {
             return;
         }
         let sliding = |q: f32, from: f32, to: f32| from + (to - from) * (1. - (1. - q).powi(3));
-        let clap = (CLEAN..LEAVES).contains(&u);
-        let (x, slides, back) = match u {
+        let goes = |u: f32| match u {
             u if (0.25..STOPS).contains(&u) => (sliding(part(u, 0.25, STOPS), seat.0, near.0), true, false),
             u if (STOPS..LEAVES).contains(&u) => (near.0, false, false),
             u if (LEAVES..RESTS).contains(&u) => (sliding(part(u, LEAVES, RESTS), near.0, seat.0), true, true),
             _ => (seat.0, false, false),
         };
-        if slides {
-            self.act("penguin-slide", (x, seat.1), (0.51, 0.98), k, 0.03 * (u * 21.).sin(), back);
-            return;
-        }
-        let hop = if clap { 6. * (u * 8.).sin().abs() } else { 0. };
-        let lean = if (AIMS..SPLATS).contains(&u) { -0.14 * part(u, AIMS, THROWS) } else { 0.03 * swing(self.t, 0.) } + 0.08 * (part(u, STOPS + 0.3, AIMS) * PI).sin();
-        let at = (x, seat.1 - hop);
-        self.act("penguin", at, PENGUIN_FEET, k, lean, false);
-        let joint = self.spot("penguin", at, PENGUIN_FEET, k, lean, false, FLIPPER_ON);
-        self.act("penguin-flipper", joint, FLIPPER, k, lean + flipper(u, self.t), false);
+        self.posed(u, &[0.25, STOPS, LEAVES, RESTS], |_, u| {
+            let (x, slides, back) = goes(u);
+            if slides { ("penguin-slide", (x, seat.1), (0.51, 0.98), k, back) } else { ("penguin", (x, seat.1), PENGUIN_FEET, k, false) }
+        }, |c, u| {
+            let clap = (CLEAN..LEAVES).contains(&u);
+            let (x, slides, back) = goes(u);
+            if slides {
+                c.act("penguin-slide", (x, seat.1), (0.51, 0.98), k, 0.03 * (u * 21.).sin(), back);
+                return;
+            }
+            let hop = if clap { 6. * (u * 8.).sin().abs() } else { 0. };
+            let lean = if (AIMS..SPLATS).contains(&u) { -0.14 * part(u, AIMS, THROWS) } else { 0.03 * swing(c.t, 0.) } + 0.08 * (part(u, STOPS + 0.3, AIMS) * PI).sin();
+            let at = (x, seat.1 - hop);
+            c.act("penguin", at, PENGUIN_FEET, k, lean, false);
+            let joint = c.spot("penguin", at, PENGUIN_FEET, k, lean, false, FLIPPER_ON);
+            c.act("penguin-flipper", joint, FLIPPER, k, lean + flipper(u, c.t), false);
+        });
     }
 }
 
@@ -494,8 +564,12 @@ const BOOM: f32 = GONE + 0.25;
 const FALLS: f32 = BOOM + 1.35;
 const DOWN: f32 = FALLS + 0.55;
 
-fn rocket_logo(u: f32) -> Logo {
-    let high = 330.;
+/// How high the logo goes to be out of the window with its flame, the card `y` under the window's top edge.
+fn clears(y: f32) -> f32 {
+    (y + 250.).max(330.)
+}
+
+fn rocket_logo(u: f32, high: f32) -> Logo {
     match u {
         u if u < LIFTS => {
             let q = part(u, 0., LIFTS);
@@ -533,7 +607,7 @@ impl Card<'_> {
         if !front {
             // Its flame, from the first sparks to the trail it leaves.
             if u < GONE {
-                let l = rocket_logo(u);
+                let l = rocket_logo(u, clears(f32::from(self.p.o.y)));
                 let (y, power) = (foot + l.y, if u < LIFTS { 0.35 * part(u, 0.2, LIFTS) } else { 1. });
                 let flick = 0.85 + 0.15 * (u * 61.).sin();
                 self.p.glow(MID.0, y + 14. * power, 60. * power + 16., 0xff9a3c, 0.75 * power);
@@ -587,7 +661,8 @@ const ARRIVES: f32 = 1.9;
 const TOSSES: f32 = ARRIVES + 0.55;
 const SNAPS: f32 = TOSSES + 0.5;
 const TROTS: f32 = SNAPS + 1.7;
-const PASSED: f32 = TROTS + 1.9;
+const PASSED: f32 = TROTS + 2.1;
+const CLIMBS: f32 = 0.5;
 const LION_HEAD: (f32, f32) = (0.717, 0.742);
 const LION_HINGE: (f32, f32) = (0.676, 0.804);
 const LION_JAW: (f32, f32) = (0.921, 0.214);
@@ -617,17 +692,20 @@ impl Card<'_> {
         if !(0. ..PASSED).contains(&u) {
             return;
         }
-        let (from, near) = self.comes_in(self.w + 90., 50. * self.room(), u);
-        let k = LION * self.room() * near;
+        // It climbs over the card's top edge at one end, and goes down behind it at the other.
+        let (from, to) = (self.w - 62., 62.);
+        let climbs = part(u, 0., CLIMBS);
+        let under = 150. * self.room() * (1. - (1. + 2.2 * (climbs - 1.).powi(3) + 1.2 * (climbs - 1.).powi(2)) + smooth(part(u, PASSED - CLIMBS, PASSED)));
+        let k = LION * self.room();
         let stands = MID.0 + 86. * self.room();
         let (x, trots) = match u {
-            u if u < ARRIVES => (from + (stands - from) * (1. - (1. - part(u, 0., ARRIVES)).powf(1.4)), u < ARRIVES - 0.1),
+            u if u < ARRIVES => (from + (stands - from) * (1. - (1. - part(u, CLIMBS * 0.7, ARRIVES)).powf(1.4)), u < ARRIVES - 0.1),
             u if u < TROTS => (stands, false),
-            u => (stands - (stands + 150.) * part(u, TROTS, PASSED).powf(1.3), true),
+            u => (stands - (stands - to) * smooth(part(u, TROTS, PASSED - CLIMBS * 0.7)), true),
         };
         let step = u * 13.;
         let bob = if trots { 2.4 * step.sin().abs() } else { 0. };
-        let (foot, bowl) = ((x, 4. - bob), smooth(part(u, ARRIVES, TOSSES)) * (1. - smooth(part(u, SNAPS + 0.05, SNAPS + 0.4))));
+        let (foot, bowl) = ((x, 4. - bob + under), smooth(part(u, ARRIVES, TOSSES)) * (1. - smooth(part(u, SNAPS + 0.05, SNAPS + 0.4))));
         let shake = if (SNAPS + 0.5..SNAPS + 1.2).contains(&u) { 0.13 * (u * 27.).sin() } else { 0. };
         let lean = if trots { 0.05 * step.sin() } else { 0. };
         let head_turn = -0.3 * bowl + shake + 0.07 * (u * 6.4).sin() + lean;
@@ -638,22 +716,25 @@ impl Card<'_> {
         let tossed = if u < SNAPS { part(u, TOSSES - 0.05, SNAPS) } else { 0. };
         let envelope = arc((MID.0, MID.1 - HALF - 4.), (hinge.0 - 24. * self.room(), hinge.1 + 11. * self.room()), 26., tossed);
         if !front {
-            for (joint, phase) in LION_LEGS {
-                let hip = self.spot("lion-body", foot, LION_BODY, k, 0., false, joint);
-                self.act("lion-leg", hip, LION_LEG, k, if trots { 0.3 * (step + phase).sin() } else { 0. }, false);
-            }
-            self.act("lion-body", foot, LION_BODY, k, lean * 0.5, false);
-            self.act("lion-jaw", hinge, LION_JAW, k, head_turn - open, false);
-            // The envelope goes in between its jaws.
-            if tossed >= INTO {
-                self.tossed(envelope, tossed);
-            }
-            self.act("lion-head", neck, LION_HEAD, k, head_turn, false);
-            let blink = u > SNAPS + 0.2 && (part(u, SNAPS + 0.2, SNAPS + 0.34) < 1. || (SNAPS + 0.5..SNAPS + 0.64).contains(&u)) || (0.9..1.02).contains(&u);
-            if blink {
-                let lids = self.spot("lion-head", neck, LION_HEAD, k, head_turn, false, LION_LIDS);
-                self.act("lion-lids", lids, (0.5, 0.5), k, head_turn, false);
-            }
+            let draw = |c: &mut Card| {
+                for (joint, phase) in LION_LEGS {
+                    let hip = c.spot("lion-body", foot, LION_BODY, k, 0., false, joint);
+                    c.act("lion-leg", hip, LION_LEG, k, if trots { 0.3 * (step + phase).sin() } else { 0. }, false);
+                }
+                c.act("lion-body", foot, LION_BODY, k, lean * 0.5, false);
+                c.act("lion-jaw", hinge, LION_JAW, k, head_turn - open, false);
+                // The envelope goes in between its jaws.
+                if tossed >= INTO {
+                    c.tossed(envelope, tossed);
+                }
+                c.act("lion-head", neck, LION_HEAD, k, head_turn, false);
+                let blink = u > SNAPS + 0.2 && (part(u, SNAPS + 0.2, SNAPS + 0.34) < 1. || (SNAPS + 0.5..SNAPS + 0.64).contains(&u)) || (0.9..1.02).contains(&u);
+                if blink {
+                    let lids = c.spot("lion-head", neck, LION_HEAD, k, head_turn, false, LION_LIDS);
+                    c.act("lion-lids", lids, (0.5, 0.5), k, head_turn, false);
+                }
+            };
+            if under > 0.5 { self.over_the_edge(draw) } else { draw(self) }
         }
         if front && tossed > 0. && tossed < INTO {
             self.tossed(envelope, tossed);
@@ -695,7 +776,16 @@ impl Card<'_> {
         if !(0. ..AWAY).contains(&u) || !front {
             return;
         }
-        let k = CUPID * self.room();
+        let (near, solid) = distance(u, HOVERS * 0.85, FLIES, AWAY);
+        self.faded(solid, |c| c.cupid_at(u, near));
+        for i in 0..3 {
+            let after = u - STRUCK - 0.42 - i as f32 * 0.72;
+            self.burst(MID, after, 1.25, 11, 92., &[0xff4574, 0xff8ea3, 0xffc2d0], Self::heart);
+        }
+    }
+
+    fn cupid_at(&mut self, u: f32, near: f32) {
+        let k = CUPID * self.room() * near;
         let post = (MID.0 + 152., 66.);
         let (at, lean) = match u {
             u if u < HOVERS => (arc((self.w + 170., -90.), post, -34., smooth(part(u, 0., HOVERS))), 0.2 * (1. - part(u, 0.6, HOVERS))),
@@ -715,7 +805,7 @@ impl Card<'_> {
         let rest = mix(tips[0], tips[1], 0.5);
         let pull = if u < DRAWN { smooth(part(u, HOVERS, DRAWN - 0.2)) } else { 0.12 * ring(u, DRAWN, 60., 12.) };
         let nock = mix(rest, hand, pull);
-        self.p.line(&[tips[0], nock, tips[1]], 1.1, 0xfff3e0, 1.);
+        self.p.line(&[tips[0], nock, tips[1]], 1.1 * near, 0xfff3e0, 1.);
         let mark = (MID.0 + HALF - 8., MID.1 - 2.);
         let long = 0.41 * self.room();
         if (HOVERS..DRAWN).contains(&u) {
@@ -730,11 +820,8 @@ impl Card<'_> {
             let stuck = (mark.0 + 40. * self.room().max(0.8) + l.x, mark.1 - 40. * self.room().max(0.8) * aim.tan().abs().min(0.4));
             let tail = mix(from, stuck, q);
             let quiver = 0.16 * ring(u, STRUCK, 58., 7.);
-            self.act("arrow", tail, (1., 0.5), long * (1. - smooth(part(u, STRUCK + 1.9, STRUCK + 2.2))), aim + quiver, false);
-        }
-        for i in 0..3 {
-            let after = u - STRUCK - 0.42 - i as f32 * 0.72;
-            self.burst(MID, after, 1.25, 11, 92., &[0xff4574, 0xff8ea3, 0xffc2d0], Self::heart);
+            let gone = smooth(part(u, STRUCK + 1.8, STRUCK + 2.3));
+            self.faded(1. - gone, |c| c.act("arrow", tail, (1., 0.5), long * (1. - 0.3 * gone), aim + quiver, false));
         }
     }
 }
@@ -775,7 +862,20 @@ impl Card<'_> {
         if !(0. ..OFF).contains(&u) || !front {
             return;
         }
-        let k = BIRD;
+        self.posed(u, &[PERCHES, TAKES_OFF], |_, u| {
+            let l = bird_logo(u);
+            let x = perch(u);
+            let (sin, cos) = l.turn.sin_cos();
+            let on = (MID.0 + x * cos + HALF * sin, MID.1 + l.y + x * sin - HALF * cos + 1.);
+            if (PERCHES..TAKES_OFF).contains(&u) { ("bird-stand", on, (0.476, 0.978), BIRD, false) } else { ("bird-fly", (on.0, on.1 - 15.), BIRD_BODY, BIRD, false) }
+        }, |c, u| {
+            let (near, solid) = distance(u, PERCHES * 0.8, TAKES_OFF + 0.2, OFF);
+            c.faded(solid, |c| c.bird_at(u, near));
+        });
+    }
+
+    fn bird_at(&mut self, u: f32, near: f32) {
+        let k = BIRD * near;
         let l = bird_logo(u);
         // The place on the logo's top, turning with it about its middle.
         let stand = |x: f32| {
@@ -824,7 +924,7 @@ impl Card<'_> {
                 if u - ago > TAKES_OFF {
                     let (x, y) = path(u - ago);
                     let away = part(u, OFF - 0.4, OFF);
-                    self.blown(["petal-1", "petal-2"][i % 2], (x + 16. * (chance(i, 1.) - 0.5), y + 18. * chance(i, 2.) + 20. * ago), 9.5 * (1. - away), u * 5. + i as f32);
+                    self.blown(["petal-1", "petal-2"][i % 2], (x + 16. * (chance(i, 1.) - 0.5), y + 18. * chance(i, 2.) + 20. * ago), 9.5 * (1. - 0.6 * away), u * 5. + i as f32);
                 }
             }
         }
@@ -922,6 +1022,19 @@ const TOP: f32 = BUMPS + 0.6;
 const SEAT: f32 = TOP + 0.55;
 const DIZZY: f32 = SEAT + 2.3;
 
+/// The hedgehog's picture, where along its foot it is held, and its lean.
+fn hedgehog_pose(u: f32, t: f32) -> (&'static str, f32, f32) {
+    match u {
+        u if (0. ..SNEEZES - 0.06).contains(&u) => ("hedgehog", 0.5, 0.1 * smooth(part(u, 0.1, SNEEZES - 0.06))),
+        u if (0. ..SNEEZES + 0.4).contains(&u) => ("hedgehog-sneeze", 0.5, -0.09 + 0.05 * ring(u, SNEEZES, 26., 6.)),
+        u if (0. ..TUCKS).contains(&u) => ("hedgehog", 0.5, 0.),
+        u if (0. ..ROLLS).contains(&u) => ("hedgehog-tuck", 0.54, -0.06),
+        u if (0. ..SEAT).contains(&u) => ("hedgehog-ball", 0.5, 0.),
+        u if (0. ..DIZZY).contains(&u) => ("hedgehog-dizzy", 0.43, 0.07 * (u * 5.).sin()),
+        _ => ("hedgehog", 0.5, 0.022 * (t * 0.9).sin().max(0.) * (t * 9.).sin()),
+    }
+}
+
 fn hedgehog_logo(u: f32) -> Logo {
     if !(BUMPS..DIZZY).contains(&u) {
         return Logo::default();
@@ -936,7 +1049,6 @@ impl Card<'_> {
         let k = HOG * g;
         let seat = (self.w - 70., 3.);
         let half = self.set.get(&("hedgehog-ball", false)).map_or(24., |p| p.of * k * 0.5);
-        let rolls = (ROLLS..SEAT).contains(&u);
         // The logo's head is in front of it only while it is up there.
         if front != (TIPS..TOP).contains(&u) {
             if !front {
@@ -962,16 +1074,16 @@ impl Card<'_> {
             }
             return;
         }
-        if !rolls {
-            let puff = 0.05 * ring(u, SNEEZES, 26., 6.);
-            let (name, hold, turn) = match u {
-                u if (0. ..SNEEZES - 0.06).contains(&u) => ("hedgehog", 0.5, 0.1 * smooth(part(u, 0.1, SNEEZES - 0.06))),
-                u if (0. ..SNEEZES + 0.4).contains(&u) => ("hedgehog-sneeze", 0.5, -0.09 + puff),
-                u if (0. ..TUCKS).contains(&u) => ("hedgehog", 0.5, 0.),
-                u if (0. ..ROLLS).contains(&u) => ("hedgehog-tuck", 0.54, -0.06),
-                u if (0. ..DIZZY).contains(&u) => ("hedgehog-dizzy", 0.43, 0.07 * (u * 5.).sin()),
-                _ => ("hedgehog", 0.5, 0.022 * (self.t * 0.9).sin().max(0.) * (self.t * 9.).sin()),
-            };
+        self.posed(u, &[SNEEZES + 0.4, TUCKS, ROLLS, SEAT, DIZZY], |c, u| {
+            let (name, hold, _) = hedgehog_pose(u, c.t);
+            // (It rolls off from where it sits, and stops there.)
+            if name == "hedgehog-ball" { (name, (seat.0, seat.1 - half + 3.), (0.5, 0.5), k, false) } else { (name, seat, (hold, 1.), k, false) }
+        }, |c, u| c.hedgehog_at(u, k, seat, half));
+    }
+
+    fn hedgehog_at(&mut self, u: f32, k: f32, seat: (f32, f32), half: f32) {
+        if !(ROLLS..SEAT).contains(&u) {
+            let (name, hold, turn) = hedgehog_pose(u, self.t);
             self.act(name, seat, (hold, 1.), k, turn, false);
             return;
         }
@@ -1016,6 +1128,12 @@ const CARP_STRING: (f32, f32) = (0.595, -0.292);
 /// Whether the carp is off its string.
 pub(super) fn swims(t: f32) -> bool {
     (SLIPS..HUNG).contains(&since(t))
+}
+
+/// How far the carp has left its place, 0..1.
+pub(super) fn swum(t: f32) -> f32 {
+    let u = since(t);
+    smooth(part(u, SLIPS, SLIPS + 0.4)) * (1. - smooth(part(u, HUNG - 0.4, HUNG)))
 }
 
 /// How far the carp's string shakes before it slips.
@@ -1141,7 +1259,7 @@ impl Card<'_> {
                 self.p.dot(wx, wy, 1.7, 0xfff0b8, a);
             }
         }
-        self.p.glow(x, y, 70. * size, 0xff8a3c, 0.35);
+        self.p.glow(x, y, 70. * size, 0xff8a3c, 0.35 * swum(self.t));
         let beat = 0.42 * (u * 10.).sin();
         let sway = leans + 0.05 * (u * 10. + 1.2).sin() * part(u, SLIPS, SLIPS + 0.3) * (1. - part(u, HUNG - 0.3, HUNG));
         if thin < 0.98 {

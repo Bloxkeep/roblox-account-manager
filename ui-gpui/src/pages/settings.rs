@@ -1505,7 +1505,8 @@ fn launch(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let handler_name = ins.handler.as_deref().unwrap_or_default().to_string();
     let marks: Vec<Mark> = options
         .iter()
-        .map(|(v, words, _)| match crate::launcher_icons::of(v, &handler_name, custom) {
+        // (Read for its words only, by the search: no picture is made.)
+        .map(|(v, words, _)| match if finding() { None } else { crate::launcher_icons::of(v, &handler_name, custom) } {
             _ if v == "direct" => Mark::Logo,
             Some(p) => Mark::Pic(p),
             None => match v.as_str() {

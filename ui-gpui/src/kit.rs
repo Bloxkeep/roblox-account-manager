@@ -134,6 +134,7 @@ impl Glassy {
             light,
             day: if crate::theme::light() { 1. } else { 0. },
             glass: 1.,
+            seen: 1.,
         };
         // BLOXKEEP_SHOT_SOLID: as before there was glass, to measure what it costs.
         #[cfg(feature = "shot")]
@@ -184,6 +185,7 @@ pub fn smoke_drop(radius: f32, tail: (f32, f32), lift: f32) -> AnyElement {
             light: 0.,
             day: 0.,
             glass: 2.,
+            seen: 1.,
         };
         window.paint_drop(b.dilate(px(18. + far)), look)
     })
@@ -200,7 +202,7 @@ pub fn paint_lens(b: Bounds<Pixels>, show: f32, window: &mut Window) {
         return;
     }
     let at = [f32::from(b.center().x), f32::from(b.center().y)];
-    let look = DropLook { at, half_size: [hw, hh], rest_at: at, rest_half: [0.01, 0.01], tint: [0., 0., 0., show.min(1.)], radius: hw.min(hh), neck: 0., unit: 1., open: 1., off: 0.3 * show.min(1.), light: 0., day: 0., glass: 3. };
+    let look = DropLook { at, half_size: [hw, hh], rest_at: at, rest_half: [0.01, 0.01], tint: [0., 0., 0., show.min(1.)], radius: hw.min(hh), neck: 0., unit: 1., open: 1., off: 0.3 * show.min(1.), light: 0., day: 0., glass: 3., seen: 1. };
     window.paint_drop(b.dilate(px(12.)), look)
 }
 
@@ -2165,17 +2167,6 @@ pub fn ground_in(scope: &'static str, intro: Option<u32>, fade: bool, el: AnyEle
             .with_animation(ElementId::NamedInteger(scope.into(), n as u64), after(0., ENTER_MS, |t| bezier(0., 0., 0., 1., t)), move |d, t| d.opacity(if fade { t.clamp(0., 1.) } else { 1. }))
             .into_any_element(),
     }
-}
-
-/// A block that comes into a column after the rest is drawn (Home's Recap banner, once its month is worked out): it
-/// opens from nothing to its height, fading in as it does, and the `gap` after it opens with it, so what lies below
-/// slides down instead of jumping (it pushed Home's games down in one frame). `most`: the most it is high. Plays the
-/// first time it is drawn, on ENTER_MS and the entrance's curve.
-pub fn open_in(id: &'static str, most: f32, gap: f32, el: impl IntoElement) -> AnimationElement<Div> {
-    div().flex_none().overflow_hidden().child(el).with_animation(id, after(0., ENTER_MS, |t| bezier(0., 0., 0., 1., t)), move |d, t| {
-        let k = t.clamp(0., 1.);
-        d.max_h(px(most * k)).mb(px(-gap * (1. - k))).opacity(k)
-    })
 }
 
 /// A pill coming into a row of them (the status bar's Restart to update): it opens from nothing to its `width`,

@@ -271,7 +271,8 @@ fn set(key: &'static str, cx: &mut App) -> Option<Rc<Set>> {
         return None;
     }
     // (A card just shown: its decorations begin at the beginning.)
-    SHOWN.set((1.2, 0., true));
+    SHOWN.set((scene::START, 0., true));
+    OUT.set(false);
     let task = cx.background_executor().spawn(async move { read(worn.0, worn.1) });
     cx.spawn(async move |cx| {
         let set = Rc::new(task.await);
@@ -291,7 +292,9 @@ thread_local! {
     /// How tall the card is, for what comes up from its foot to the logo.
     static CARD_FOOT: Cell<f32> = const { Cell::new(0.) };
     /// The time last shown, how far behind the motion's clock it runs, and whether motion stood then.
-    static SHOWN: Cell<(f32, f32, bool)> = const { Cell::new((1.2, 0., true)) };
+    static SHOWN: Cell<(f32, f32, bool)> = const { Cell::new((scene::START, 0., true)) };
+    /// The decorations of the card shown have come out.
+    static OUT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The decorations' own time: it stands while motion does (the window behind another), and goes on from there, so
@@ -311,21 +314,43 @@ pub(super) fn time(cx: &App) -> (f32, bool) {
     (now - behind, true)
 }
 
+/// How far the decorations of a card just shown have come out, 0..1 (0 while their pictures are read): they grow out
+/// one after another however the card came. The page is drawn again until they are.
+pub(super) fn coming(key: &'static str, window: &Window, cx: &App) -> f32 {
+    if !WORN.with(|w| w.borrow().0 == (key, crate::theme::light()) && w.borrow().1.strong_count() > 0) {
+        return 0.;
+    }
+    if OUT.get() {
+        return 1.;
+    }
+    let (t, runs) = time(cx);
+    let k = (t - scene::START) / 0.8;
+    if !runs || k >= 1. {
+        OUT.set(true);
+        return 1.;
+    }
+    window.request_animation_frame();
+    k.max(0.001)
+}
+
 pub(super) fn layer(key: &'static str, progress: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, cx| {
             let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            // (Read before they are due, so they are there in time.)
+            let set = set(key, cx);
             if progress <= 0. || w < 90. || h < 90. {
                 return;
             }
-            let Some(set) = set(key, cx) else { return };
+            let Some(set) = set else { return };
+            let progress = if set.is_empty() { progress } else { progress.min(coming(key, window, cx)) };
             window.paint_live(
                 Rc::new(move |window, cx| {
                     let (t, runs) = time(cx);
                     window.past_the_clip(|window| {
                         let p = Pen { w: window, o: b.origin };
-                        Card { set: &set, w, h, grown: progress, t, p }.paint(key);
+                        Card { set: &set, w, h, grown: progress, t, drawn_out: DrawnOut::default(), p }.paint(key);
                     });
                     if runs && progress >= 1. && (window.is_visible() || cfg!(feature = "shot")) {
                         crate::motion::ask_after(window, crate::motion::step(), cx);
@@ -369,7 +394,7 @@ pub(super) fn before_logo(key: &'static str, t: f32, slot: Bounds<Pixels>, windo
     // (The card is 456 wide, the logo's slot 72 in its middle, 40 down.)
     let o = point(slot.origin.x - px(456. / 2. - 36.), slot.origin.y - px(40.));
     window.past_the_clip(|window| {
-        Card { set: &set, w: 456., h: 0., grown: 1., t, p: Pen { w: window, o } }.before(key);
+        Card { set: &set, w: 456., h: 0., grown: 1., t, drawn_out: DrawnOut::default(), p: Pen { w: window, o } }.before(key);
     });
 }
 
@@ -380,7 +405,23 @@ struct Card<'a> {
     /// How far the decorations have come out (the opening), 0..1.
     grown: f32,
     t: f32,
+    /// How what is drawn is drawn out, as one pose goes over into the next.
+    drawn_out: DrawnOut,
     p: Pen<'a>,
+}
+
+/// What stands on `foot` is drawn on `to` instead, `tall` times as high.
+#[derive(Clone, Copy)]
+struct DrawnOut {
+    foot: (f32, f32),
+    to: (f32, f32),
+    tall: f32,
+}
+
+impl Default for DrawnOut {
+    fn default() -> Self {
+        DrawnOut { foot: (0., 0.), to: (0., 0.), tall: 1. }
+    }
 }
 
 /// Where a piece goes: held at `at` by the point `by` of it (shares of its drawing), `wide` across, turned `turn`.
@@ -405,11 +446,29 @@ impl Card<'_> {
     }
 
     /// Where something `past` wide beyond its hold may come in from on the right: `from`, or nearer where the window
-    /// is narrow, so it never crosses the window's buttons and the language under them; and how large it is `u`
-    /// seconds in (one that starts in plain sight comes from afar).
-    fn comes_in(&self, from: f32, past: f32, u: f32) -> (f32, f32) {
-        let edge = f32::from(self.p.w.viewport_size().width - self.p.o.x) - 160. - past;
-        if edge >= from { (from, 1.) } else { (edge, (u / 0.6).clamp(0., 1.).powf(0.7)) }
+    /// is narrow, so it never crosses the window's buttons and the language under them.
+    fn comes_in(&self, from: f32, past: f32) -> f32 {
+        from.min(f32::from(self.p.w.viewport_size().width - self.p.o.x) - 160. - past)
+    }
+
+    /// What `draw` paints, `a` solid.
+    fn faded(&mut self, a: f32, draw: impl FnOnce(&mut Card)) {
+        if a >= 1. {
+            return draw(self);
+        }
+        if a <= 0.004 {
+            return;
+        }
+        let (set, w, h, grown, t, drawn_out, o) = (self.set, self.w, self.h, self.grown, self.t, self.drawn_out, self.p.o);
+        self.p.w.with_element_opacity(Some(a), |window| draw(&mut Card { set, w, h, grown, t, drawn_out, p: Pen { w: window, o } }));
+    }
+
+    /// What `draw` paints of it over the card's top edge: the rest is behind the card.
+    fn over_the_edge(&mut self, draw: impl FnOnce(&mut Card)) {
+        let (set, w, h, grown, t, drawn_out, o) = (self.set, self.w, self.h, self.grown, self.t, self.drawn_out, self.p.o);
+        let view = self.p.w.viewport_size();
+        let mask = ContentMask { bounds: Bounds::new(point(px(0.), px(0.)), size(view.width, (o.y + px(1.)).max(px(0.)))) };
+        self.p.w.with_content_mask(Some(mask), |window| draw(&mut Card { set, w, h, grown, t, drawn_out, p: Pen { w: window, o } }));
     }
 
     fn put(&mut self, name: &'static str, put: Put) {
@@ -422,8 +481,9 @@ impl Card<'_> {
         let (dx, dy) = ((0.5 - across) * piece.w * k, (0.5 - put.by.1) * piece.h * k);
         let (sin, cos) = put.turn.sin_cos();
         let (x, y) = (put.at.0 + dx * cos - dy * sin, put.at.1 + dx * sin + dy * cos);
-        let side = piece.side * k;
-        let bounds = Bounds::new(self.p.at(x - side / 2., y - side / 2.), size(px(side), px(side)));
+        let (side, d) = (piece.side * k, self.drawn_out);
+        let (x, y, high) = (d.to.0 + x - d.foot.0, d.to.1 + (y - d.foot.1) * d.tall, side * d.tall);
+        let bounds = Bounds::new(self.p.at(x - side / 2., y - high / 2.), size(px(side), px(high)));
         let pic = piece.pic.clone();
         let _ = self.p.w.paint_turned_image(bounds, put.turn, pic, 0);
     }
@@ -544,7 +604,9 @@ impl Card<'_> {
             let g = self.grown(i);
             let breath = 0.85 + 0.15 * (self.t * 2.1 + i as f32).sin();
             let middle = if name == "lantern-rabbit" { 0.95 } else { 0.55 };
-            self.p.glow(x, y + wide * middle, wide * 0.95, hue, 0.3 * breath * g);
+            // (The carp takes its light along.)
+            let home = if name == "lantern-carp" { 1. - scene::swum(self.t) } else { 1. };
+            self.p.glow(x, y + wide * middle, wide * 0.95, hue, 0.3 * breath * g * home);
             self.hung(i, name, (x, y), across, wide);
         }
         // Fireflies round them.

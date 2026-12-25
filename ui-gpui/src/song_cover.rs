@@ -111,13 +111,13 @@ fn pick(answer: &serde_json::Value, title: &str, artist: &str) -> Option<String>
 }
 
 /// A song's name without what stores add after it: "(feat. …)", "[… Remix]", " - 2023 Remaster". Lower case.
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     let cut = [" (", " [", " - "].iter().filter_map(|s| name.find(s)).min().unwrap_or(name.len());
     name[..cut].trim().to_lowercase()
 }
 
 /// Which other take of a song its name says it is (remix, live, acoustic…), from what follows the name itself.
-fn other_take(name: &str) -> Vec<&'static str> {
+pub(crate) fn other_take(name: &str) -> Vec<&'static str> {
     let cut = [" (", " [", " - "].iter().filter_map(|s| name.find(s)).min().unwrap_or(name.len());
     let rest = name[cut..].to_lowercase();
     ["remix", "mix", "live", "acoustic", "instrumental", "karaoke", "sped up", "slowed", "version", "edit", "cover", "demo"]
@@ -127,7 +127,7 @@ fn other_take(name: &str) -> Vec<&'static str> {
 }
 
 /// The artists named in one line ("A, B & C", "A feat. B", "A x B"), lower case.
-fn artists(line: &str) -> Vec<String> {
+pub(crate) fn artists(line: &str) -> Vec<String> {
     let mut all = vec![line.to_lowercase()];
     for sep in [", ", " & ", " feat. ", " ft. ", " x ", " and "] {
         all = all.iter().flat_map(|a| a.split(sep).map(str::to_string).collect::<Vec<_>>()).collect();

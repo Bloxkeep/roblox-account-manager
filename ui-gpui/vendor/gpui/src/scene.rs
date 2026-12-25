@@ -328,6 +328,42 @@ impl Scene {
         }
     }
 
+    /// (Bloxkeep) What is painted so far, in its order, but for what live paints painted (Window::painted_so_far).
+    pub(crate) fn see(&self, mut each: impl FnMut(Painted)) {
+        let mut live = 0usize;
+        for operation in &self.paint_operations {
+            let primitive = match operation {
+                PaintOperation::StartLive(..) => {
+                    live += 1;
+                    continue;
+                }
+                PaintOperation::EndLive(_) => {
+                    live = live.saturating_sub(1);
+                    continue;
+                }
+                PaintOperation::Primitive(primitive) if live == 0 => primitive,
+                _ => continue,
+            };
+            let id = |tile: &AtlasTile| ((tile.texture_id.index as u64) << 32) | tile.tile_id.0 as u64;
+            each(match primitive {
+                Primitive::Quad(q) => {
+                    let fill = q.background.strength();
+                    let edge = if q.border_widths.top.0 > 0. { q.border_color.a } else { 0. };
+                    Painted::Box { bounds: q.bounds, mask: q.content_mask.bounds, fill, edge }
+                }
+                Primitive::MonochromeSprite(m) => Painted::Mark { bounds: m.bounds, mask: m.content_mask.bounds, id: id(&m.tile) },
+                Primitive::SubpixelSprite(m) => Painted::Mark { bounds: m.bounds, mask: m.content_mask.bounds, id: id(&m.tile) },
+                Primitive::PolychromeSprite(p) if p.opacity > 0.05 => Painted::Picture {
+                    bounds: p.bounds,
+                    mask: p.content_mask.bounds,
+                    id: id(&p.tile),
+                    round: p.corner_radii.top_left.0 > 0.,
+                },
+                _ => continue,
+            });
+        }
+    }
+
     /// (Bloxkeep) What a live paint paints (Window::paint_live) follows, up to `end_live`; `from`: where the frame is.
     pub(crate) fn start_live(&mut self, live: std::rc::Rc<LivePaint>, from: crate::PaintIndex) {
         self.paint_operations.push(PaintOperation::StartLive(live, from));
@@ -549,6 +585,16 @@ pub(crate) enum PaintOperation {
     /// not replayed, when the view it is in is kept as it was.
     StartLive(std::rc::Rc<LivePaint>, crate::PaintIndex),
     EndLive(crate::PaintIndex),
+}
+
+/// (Bloxkeep) A thing painted in a frame, as `Window::painted_so_far` tells of it, in device pixels: a box (how strongly
+/// it is filled, and its top edge drawn), a letter or a sign, a picture. `id`: which of the atlas's tiles it shows.
+#[derive(Clone, Copy, Debug)]
+#[expect(missing_docs)]
+pub enum Painted {
+    Box { bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>, fill: f32, edge: f32 },
+    Mark { bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>, id: u64 },
+    Picture { bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>, id: u64, round: bool },
 }
 
 /// (Bloxkeep) Something painted at every frame where it lies in the order of what is painted round it, even while the
@@ -1286,6 +1332,8 @@ pub enum PaintOwn {
         picture: std::sync::Arc<LiquidPicture>,
         /// How it stands at this moment.
         look: Box<LivingLook>,
+        /// Which texture of the atlas its wind's map is in.
+        map: Option<crate::AtlasTextureId>,
     },
     /// A picture on its way into the next one (Window::paint_mixed).
     Mix(Box<MixLook>),
@@ -1323,6 +1371,34 @@ pub struct LivingLook {
     pub glow: [f32; 3],
     pub pad: f32,
     pub light: [f32; 4],
+    /// What stands in the water moves in this wind: set by `paint_living`.
+    pub wind: WindAt,
+}
+
+/// (Bloxkeep) shaders.hlsl › Wind: a painting's plants in the wind. All zero: none.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct WindAt {
+    /// Where the whole painting lies on the screen, and where its map lies in its texture (left, top, width, height).
+    pub at: [f32; 4],
+    pub map: [f32; 4],
+    /// The painting's own size, in its pixels.
+    pub size: [f32; 2],
+    pub time: f32,
+    pub strength: f32,
+}
+
+/// (Bloxkeep) The wind over a painting, for `Window::paint_mixed` and `paint_living`: `map` says how far each bit of it
+/// gives (red: boughs, green: leaves, blue: what bows from its root), stretched over `at`, where the whole of it lies.
+#[derive(Clone, Debug)]
+#[allow(missing_docs)]
+pub struct Wind {
+    pub map: std::sync::Arc<crate::RenderImage>,
+    pub at: Bounds<crate::Pixels>,
+    pub size: [f32; 2],
+    pub time: f32,
+    pub strength: f32,
 }
 
 /// (Bloxkeep) shaders.hlsl › Mix, past its box: two pictures in the atlas, where each lies on the screen (left, top,
@@ -1335,6 +1411,11 @@ pub struct MixPiece {
     pub to_at: [f32; 4],
     pub from_cut: [f32; 4],
     pub to_cut: [f32; 4],
+    /// How much of the second is mixed in, where that isn't how far along the two are.
+    pub share: Option<f32>,
+    /// The sides another picture goes on at (1 left, 2 right, 4 top, 8 foot): there its last pixels are drawn out, so no
+    /// gap opens as what it shows moves.
+    pub flush: u32,
 }
 
 /// (Bloxkeep) What `Window::paint_mixed` paints: the pieces of a pair of pictures, and which textures of the atlas the
@@ -1351,6 +1432,8 @@ pub struct MixLook {
     /// How far all of it is turned (radians, clockwise), and about which point.
     pub turn: f32,
     pub pivot: [f32; 2],
+    /// The first alone, in this wind (its map is what `to` names then).
+    pub wind: Option<WindAt>,
 }
 
 /// (Bloxkeep) Which way each bit of a picture goes on its way into the next one: ways at the corners of a net,
@@ -1388,6 +1471,8 @@ pub struct DropLook {
     /// How much of a glass it is, 0 to 1: what is behind shows through it, bent at its edge as a lens bends it. 0: solid.
     /// 2: smoked glass in a window that is itself see-through. 3: a clear lens over what it lies on.
     pub glass: f32,
+    /// How much of all of it is there, its shadow too: what it is painted in fades. Set by `paint_drop`.
+    pub seen: f32,
 }
 
 /// (Bloxkeep) A liquid's picture: rows of BGRA from the top, packed. Put on the card once and kept there while it is

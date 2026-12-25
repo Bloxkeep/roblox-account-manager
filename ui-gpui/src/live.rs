@@ -474,25 +474,63 @@ const PADS: [(f32, f32, f32, bool); 16] = [
     (800., 60., 48., true), (640., 40., 36., false), (1040., 520., 40., false), (470., 470., 36., true),
 ];
 
-/// What stands out of the painted pond (its rocks, pads, flowers, the branch over it, the leaves afloat), as circles:
+/// What stands out of the painted pond (its rocks, pads, flowers, the bough, the leaves afloat, the jetty, the carp being fed), as circles:
 /// the koi go round them, for they are painted under the fish.
-const SOLID: [(f32, f32, f32); 20] = [
-    (0., 60., 330.), (330., 0., 180.), (830., 20., 150.), (1480., 60., 170.), (1330., 10., 70.),
-    (1452., 829., 135.), (1554., 686., 85.), (1269., 926., 90.), (1411., 994., 60.), (1099., 971., 50.), (1343., 743., 42.),
-    (109., 857., 130.), (163., 743., 45.), (278., 954., 75.), (398., 903., 70.),
-    (1160., 246., 20.), (1318., 334., 20.), (1075., 752., 22.), (452., 833., 16.), (587., 946., 22.),
+const SOLID: [(f32, f32, f32); 39] = [
+    (0., 60., 120.), (230., 115., 162.), (430., 58., 64.), (490., 0., 85.), (600., 30., 92.), (660., 65., 58.),
+    (100., 325., 96.), (57., 495., 105.), (162., 430., 32.), (382., 275., 36.), (222., 361., 26.),
+    (412., 241., 18.), (576., 357., 18.), (710., 409., 18.), (846., 526., 20.), (947., 666., 18.), (957., 531., 22.),
+    (1104., 479., 25.), (1167., 510., 40.), (1239., 470., 31.), (1296., 378., 37.), (1340., 507., 50.), (1397., 366., 30.),
+    (1444., 439., 64.), (1554., 486., 52.), (1569., 366., 74.), (1474., 337., 12.),
+    (1081., 762., 28.), (1127., 715., 32.), (1144., 779., 44.), (1170., 843., 36.), (1236., 700., 60.), (1335., 765., 152.),
+    (1450., 705., 122.), (1600., 900., 360.), (1229., 937., 36.), (1335., 930., 110.),
+    (1000., 797., 48.), (895., 830., 50.),
 ];
 /// The frames of a koi's strip: a stroke of the tail, then its body bent to its left (a little, wholly) and its right (wholly, a little).
 pub const STROKE: usize = 8;
 
 impl Koi {
-    /// Out of what stands in the pond, `gap` from its rim.
+    /// Out of what stands in the pond, `gap` from its rim. (More than once round: out of one circle can be into the next,
+    /// as under the jetty.)
     fn clear(x: f32, y: f32, gap: f32) -> Pt {
-        SOLID.iter().fold((x, y), |(x, y), &(sx, sy, r)| {
-            let (dx, dy) = (x - sx, y - sy);
+        let mut at = (x, y);
+        for _ in 0..6 {
+            if Self::open(at.0, at.1, gap - 0.5) {
+                break;
+            }
+            at = SOLID.iter().fold(at, |(x, y), &(sx, sy, r)| {
+                let (dx, dy) = (x - sx, y - sy);
+                let d = dx.hypot(dy).max(1e-3);
+                if d < r + gap { (sx + dx / d * (r + gap), sy + dy / d * (r + gap)) } else { (x, y) }
+            });
+        }
+        at
+    }
+
+    /// Whether the water is open there, `gap` round.
+    fn open(x: f32, y: f32, gap: f32) -> bool {
+        SOLID.iter().all(|&(sx, sy, r)| (x - sx).hypot(y - sy) >= r + gap)
+    }
+
+    /// Where fish `f`, making for `want`, turns to go round what stands in the way: on the side it already heads for.
+    /// All that is near pushes at once, the pond's edges too: going by one thing at a time, it was caught between two.
+    fn round(f: &Fish, want: f32) -> f32 {
+        let (mut ox, mut oy, mut close) = (0f32, 0f32, 0f32);
+        for &(sx, sy, r) in &SOLID {
+            let (dx, dy) = (f.x - sx, f.y - sy);
             let d = dx.hypot(dy).max(1e-3);
-            if d < r + gap { (sx + dx / d * (r + gap), sy + dy / d * (r + gap)) } else { (x, y) }
-        })
+            let w = (1. - (d - r - 24.) / 120.).clamp(0., 1.);
+            (ox, oy) = (ox + w * w * dx / d, oy + w * w * dy / d);
+            close = close.max(w);
+        }
+        let edge = |far: f32| (1. - far / 120.).clamp(0., 1.).powi(2);
+        (ox, oy) = (ox + edge(f.x) - edge(W - f.x), oy + edge(f.y) - edge(H - f.y));
+        let push = ox.hypot(oy);
+        if push < 1e-3 || f.a.cos() * ox + f.a.sin() * oy > push * 0.8 * close {
+            return want;
+        }
+        let out = oy.atan2(ox);
+        out + if (f.a - out).sin() > 0. { 1. } else { -1. } * 1.35 * (1. - close)
     }
 
     /// Fish `f` as its strip shows it: the frame it is at, turned along its body.
@@ -554,7 +592,10 @@ impl Effect for Koi {
         self.drawn = c.strips > 1;
         if self.r.f() < dt * 0.3 {
             let (x, y) = (self.r.f() * W, self.r.f() * H);
-            self.rings.add(x, y, 60.);
+            // (On the water only: not across a stone, a pad or the jetty.)
+            if !self.drawn || Self::open(x, y, 60.) {
+                self.rings.add(x, y, 60.);
+            }
         }
         self.rings.draw(c, dt);
         for f in &mut self.food {
@@ -584,14 +625,7 @@ impl Effect for Koi {
                 want = (H / 2. - f.y).atan2(W / 2. - f.x);
             }
             if c.strips > 1 {
-                // Round what stands in the way, on the side it already heads for.
-                for &(sx, sy, r) in &SOLID {
-                    let (dx, dy) = (f.x - sx, f.y - sy);
-                    if dx.hypot(dy) < r + 95. && f.a.cos() * dx + f.a.sin() * dy < 0. {
-                        let out = dy.atan2(dx);
-                        want = out + if (f.a - out).sin() > 0. { 1.2 } else { -1.2 };
-                    }
-                }
+                want = Self::round(f, want);
             }
             let v = f.speed * boost * (1. + 0.22 * (t * 2.4 + f.seed).sin());
             let v = f.steer(want, v, least, dt);
@@ -678,7 +712,10 @@ impl Effect for Koi {
     }
 
     fn click(&mut self, x: f32, y: f32) {
-        self.rings.add(x, y, 150.);
+        if self.drawn && !Self::open(x, y, 0.) {
+            return;
+        }
+        self.rings.add(x, y, if self.drawn { 90. } else { 150. });
         let bits = (0..7).map(|_| ((self.r.f() - 0.5) * 44., (self.r.f() - 0.5) * 44.)).collect();
         let (x, y) = if self.drawn { Self::clear(x, y, 40.) } else { (x, y) };
         self.food.push(Food { x, y, age: 0., bits });
@@ -698,7 +735,15 @@ struct Fly {
     ph: f32,
     sp: f32,
     wa: f32,
+    /// Where it lives: it strays from there and comes back.
+    home: Pt,
+    /// Its size, smaller the farther off it is.
+    s: f32,
 }
+
+/// Where the fireflies gather, far to near: how many, from x to x, from y to y, their size. Far down the brook,
+/// over its bend, and under the oak's roots; none up among the boughs.
+const SWARMS: [(usize, f32, f32, f32, f32, f32); 3] = [(12, 940., 1230., 590., 690., 0.45), (14, 690., 1150., 690., 840., 0.7), (10, 370., 900., 830., 940., 1.)];
 
 /// Fireflies blink and drift, come towards the pointer, and scatter at a click. The grass sways.
 struct Fireflies {
@@ -711,11 +756,13 @@ struct Fireflies {
 impl Fireflies {
     fn new() -> Self {
         let mut r = Rng(23);
-        let flies = (0..56)
-            .map(|_| {
-                let (x, y) = (r.f() * W, 300. + r.f() * 650.);
+        let flies = SWARMS
+            .iter()
+            .flat_map(|&(n, x0, x1, y0, y1, s)| (0..n).map(move |_| (x0, x1, y0, y1, s)))
+            .map(|(x0, x1, y0, y1, s)| {
+                let (x, y) = (x0 + r.f() * (x1 - x0), y0 + r.f() * (y1 - y0));
                 let (ph, sp, wa) = (r.f() * TAU, 0.7 + r.f() * 1.3, r.f() * TAU);
-                Fly { x, y, vx: 0., vy: 0., ph, sp, wa }
+                Fly { x, y, vx: 0., vy: 0., ph, sp, wa, home: (x, y), s: s * (0.85 + r.f() * 0.3) }
             })
             .collect();
         let blades = (0..150).map(|_| [r.f() * W, 26. + r.f() * 74., r.f() * TAU, 1004. - r.f() * 26.]).collect();
@@ -736,8 +783,8 @@ impl Effect for Fireflies {
         }
         for f in &mut self.flies {
             f.wa += (self.r.f() - 0.5) * 1.8 * dt * 4.;
-            f.vx += f.wa.cos() * 22. * dt;
-            f.vy += f.wa.sin() * 22. * dt;
+            f.vx += (f.wa.cos() * 22. * f.s + (f.home.0 - f.x) * 0.15) * dt;
+            f.vy += (f.wa.sin() * 22. * f.s + (f.home.1 - f.y) * 0.15) * dt;
             if ptr.on && near(f.x, f.y, ptr, 300.) {
                 f.vx += (ptr.x - f.x) * 0.35 * dt;
                 f.vy += (ptr.y - f.y) * 0.35 * dt;
@@ -746,20 +793,10 @@ impl Effect for Fireflies {
             f.vy *= 1. - 0.9 * dt;
             f.x += f.vx * dt;
             f.y += f.vy * dt;
-            if f.x < -20. {
-                f.x = W + 20.;
-            } else if f.x > W + 20. {
-                f.x = -20.;
-            }
-            if f.y < 200. {
-                f.vy += 30. * dt;
-            } else if f.y > 960. {
-                f.vy -= 30. * dt;
-            }
             let k = (t * f.sp + f.ph).sin().max(0.).powi(2) * 0.75 + 0.25;
-            c.halo(f.x, f.y, 36., 0xb9dc45, k * 0.34);
-            c.halo(f.x, f.y, 13., 0xe0f47a, k * 0.8);
-            c.dot(f.x, f.y, 2.6, 0xfbffdc, k);
+            c.halo(f.x, f.y, 36. * f.s, 0xb9dc45, k * 0.34);
+            c.halo(f.x, f.y, 13. * f.s, 0xe0f47a, k * 0.8);
+            c.dot(f.x, f.y, 2.6 * f.s, 0xfbffdc, k);
         }
     }
 
@@ -784,6 +821,41 @@ struct Run {
     v: f32,
     wait: f32,
     wob: f32,
+    /// How far it is drawn out: 0 at rest, 1 at full speed.
+    long: f32,
+    /// Where it came down, the newest last: the glass is still wet there.
+    way: Vec<Pt>,
+}
+
+impl Run {
+    fn new(x: f32, y: f32, s: f32, v: f32, wob: f32) -> Self {
+        Self { x, y, s, v, wait: 0., wob, long: 0., way: Vec::new() }
+    }
+
+    /// Its outline, `k` of its size, its middle moved: round and heavy at the foot, drawn out thin behind it as it runs, no two alike.
+    fn shape(&self, k: f32, dx: f32, dy: f32) -> Vec<Pt> {
+        let (s, own) = (self.s * k, self.wob);
+        // (It hangs a little to the side it came from.)
+        let from = self.way.iter().rev().nth(3).map_or(0., |q| ((q.0 - self.x) / self.s).clamp(-0.7, 0.7));
+        (0..26)
+            .map(|i| {
+                let a = i as f32 * TAU / 26.;
+                let up = (-a.sin()).max(0.);
+                let r = 1. + 0.06 * (a * 2. + own).sin() + 0.045 * (a * 3. + own * 2.).sin();
+                let wide = (0.94 + 0.12 * (own * 5.).sin()) * (1. - (0.16 + 0.44 * self.long) * up * up);
+                let tall = if up > 0. { 1.12 + 1.15 * self.long } else { 1.04 };
+                (self.x + dx * self.s + s * (a.cos() * r * wide + from * up * up), self.y + dy * self.s + s * a.sin() * r * tall)
+            })
+            .collect()
+    }
+
+    /// The wet lane behind it: as wide as the drop where it left, drying to nothing.
+    fn lane(&self) -> Vec<Pt> {
+        let n = self.way.len();
+        let half = |i: usize| self.s * 0.5 * (i as f32 / n as f32).powf(0.7) * (0.8 + 0.2 * (i as f32 * 0.9 + self.wob).sin());
+        let left = self.way.iter().enumerate().map(|(i, q)| (q.0 - half(i), q.1));
+        left.chain(self.way.iter().enumerate().rev().map(|(i, q)| (q.0 + half(i), q.1))).collect()
+    }
 }
 
 /// Rain on a window: drops gather, slide down, swallow the small ones and leave a trail. The pointer wipes the glass.
@@ -857,13 +929,28 @@ impl Effect for Rain {
         }
         if self.runs.len() < 15 && r.f() < dt * 1.2 {
             let (x, y, s) = (r.f() * W, -20. - r.f() * 200., 7. + r.f() * 6.);
-            self.runs.push(Run { x, y, s, v: 40., wait: 0., wob: r.f() * TAU });
+            self.runs.push(Run::new(x, y, s, 40., r.f() * TAU));
         }
         let mut i = self.runs.len();
         while i > 0 {
             i -= 1;
             let d = &mut self.runs[i];
             d.wait -= dt;
+            let to = if d.wait > 0. { 0. } else { (d.v / 420.).min(1.) };
+            d.long += (to - d.long) * (1. - (-dt * 7.).exp());
+            // (The lane dries from its far end, at rest too.)
+            if d.way.len() > 40 || (d.wait > 0. && r.f() < dt * 24. && !d.way.is_empty()) {
+                d.way.remove(0);
+            }
+            // (Past the foot of the glass only its lane is left, and that dries first.)
+            if d.y > H + 30. {
+                let dry = (dt * 70. + r.f()) as usize;
+                d.way.drain(..d.way.len().min(dry));
+                if d.way.is_empty() {
+                    self.runs.remove(i);
+                }
+                continue;
+            }
             if d.wait > 0. {
                 continue;
             }
@@ -876,6 +963,9 @@ impl Effect for Rain {
             }
             d.y += d.v * dt;
             d.x += (t * 2.2 + d.wob).sin() * 22. * dt;
+            if d.way.last().is_none_or(|q| d.y - q.1 > 7.) {
+                d.way.push((d.x, d.y));
+            }
             let (dx, dy) = (d.x, d.y);
             let mut grew = 0;
             let ds = d.s;
@@ -890,9 +980,6 @@ impl Effect for Rain {
                 let q = (d.x + (r.f() - 0.5) * 3., d.y - d.s * 2., 0.9 + r.f() * 1.5);
                 self.small.push(q);
             }
-            if self.runs[i].y > H + 30. {
-                self.runs.remove(i);
-            }
         }
         if p.on {
             self.small.retain(|q| !near(q.0, q.1, p, 60.));
@@ -903,22 +990,20 @@ impl Effect for Rain {
         c.fill(&part(0., 1., 0., 0.), 0x141e34, 0.42);
         c.fill(&part(0., 0.62, 0., 0.42), 0xcddefa, 0.4);
         c.fill(&part(2.2, 0.2, -0.34, -0.42), 0xffffff, 0.8);
-        let shade: Vec<Vec<Pt>> = self.runs.iter().map(|d| ell(d.x, d.y, d.s, d.s * 1.35, 0., 18)).collect();
-        c.fill(&shade, 0x141e34, 0.55);
-        let light: Vec<Vec<Pt>> = self.runs.iter().map(|d| ell(d.x, d.y + d.s * 0.5, d.s * 0.74, d.s * 0.68, 0., 16)).collect();
-        c.fill(&light, 0xa9c0ea, 0.26);
-        let foot: Vec<Vec<Pt>> = self.runs.iter().map(|d| ell(d.x + d.s * 0.05, d.y + d.s * 0.78, d.s * 0.5, d.s * 0.3, 0., 14)).collect();
-        c.fill(&foot, 0xdceaff, 0.32);
-        c.stroke(&shade, 0.9, true, 0xb4c8ee, 0.3);
-        let shine: Vec<Vec<Pt>> = self.runs.iter().map(|d| ell(d.x - d.s * 0.35, d.y - d.s * 0.55, d.s * 0.22, d.s * 0.22, 0., 8)).collect();
-        c.fill(&shine, 0xffffff, 0.85);
+        let lanes: Vec<Vec<Pt>> = self.runs.iter().filter(|d| d.way.len() > 2).map(Run::lane).collect();
+        c.fill(&lanes, 0xa9c0ea, 0.1);
+        let runs = |k: f32, dx: f32, dy: f32| -> Vec<Vec<Pt>> { self.runs.iter().map(|d| d.shape(k, dx, dy)).collect() };
+        c.fill(&runs(1., 0., 0.), 0x141e34, 0.5);
+        c.fill(&runs(0.72, 0.03, 0.26), 0xa9c0ea, 0.26);
+        c.fill(&runs(0.44, 0.06, 0.52), 0xdceaff, 0.34);
+        c.fill(&runs(0.17, -0.34, -0.3), 0xffffff, 0.85);
     }
 
     fn click(&mut self, x: f32, y: f32) {
         for _ in 0..4 {
             let r = &mut self.r;
             let (rx, ry, s, wob) = ((r.f() - 0.5) * 90., (r.f() - 0.5) * 40., 5. + r.f() * 5., r.f() * TAU);
-            self.runs.push(Run { x: x + rx, y: y + ry, s, v: 60., wait: 0., wob });
+            self.runs.push(Run::new(x + rx, y + ry, s, 60., wob));
         }
     }
 }
@@ -1720,11 +1805,38 @@ impl Effect for Gold {
 
 #[cfg(test)]
 mod steer_tests {
-    use super::Koi;
+    use super::{H, Koi, Rng, W};
     use std::f32::consts::{PI, TAU};
 
     /// Told to turn right round, now one way and now the other, a koi swims an arc of about its length, never on the
     /// spot, and ends facing the new way.
+    #[test]
+    fn koi_are_not_caught_in_the_drawn_pond() {
+        let (mut r, dt, mut looks, mut still) = (Rng(5), 1. / 30., 0, 0);
+        for _ in 0..12 {
+            for mut f in Koi::new().fish {
+                (f.x, f.y) = Koi::clear(200. + r.f() * 1200., 150. + r.f() * 700., 24.);
+                f.a = r.f() * TAU;
+                let mut from = (f.x, f.y);
+                for i in 1..3600 {
+                    let edge = f.x < 110. || f.x > W - 110. || f.y < 110. || f.y > H - 110.;
+                    let want = if edge { (H / 2. - f.y).atan2(W / 2. - f.x) } else { f.a + (i as f32 * 0.015 + f.seed).sin() * 0.5 };
+                    let v = f.steer(Koi::round(&f, want), f.speed, 1., dt);
+                    let (x, y) = Koi::clear(f.x + f.a.cos() * v * dt, f.y + f.a.sin() * v * dt, 24.);
+                    assert!((x - f.x).hypot(y - f.y) < 9., "it jumped at {x} {y}");
+                    (f.x, f.y) = (x, y);
+                    // (Every ten seconds: whether it has got anywhere.)
+                    if i % 300 == 0 {
+                        looks += 1;
+                        still += (((x - from.0).hypot(y - from.1)) < 60.) as i32;
+                        from = (x, y);
+                    }
+                }
+            }
+        }
+        assert!(still * 100 < looks * 8, "{still} of {looks} looks found one where it was");
+    }
+
     #[test]
     fn a_koi_turns_on_an_arc() {
         let koi = Koi::new();

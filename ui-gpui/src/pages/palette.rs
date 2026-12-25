@@ -23,6 +23,10 @@ actions!(palette, [PalUp, PalDown, PalPageUp, PalPageDown, PalEnter, PalAltEnter
 const CONTEXT: &str = "Palette";
 /// Only the best ones are listed: the rest are counted, so a long list doesn't read as all there is.
 const MAX: usize = 60;
+/// How tall a row is, the list at its most, and how far past what is in sight its rows are made.
+const ROW: f32 = 52.;
+const LIST: f32 = 460.;
+const PAST: f32 = 260.;
 const ALT_KEYS: [&str; 2] = ["Ctrl+Enter", "Shift+Enter"];
 
 /// The palette's keys, inside its box (the box's own Enter passes on; a one-line box takes no arrows).
@@ -147,6 +151,8 @@ fn entry(kind: Kind, lead: Lead, text: String, hint: String, keys: &[&str], run:
 
 #[derive(Default)]
 pub struct Data {
+    /// What Settings' parts are found by besides their names (`read_settings`); none until read.
+    set_keys: Option<Vec<(Part, Vec<String>)>>,
     pub open: bool,
     seq: u32,
     _input: Option<Entity<InputState>>,
@@ -239,8 +245,13 @@ fn requery(p: &mut Data, query: &str) {
             .enumerate()
             .map(|(i, e)| {
                 let by_text = score(&q, &qc, &e.text_f);
+                let rows: &[String] = match (&e.run, &p.set_keys) {
+                    (Run::Settings(part), Some(all)) => all.iter().find(|(of, _)| of == part).map_or(&[], |(_, w)| w),
+                    _ => &[],
+                };
                 let by_other = std::iter::once(&e.hint_f)
                     .chain(e.keys_f.iter())
+                    .chain(rows)
                     .map(|k| {
                         let s = score(&q, &qc, k);
                         if s >= 500 { s - 300 } else { -1 }
@@ -290,7 +301,7 @@ fn child_of(p: &Data, index: usize) -> usize {
 
 // ───────────────────────── the entries ─────────────────────────
 
-fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
+fn build(r: &Root, cx: &App) -> Vec<Entry> {
     use crate::pages::accounts::{is_local, label};
     let accounts = r.accounts();
     let st = r.state.set();
@@ -419,8 +430,8 @@ fn build(r: &Root, set_words: &[(Part, Vec<String>)], cx: &App) -> Vec<Entry> {
 
     // Settings' parts.
     for part in Part::ALL {
-        let keys: Vec<&str> = set_words.iter().find(|(p, _)| *p == part).map(|(_, w)| w.iter().map(String::as_str).collect()).unwrap_or_default();
-        out.push(entry(Kind::Setting, Lead::Icon(part.icon()), r.tr(part.title()), String::new(), &keys, Run::Settings(part)));
+        // (Its rows' names, which it is found by too, are read apart: `read_settings`.)
+        out.push(entry(Kind::Setting, Lead::Icon(part.icon()), r.tr(part.title()), String::new(), &[], Run::Settings(part)));
     }
     out
 }
@@ -629,20 +640,21 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     let typed = cx.subscribe(&input, |r: &mut Root, e, ev: &InputEvent, cx| {
         if matches!(ev, InputEvent::Change) {
             let q = e.read(cx).value().to_string();
+            read_settings(r, cx);
             requery(&mut r.palette, &q);
             ask_people(r, q.trim().to_string(), cx);
             cx.notify();
         }
     });
     let seq = r.palette.seq.wrapping_add(1);
-    let set_words = crate::pages::settings::part_words(r, cx);
-    let entries = Rc::new(build(r, &set_words, cx));
+    let entries = Rc::new(build(r, cx));
     r.palette = Data { open: true, seq, _input: Some(input.clone()), _typed: Some(typed), base: entries.clone(), entries, ..Default::default() };
     requery(&mut r.palette, "");
     // BLOXKEEP_SHOT_PAL="farm": a shot's palette with those words typed.
     #[cfg(feature = "shot")]
     if let Ok(q) = std::env::var("BLOXKEEP_SHOT_PAL") {
         // (set_value sends no Change, so the list is asked again here.)
+        read_settings(r, cx);
         requery(&mut r.palette, &q);
         input.update(cx, |st, cx| st.set_value(q, window, cx));
     }
@@ -664,6 +676,9 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
 
         let mut list: Vec<AnyElement> = Vec::new();
         let mut was: Option<Kind> = None;
+        // Only the rows in sight, and some way past them, are made: the others keep their place. (Laying out the words
+        // of all of them held the window as the box opened: every language's own name is in the list, each in its script.)
+        let (seen_from, mut y) = (-f32::from(scroll.offset().y), 0.);
         for (at, &i) in rows.iter().enumerate() {
             let e = &entries[i];
             if mixed && was != Some(e.kind) {
@@ -683,8 +698,15 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                         .child(heads[k].clone())
                         .into_any_element(),
                 );
+                y += 44.;
             }
             was = Some(e.kind);
+            let (top, foot) = (y, y + ROW);
+            y = foot + 2.;
+            if (foot < seen_from - PAST || top > seen_from + LIST + PAST) && at.abs_diff(index) > 10 {
+                list.push(div().flex_none().h(px(ROW)).into_any_element());
+                continue;
+            }
             // The highlighted row is the one solid yellow block in the list (1.1's "chosen" look).
             let on = at == index;
             let (ink, soft) = if on { (c(INK), ca(INK, 0.66)) } else { (c(TEXT), glass_quiet()) };
@@ -701,7 +723,8 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
             };
             let mut row = div()
                 .id(("pal-row", at))
-                .min_h(px(52.))
+                .flex_none()
+                .h(px(ROW))
                 .px(px(10.))
                 .py(px(8.))
                 .flex()
@@ -786,7 +809,7 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
                 .child(div().max_w_full().text_center().text_size(px(T_M)).line_height(px(20.)).text_color(glass_quiet()).child(none))
                 .into_any_element()
         } else {
-            div().id("pal-list").max_h(px(460.)).overflow_y_scroll().track_scroll(&scroll).px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(2.)).children(list).into_any_element()
+            div().id("pal-list").max_h(px(LIST)).overflow_y_scroll().track_scroll(&scroll).px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(2.)).children(list).into_any_element()
         };
         // A key: a small flat block.
         let kbd = |t: &str| {
@@ -874,6 +897,25 @@ pub fn open(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     });
     window.focus(&keys, cx);
     cx.notify();
+    // What Settings' parts are found by is read once the box stands, so that it opens at once (or with the first letter
+    // typed, if that comes sooner).
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+        let _ = this.update(cx, |r, cx| {
+            if r.palette.open && r.palette.seq == seq {
+                read_settings(r, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// The names of the rows in each of Settings' parts, for a search to find the part by: read once for each opening.
+fn read_settings(r: &mut Root, cx: &mut Context<Root>) {
+    if r.palette.set_keys.is_none() {
+        let words = crate::pages::settings::part_words(r, cx);
+        r.palette.set_keys = Some(words.into_iter().map(|(p, w)| (p, w.iter().map(|w| folded(w)).collect())).collect());
+    }
 }
 
 /// The square an icon or a game's picture sits in.

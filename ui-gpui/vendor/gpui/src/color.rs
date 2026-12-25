@@ -945,6 +945,14 @@ impl Background {
             BackgroundTag::Checkerboard => self.solid.is_transparent(),
         }
     }
+
+    /// (Bloxkeep) How strongly it covers what lies under it, at its strongest: 0 not at all, 1 wholly.
+    pub(crate) fn strength(&self) -> f32 {
+        match self.tag {
+            BackgroundTag::LinearGradient => self.colors.iter().map(|c| c.color.a).fold(0., f32::max),
+            _ => self.solid.a,
+        }
+    }
 }
 
 impl From<Hsla> for Background {

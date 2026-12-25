@@ -18,6 +18,7 @@ pub mod capsule;
 pub mod fly;
 mod pet;
 mod launch_form;
+mod song_words;
 pub mod parts;
 
 use crate::{
@@ -306,6 +307,8 @@ pub struct Root {
     pub badges: pages::badges::Data,
     /// The lock screen (pages/lock.rs), and its two password boxes (the second only when a vault is set up).
     pub lock: pages::lock::Data,
+    /// The lock card on its way out, over what comes in its place.
+    pub card_leaving: pages::lock::Leaving,
     pub first: pages::first::Data,
     pub lock_pw: Entity<InputState>,
     pub lock_pw2: Entity<InputState>,
@@ -941,6 +944,7 @@ impl Root {
             passes: Default::default(),
             badges: Default::default(),
             lock: Default::default(),
+            card_leaving: Default::default(),
             first: Default::default(),
             lock_pw,
             lock_pw2,
@@ -4489,7 +4493,7 @@ impl Root {
         let upd_words = self.tr("bar.update");
         capsule::note_ram(&m);
         // (The song's pill casts a faint shadow of its cover's colour, as Dynamic Island's does.)
-        let music_shade = song.as_ref().and_then(|(s, _)| s.cover.as_deref()).and_then(|p| images::tone(p, cx)).map(|t| ca(t, 0.38));
+        let music_shade = self.music_shade(cx);
 
         // ── Measuring ─────────────────────────────────────────────────────────────────────────────────────────────
         // Each pill's width at each level, from its words' real widths (the font the bar draws them in).
@@ -4965,6 +4969,13 @@ impl Root {
         Some((words, old, tip))
     }
 
+    /// The colour of the shadow under the song's pill: its cover's, faint.
+    fn music_shade(&self, cx: &mut Context<Self>) -> Option<Hsla> {
+        let now = self.music(cx);
+        let (song, _) = bar_song(now.as_ref())?;
+        images::tone(song.cover.as_deref()?, cx).map(|t| ca(t, 0.38))
+    }
+
     /// Spotify's back, play/pause and next for a place that shows its song (the status bar, the profile's song).
     pub fn music_keys(&self, ids: [&'static str; 3], cx: &mut Context<Self>) -> Option<[IconButton; 3]> {
         let playing = self.music.read(cx).0.as_ref()?.playing;
@@ -5280,13 +5291,20 @@ fn bar_pill(id: &'static str, now: f32, to: f32, pad_l: f32, pad_r: f32, alpha: 
         .overflow_hidden()
         .opacity(alpha)
         .cursor_pointer()
-        .shadow(vec![
-            BoxShadow { color: hsla(0., 0., 0., if light { 0.12 } else { 0.3 }), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false },
-            BoxShadow { color: shade.unwrap_or(hsla(0., 0., 0., if light { 0.18 } else { 0.45 })), offset: point(px(0.), px(8.)), blur_radius: px(22.), spread_radius: px(-8.), inset: false },
-        ])
+        .shadow(bar_shadow(shade, 1.))
         .child(capsule::note_at(id))
         .children(bar_skin(r, Some(group)))
         .child(bar_words(to, pad_l, pad_r, inner))
+}
+
+/// The shadow a pill of the bar sits on, `seen` of it (the pill's glass lets it through: with none it is a lighter pill).
+fn bar_shadow(shade: Option<Hsla>, seen: f32) -> Vec<BoxShadow> {
+    let light = crate::theme::light();
+    let of = |color: Hsla| Hsla { a: color.a * seen, ..color };
+    vec![
+        BoxShadow { color: of(hsla(0., 0., 0., if light { 0.12 } else { 0.3 })), offset: point(px(0.), px(1.)), blur_radius: px(1.5), spread_radius: px(0.), inset: false },
+        BoxShadow { color: of(shade.unwrap_or(hsla(0., 0., 0., if light { 0.18 } else { 0.45 }))), offset: point(px(0.), px(8.)), blur_radius: px(22.), spread_radius: px(-8.), inset: false },
+    ]
 }
 
 /// A pill's things, laid out at `to` wide.
@@ -5768,6 +5786,7 @@ impl Render for Root {
             .children((!crate::shot::scene_only()).then(|| self.frame(window, cx)))
             // (What moves inside it, drawn over it at every frame: motion.rs.)
             .child(crate::motion::layer())
+            .children(pages::lock::leaving(self, self.lost, window))
             .children(self.locked_buttons(window, cx))
             // (A theme coming in: the old look over everything, fading out.)
             .children(crate::scene::fade_layer(window, cx))
@@ -6100,7 +6119,7 @@ impl Root {
         } else {
             pages::lock::let_go(window);
             if page == Page::Home {
-                div().size_full().child(pages::home::home(self, main_w, cx))
+                div().size_full().child(pages::home::home(self, main_w, window, cx))
             } else if page == Page::Accounts {
                 div().size_full().child(pages::accounts::accounts(self, main_w, cx))
             } else if page == Page::Games {
@@ -6183,11 +6202,14 @@ impl Root {
         let pet = self.pet_layer(window, cx);
         let pills = self.fly_layer(window, cx);
         // The status bar leaves out a pill that is out of it: drawn before this part, it is told to draw again when that
-        // changes (one frame after, where the two lie over each other, so it doesn't show).
+        // changes. Both draw again then, in one frame: the pill leaves the one as it comes into the other.
         if capsule::Pill::ALL.map(|p| self.fly.out(p)) != out
-            && let Some(status) = self.parts.as_ref().map(|p| p.status.entity_id())
+            && let Some((status, over)) = self.parts.as_ref().map(|p| (p.status.entity_id(), p.over.entity_id()))
         {
-            window.on_next_frame(move |_, cx| cx.notify(status));
+            window.on_next_frame(move |_, cx| {
+                cx.notify(status);
+                cx.notify(over);
+            });
         }
         #[cfg(feature = "shot")]
         let tray_shot = crate::tray::shot_layer(self, window, cx);

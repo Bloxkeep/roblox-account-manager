@@ -1750,7 +1750,8 @@ struct Drop {
     float radius; float neck; float unit; float open;
     // How far it is from its place (its shadow deepens), whether the theme is a light one.
     // `glass`: how much of what is behind it shows through.
-    float off; float light; float day; float glass;
+    // `seen`: how much of all of it is there, its shadow too.
+    float off; float light; float day; float glass; float seen;
     // What is behind it (t_sprite): its corner in the window, how much of the texture it fills, the texture's size.
     float2 behind_at; float2 behind_size; float2 behind_texture; float2 behind_pad;
 };
@@ -1867,7 +1868,7 @@ float3 drop_lens(Drop l, float2 m, float d, float2 n) {
 float4 drop_fragment(LiquidVertexOutput input): SV_Target {
     Drop l = drops[input.liquid_id];
     float2 m = input.position.xy * l.unit;
-    float fade = mask_fade(input.position.y, l.content_mask.fade);
+    float fade = mask_fade(input.position.y, l.content_mask.fade) * l.seen;
     float d = drop_far(l, m), off = l.off;
     float spread = lerp(7., 30., off), below = max(drop_far(l, m - float2(0., lerp(5., 16., off))) + lerp(5., 9., off), 0.);
     float near = max(d, 0.);
@@ -1919,6 +1920,16 @@ float4 drop_fragment(LiquidVertexOutput input): SV_Target {
 **
 */
 
+// The wind over a painting: where the whole of it lies on the screen, where its map lies in its texture, its own size
+// in its pixels, the time, how strong. (All zero: none.)
+struct Wind {
+    float4 at;
+    float4 map;
+    float2 size;
+    float time;
+    float strength;
+};
+
 struct Living {
     Bounds bounds;
     ContentMask content_mask;
@@ -1939,6 +1950,7 @@ struct Living {
     float3 glow; float living_pad;
     // The sun or the moon: across (of the width), down, how wide, how strong.
     float4 light;
+    Wind wind;
 };
 
 StructuredBuffer<Living> livings: register(t1);
@@ -1972,6 +1984,43 @@ float sc_noise(float2 p) {
     f = f * f * (3. - 2. * f);
     float a = sc_hash2(i).x, b = sc_hash2(i + float2(1., 0.)).x, c = sc_hash2(i + float2(0., 1.)).x, d = sc_hash2(i + float2(1., 1.)).x;
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+// (Slots 2 and 3 are the paths' for the whole frame.)
+Texture2D<float4> t_to: register(t4);
+
+// How far a painting gives here (0 to 1 each way over it): boughs, leaves, what bows from its root.
+float3 wind_gives(float2 u, Wind w) {
+    float2 whole;
+    t_to.GetDimensions(whole.x, whole.y);
+    if (whole.x < 1.) return float3(0., 0., 0.);
+    float2 at = clamp(w.map.xy + saturate(u) * w.map.zw, w.map.xy + .5, w.map.xy + w.map.zw - .5);
+    return t_to.SampleLevel(s_sprite, at / whole, 0.).rgb;
+}
+
+// Where the wind has taken what is painted at p (the painting's own pixels) by now, in those pixels. m: how it gives.
+// Gusts cross the painting from the left as long fronts, with calm between; everything in one place answers the same gust,
+// each in its own way: a bough leans and swings back slowly, its leaves tremble in patches out of step with each other,
+// grass bows as the front passes over it and shivers after.
+float2 wind_way(float2 p, float3 m, float t) {
+    float calm = .45 + .55 * smoothstep(.25, .7, sc_noise(float2(t * .055, 3.7)));
+    float front = p.x + p.y * .4;
+    float gust = smoothstep(.25, .7, sc_noise(float2(front / 620. - t * .42, p.y / 1300. + t * .04))) * calm;
+    float gusts = gust * (.75 + .5 * sc_noise(float2(front / 190. - t * 1.15, p.y / 420.)));
+    float2 way = 0.;
+    // Boughs: a slow swing about where the gust holds them.
+    float a = p.x / 260. + p.y / 330.;
+    float swing = sin(t * 1.35 - a) + .45 * sin(t * 2.3 - a * 2.1 + 1.);
+    way += m.r * float2(10.5 * gusts + 5.7 * swing * (.4 + .6 * gust), 4.2 * gusts + 2.8 * sin(t * 1.35 - a - 1.1) * (.4 + .6 * gust));
+    // Leaves: small patches, each going its own little round.
+    float2 q = p + 26. * float2(sc_noise(p / 58.), sc_noise(p / 58. + 17.));
+    float2 leaf = float2(sin(q.x / 12.5 + q.y / 19. - t * 5.3) + .6 * sin(q.x / 21. - q.y / 11. + t * 7.9),
+                         sin(q.x / 17. - q.y / 13. - t * 6.1 + 1.9) + .6 * sin(q.x / 10.5 + q.y / 23. + t * 4.7));
+    way += m.g * leaf * float2(1.7, 1.4) * (.22 + 1.25 * gusts);
+    // Grass, reeds, flowers: bowed from the root, the tip lowest when it is furthest.
+    float bow = 19. * gusts + (4.2 * sin(t * 2.1 - p.x / 105.) + 2.1 * sin(t * 4.4 - p.x / 41. + p.y / 60.)) * (.35 + .65 * gust);
+    way += m.b * float2(bow, abs(bow) * .16);
+    return way;
 }
 
 // The scene's picture at u (0 to 1 each way), its sky's curtain of light alive when curtain is over 0.
@@ -2011,7 +2060,13 @@ float2 sc_wave(float x) {
 // pixel in the same measure.
 float4 sc_water(float2 p, float px, Living w) {
     float2 u = float2(p.x / w.wide + .5, p.y);
-    float mask = SCENE(u, 0.).a;
+    // (What stands before the water moves in the wind: the water shows round it where it is now.)
+    float2 stands = u;
+    if (w.wind.strength > 0.) {
+        float3 m = wind_gives(u, w.wind);
+        if (max(m.r, max(m.g, m.b)) > .004) stands -= wind_way(u * w.wind.size, m, w.wind.time) * w.wind.strength / w.wind.size;
+    }
+    float mask = SCENE(stands, 0.).a;
     if ((p.y < w.shore - px * 2. && w.above < .5) || mask <= .004) return float4(0., 0., 0., 0.);
     float t = w.time;
     // Where this point is on the water: far away, in the heights of the eye over it.
@@ -2238,6 +2293,9 @@ struct Mix {
     float4 to_cut;
     float along;
     float opacity;
+    // How much of the second is mixed in; the sides another picture goes on at (1 left, 2 right, 4 top, 8 foot).
+    float share;
+    uint flush;
     // Its net of ways: how long one is, the box it lies over, how many corners it has either way (none: 0).
     float2 net_unit;
     float4 net_at;
@@ -2245,11 +2303,11 @@ struct Mix {
     // The point all of it is turned about, and the turn's sine and cosine.
     float2 pivot;
     float2 turn;
+    // The first alone, in this wind (its map is the second then).
+    Wind wind;
 };
 
 StructuredBuffer<Mix> mixes: register(t1);
-// (Slots 2 and 3 are the paths' for the whole frame.)
-Texture2D<float4> t_to: register(t4);
 StructuredBuffer<float2> mix_ways: register(t5);
 
 // The way of what is at this pixel, from the first picture to the second.
@@ -2275,10 +2333,13 @@ LivingVertexOutput mix_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_
     return output;
 }
 
-// One of the two at this pixel, its colour times its alpha; nothing outside its box.
-float4 mix_part(Texture2D<float4> t, float2 at, float4 box, float4 cut) {
+// One of the two at this pixel, which shows what is at `at` of it, its colour times its alpha; nothing outside its box.
+float4 mix_part(Texture2D<float4> t, float2 pixel, float2 at, float4 box, float4 cut, uint flush) {
     float2 u = (at - box.xy) / max(box.zw, float2(.001, .001));
-    if (cut.z <= 0. || u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return float4(0., 0., 0., 0.);
+    // (On a side it goes on at, the pixel must be in the box, not what it shows.)
+    float2 v = (pixel - box.xy) / max(box.zw, float2(.001, .001));
+    float4 past = float4((flush & 1u) ? v.x : u.x, (flush & 4u) ? v.y : u.y, 1. - ((flush & 2u) ? v.x : u.x), 1. - ((flush & 8u) ? v.y : u.y));
+    if (cut.z <= 0. || any(past < 0.)) return float4(0., 0., 0., 0.);
     float2 whole;
     t.GetDimensions(whole.x, whole.y);
     float2 dot_at = clamp(cut.xy + u * cut.zw, cut.xy + .5, cut.xy + cut.zw - .5);
@@ -2286,14 +2347,50 @@ float4 mix_part(Texture2D<float4> t, float2 at, float4 box, float4 cut) {
     return float4(c.rgb * c.a, c.a);
 }
 
+// The first at this pixel, read between its pixels without going soft (Catmull and Rom's curve, in nine readings): what
+// moves by parts of a pixel would blur each time it is between two.
+float4 mix_sharp(float2 at, float4 box, float4 cut) {
+    float2 u = (at - box.xy) / max(box.zw, float2(.001, .001));
+    if (u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return float4(0., 0., 0., 0.);
+    float2 whole;
+    t_sprite.GetDimensions(whole.x, whole.y);
+    float2 d = cut.xy + u * cut.zw, c = floor(d - .5) + .5, f = d - c;
+    float2 w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f);
+    float2 w12 = w1 + w2, least = cut.xy + .5, most = cut.xy + cut.zw - .5;
+    float2 x[3] = { clamp(c - 1., least, most) / whole, clamp(c + w2 / w12, least, most) / whole, clamp(c + 2., least, most) / whole };
+    float2 k[3] = { w0, w12, w3 };
+    float4 sum = 0.;
+    [unroll] for (int i = 0; i < 3; i++) {
+        [unroll] for (int j = 0; j < 3; j++) {
+            float4 s = t_sprite.SampleLevel(s_sprite, float2(x[i].x, x[j].y), 0.);
+            sum += float4(s.rgb * s.a, s.a) * k[i].x * k[j].y;
+        }
+    }
+    sum.a = saturate(sum.a);
+    return float4(clamp(sum.rgb, 0., sum.a), sum.a);
+}
+
 float4 mix_fragment(LivingVertexOutput input): SV_Target {
     Mix m = mixes[input.living_id];
+    if (m.wind.strength > 0.) {
+        float2 u = (input.position.xy - m.wind.at.xy) / m.wind.at.zw;
+        float3 g = wind_gives(u, m.wind);
+        float most = max(g.r, max(g.g, g.b));
+        // (A picture in it alone is drawn where nothing gives too.)
+        bool whole = m.along > .5;
+        if (most <= .004 && !whole) return float4(0., 0., 0., 0.);
+        float2 way = wind_way(u * m.wind.size, g, m.wind.time) * m.wind.strength * m.wind.at.zw / m.wind.size;
+        float4 c = mix_sharp(input.position.xy - way, m.from_at, m.from_cut);
+        if (c.a <= .0005) return float4(0., 0., 0., 0.);
+        // (It comes in where it has hardly moved yet: no edge to see.)
+        return float4(c.rgb / c.a, c.a * (whole ? 1. : smoothstep(.004, .03, most)) * m.opacity * mask_fade(input.position.y, m.content_mask.fade));
+    }
     float2 off = input.position.xy - m.pivot;
     float2 at = m.turn.x == 0. ? input.position.xy : m.pivot + float2(off.x * m.turn.y + off.y * m.turn.x, off.y * m.turn.y - off.x * m.turn.x);
     float2 way = mix_way(at, m);
-    float4 a = mix_part(t_sprite, at - way * m.along, m.from_at, m.from_cut);
-    float4 b = mix_part(t_to, at + way * (1. - m.along), m.to_at, m.to_cut);
-    float4 c = lerp(a, b, m.along);
+    float4 a = mix_part(t_sprite, at, at - way * m.along, m.from_at, m.from_cut, m.flush);
+    float4 b = mix_part(t_to, at, at + way * (1. - m.along), m.to_at, m.to_cut, m.flush);
+    float4 c = lerp(a, b, m.share);
     if (c.a <= .0005) return float4(0., 0., 0., 0.);
     return float4(c.rgb / c.a, c.a * m.opacity * mask_fade(input.position.y, m.content_mask.fade));
 }

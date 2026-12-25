@@ -412,6 +412,51 @@ fn look(kind: Page) -> (u32, u32) {
     }
 }
 
+/// A picture's colour made a ground for dark words, and the darker one of its edge: the same hue, lightened till the
+/// words read on it (a violet as light as a green is far darker to the eye).
+fn ground_of(tone: u32) -> (u32, u32) {
+    let hex = |h: Hsla| {
+        let v = Rgba::from(h);
+        let b = |x: f32| (x.clamp(0., 1.) * 255.).round() as u32;
+        b(v.r) << 16 | b(v.g) << 8 | b(v.b)
+    };
+    let mut h = c(tone);
+    // (Lightened, a dull tone turns to mud: a warm one brown, a red one a dusty pink. A grey has no hue to raise.)
+    if h.s > 0.15 {
+        h.s = h.s.max(0.64);
+    }
+    while h.l < 0.8 && contrast(hex(h), pal::INK) < 6.5 {
+        h.l += 0.01;
+    }
+    (hex(h), hex(Hsla { l: h.l * 0.55, s: h.s * 0.8, ..h }))
+}
+
+/// How far apart two colours are to the eye (WCAG: 1 the same, 21 black on white).
+fn contrast(a: u32, b: u32) -> f32 {
+    let light = |hex: u32| {
+        let part = |shift: u32| {
+            let v = ((hex >> shift) & 0xff) as f32 / 255.;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Three of the blocks' colours that stand apart from `ground`, each with its edge's.
+fn blocks_on(ground: u32) -> [(u32, u32); 3] {
+    const ALL: [(u32, u32); 4] = [(pal::GREEN, 0x1f8a50), (pal::FACE, pal::FACE_BASE), (pal::BLUE, pal::BLUE_BASE), (pal::RED, 0xa3322b)];
+    let apart = |a: u32| {
+        let d = (c(a).h - c(ground).h).abs();
+        d.min(1. - d)
+    };
+    // (The nearest hue stays out, the other three keep their order.)
+    let near = (0..4).min_by(|a, b| apart(ALL[*a].0).total_cmp(&apart(ALL[*b].0))).unwrap_or(0);
+    let mut left = (0..4).filter(|i| *i != near).map(|i| ALL[i]);
+    std::array::from_fn(|_| left.next().unwrap_or(ALL[0]))
+}
+
 /// White and black at `a` (on the pages' own colours, whatever the theme).
 fn white(a: f32) -> Hsla {
     hsla(0., 0., 1., a)
@@ -604,6 +649,9 @@ fn asset(rel: &str) -> std::path::PathBuf {
 fn backdrop(x: &Recap, page: usize, t: f32, w: f32, h: f32) -> Div {
     let kind = kind(x, page);
     let (ground, _) = look(kind);
+    // (The account's own pages, in the colour of the play style Roblox gave it.)
+    let own = x.replay.as_ref().map(|s| s.paint().0);
+    let ground = own.filter(|_| kind == Page::Genre).unwrap_or(ground);
     let film = match kind {
         Page::Intro if x.replay.is_none() => x.films.as_ref().map(|f| f.0.clone()),
         Page::Share => x.films.as_ref().map(|f| f.1.clone()),
@@ -614,14 +662,14 @@ fn backdrop(x: &Recap, page: usize, t: f32, w: f32, h: f32) -> Div {
         .inset_0()
         .overflow_hidden()
         .bg(c(ground))
-        .when(film.is_none(), |d| d.children(glow(kind, w, h)).children(floaters(kind, ground, t, w, h)))
+        .when(film.is_none(), |d| d.children(glow(kind, own.unwrap_or(pal::BLUE), w, h)).children(floaters(kind, ground, t, w, h)))
         .children(film.map(|v| div().absolute().inset_0().opacity(ease_out(part(t, 0., 0.6))).child(v)))
 }
 
 /// A dark page's colour, as a glow from its top corner.
-fn glow(kind: Page, w: f32, h: f32) -> Option<Div> {
+fn glow(kind: Page, own: u32, w: f32, h: f32) -> Option<Div> {
     let (colour, angle) = match kind {
-        Page::Compare | Page::Told => (pal::BLUE, 135.),
+        Page::Compare | Page::Told => (own, 135.),
         Page::Game | Page::TopGame => (pal::FACE, 225.),
         Page::Clock | Page::Played => (pal::GREEN, 135.),
         Page::Days => (pal::RED, 225.),
@@ -2019,11 +2067,36 @@ struct Banner {
     hours: i64,
     /// The accounts' busts (Roblox's addresses), on tiles at its right.
     faces: Vec<String>,
+    /// Put away: it goes, with what it says still on it.
+    away: bool,
 }
 
-/// The banner on Home, kept in Root (`Root::recap_home`).
+/// How far in a banner is, and where it is going (0 or 1).
+#[derive(Clone, Copy, Default)]
+struct Slide {
+    from: f32,
+    to: f32,
+    at: Option<Instant>,
+}
+
+impl Slide {
+    fn now(self) -> f32 {
+        let k = self.at.map_or(1., |at| (at.elapsed().as_secs_f32() * 1000. / BANNER_MS).min(1.));
+        self.from + (self.to - self.from) * bezier(0.3, 0., 0.1, 1., k)
+    }
+    fn moving(self) -> bool {
+        self.at.is_some_and(|at| at.elapsed().as_secs_f32() * 1000. < BANNER_MS)
+    }
+}
+
+/// How long a banner takes to come and to go.
+const BANNER_MS: f32 = 420.;
+
+/// The banners on Home, kept in Root (`Root::recap_home`).
 #[derive(Default)]
 pub struct Data {
+    /// How far in the Replay's banner and the Recap's are.
+    slides: [Cell<Slide>; 2],
     /// Asked once a run whether last month's Recap is to be offered.
     asked: bool,
     banner: Option<Banner>,
@@ -2072,6 +2145,7 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
                 accounts: v.account_count,
                 hours: hours(v.total_seconds),
                 faces: Vec::new(),
+                away: false,
             })
         };
         cx.notify();
@@ -2099,45 +2173,98 @@ pub fn announce(r: &mut Root, cx: &mut Context<Root>) {
 fn banner_done(d: &mut Data, month: &str) {
     crate::prefs::set(DONE_PREF, json!(month));
     {
-        let b = &mut d.banner;
-        if b.as_ref().is_some_and(|x| x.month == month) {
-            *b = None;
+        if let Some(b) = d.banner.as_mut().filter(|x| x.month == month) {
+            b.away = true;
         }
     };
 }
 
-/// The banner on Home, `w` wide, while there is one.
-/// (Roblox's Replay first, out for some weeks only; the month's once that is put away.)
-pub fn home_banner(r: &Root, w: f32, cx: &mut Context<Root>) -> Option<AnyElement> {
-    if let Some(el) = replay::banner(r, w, cx) {
-        return Some(el);
+/// Between two banners on one row.
+const BANNER_GAP: f32 = 14.;
+
+/// The banners on Home in a row `w` wide: Roblox's Replay and the month's Recap, side by side while both are out, the
+/// whole row for one alone. One that is put away closes and the other widens into its place.
+pub fn home_banners(r: &Root, w: f32, window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> {
+    let month = r.recap_home.banner.as_ref().filter(|_| !r.locked()).map(|x| {
+        let look = BannerLook {
+            ground: pal::FACE,
+            kicker: r.tr("rc.title").to_uppercase(),
+            title: r.i18n.tv("rc.ready", &[("month", &month_cap(x.number))]),
+            // (Each figure with its own word after it, "7 accounts, 197 hours": "Accounts that played: 7, 197 hours"
+            // read as the one number 7,197.)
+            line: format!("{}, {}", r.i18n.tn("gs.accountsN", x.accounts, &[]), r.i18n.tn("rc.game.hours", x.hours, &[])),
+            faces: x.faces.clone(),
+        };
+        (look, !x.away)
+    });
+    let looks = [replay::banner(r), month];
+    // How far in each is. (One there is nothing of any more is gone at once: the vault was locked.)
+    let mut moving = false;
+    let k: [f32; 2] = std::array::from_fn(|i| {
+        let slide = &r.recap_home.slides[i];
+        let Some((_, here)) = &looks[i] else {
+            slide.set(Slide::default());
+            return 0.;
+        };
+        let to = *here as u8 as f32;
+        let mut s = slide.get();
+        if s.to != to {
+            s = if motion_allowed() { Slide { from: s.now(), to, at: Some(Instant::now()) } } else { Slide { from: to, to, at: None } };
+            slide.set(s);
+        }
+        moving |= s.moving();
+        s.now()
+    });
+    if moving {
+        window.request_animation_frame();
     }
-    let (month, number, accounts, hours_n, faces) =
-        r.recap_home.banner.as_ref().map(|x| (x.month.clone(), x.number, x.accounts, x.hours, x.faces.clone()))?;
-    if r.locked() {
+    let most = k[0].max(k[1]);
+    if most <= 0.001 && !moving {
         return None;
     }
-    let look = BannerLook {
-        ground: pal::FACE,
-        kicker: r.tr("rc.title").to_uppercase(),
-        title: r.i18n.tv("rc.ready", &[("month", &month_cap(number))]),
-        // (Each figure with its own word after it, "7 accounts, 197 hours": "Accounts that played: 7, 197 hours"
-        // read as the one number 7,197.)
-        line: format!("{}, {}", r.i18n.tn("gs.accountsN", accounts as i64, &[]), r.i18n.tn("rc.game.hours", hours_n as i64, &[])),
-        faces,
-    };
-    let watch = month.clone();
-    Some(banner_view(
-        r,
-        look,
-        w,
-        cx,
-        move |r, window, cx| open(r, Some(watch.clone()), window, cx),
-        move |r, _, cx| {
-            banner_done(&mut r.recap_home, &month);
-            cx.notify();
-        },
-    ))
+    let sum = (k[0] + k[1]).max(0.001);
+    let gap = BANNER_GAP * k[0].min(k[1]);
+    let half = (w - BANNER_GAP) / 2.;
+    // How much of the row each has, and how wide it is laid out: one that is closing keeps the width it had.
+    let room = k.map(|k| (w - gap) * k / sum);
+    let laid = room.map(|v| v.max(half));
+    let opened = laid.map(|v| banner_opened(v, half, w));
+    let tall = mix(BANNER_NARROW, BANNER_WIDE, opened[0].max(opened[1]));
+    let mut row = div().w(px(w)).h(px(tall * most)).mb(px(-SECTION_GAP * (1. - most))).flex_none().relative().overflow_hidden();
+    let mut left = 0.;
+    for (i, look) in looks.into_iter().enumerate() {
+        let Some((look, _)) = look.filter(|_| k[i] > 0.001) else { continue };
+        let ground = look.ground;
+        let el = banner_view(r, look, i == 0, (laid[i], tall, opened[i]), half, w, window, cx);
+        // (Beside another it closes sideways, towards its own end of the row. The ground is this part's, so its corners
+        // stay round at every width.)
+        let shown = div().absolute().top_0().left(px(left)).w(px(room[i])).h(px(tall)).rounded(px(R_PANEL)).overflow_hidden().bg(c(ground)).opacity(k[i]);
+        row = row.child(shown.child(if i == 0 { div().absolute().top_0().left_0().child(el) } else { div().absolute().top_0().right_0().child(el) }));
+        left += room[i] + gap;
+    }
+    Some(row.into_any_element())
+}
+
+/// A banner's height with its button under its words, and with it beside them.
+const BANNER_NARROW: f32 = 168.;
+const BANNER_WIDE: f32 = 148.;
+
+/// How far a banner `w` wide is from the narrow layout (0) to the wide one (1): one of the two at rest, and between
+/// them only while it widens from half the row to all of it.
+fn banner_opened(w: f32, half: f32, full: f32) -> f32 {
+    const WIDE: f32 = 640.;
+    if half >= WIDE {
+        1.
+    } else if full < WIDE {
+        0.
+    } else {
+        let k = part(w, half, (full - half).max(1.));
+        k * k * (3. - 2. * k)
+    }
+}
+
+fn mix(a: f32, b: f32, k: f32) -> f32 {
+    a + (b - a) * k
 }
 
 /// A banner's colour, words and the accounts on it.
@@ -2149,20 +2276,19 @@ struct BannerLook {
     faces: Vec<String>,
 }
 
-/// A banner on Home: its words, the accounts' faces, Watch and a close mark.
-fn banner_view(
-    r: &Root,
-    look: BannerLook,
-    w: f32,
-    cx: &mut Context<Root>,
-    on_watch: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
-    on_close: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
-) -> AnyElement {
+/// A banner on Home (the Replay's, or the month's Recap's): its words, the accounts' faces, Watch and a close mark, laid
+/// out `w` wide and `tall` high, `q` of the way from the narrow layout to the wide one.
+#[allow(clippy::too_many_arguments)]
+fn banner_view(r: &Root, look: BannerLook, replay: bool, (w, tall, q): (f32, f32, f32), half: f32, full: f32, window: &Window, cx: &mut Context<Root>) -> AnyElement {
     let ground = look.ground;
-    let narrow = w < 640.;
-    let tall = if narrow { 168. } else { 148. };
-    let watch = hot("home-recap-watch")
+    const IN: f32 = 28.;
+    let label = r.tr("rc.readyOpen");
+    // (Its mark, its words and the room round them.)
+    let button = 20. + 16. + 8. + wide(&label, T_L, FontWeight::BOLD, window).ceil() + 1. + 20.;
+    let [id, watch_id, shut_id] = if replay { ["home-replay", "home-replay-watch", "home-replay-close"] } else { ["home-recap", "home-recap-watch", "home-recap-close"] };
+    let watch = hot(watch_id)
         .cursor_pointer()
+        .w(px(button))
         .h(px(H_XL))
         .px(px(20.))
         .rounded(px(R_M))
@@ -2172,9 +2298,16 @@ fn banner_view(
         .tones(c(pal::INK), c(0x2a2410))
         .text_color(c(ground))
         .child(icon("play", 16., c(ground)))
-        .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).child(r.tr("rc.readyOpen")))
-        .on_click(cx.listener(move |r, _, window, cx| on_watch(r, window, cx)));
-    let shut = hot("home-recap-close")
+        .child(div().text_size(px(T_L)).font_weight(FontWeight::BOLD).whitespace_nowrap().child(label))
+        .on_click(cx.listener(move |r, _, window, cx| {
+            if replay {
+                return replay::open(r, window, cx);
+            }
+            if let Some(month) = r.recap_home.banner.as_ref().map(|b| b.month.clone()) {
+                open(r, Some(month), window, cx);
+            }
+        }));
+    let shut = hot(shut_id)
         .cursor_pointer()
         .size(px(H_M))
         .rounded_full()
@@ -2187,67 +2320,79 @@ fn banner_view(
             let tip = r.tr("common.close");
             move |_, cx| cx.new(|_| Tip(SharedString::from(tip.clone()))).into()
         })
-        .on_click(cx.listener(move |r, _, window, cx| on_close(r, window, cx)));
-    // The accounts that played, their faces on light tiles, a little turned.
-    let tile = 66.;
-    let squad: Vec<Div> = look
-        .faces
-        .iter()
-        .take(if w >= 900. { 4 } else if w >= 760. { 2 } else { 0 })
-        .enumerate()
-        .map(|(i, u)| div().ml(px(if i == 0 { 0. } else { -12. })).relative().top(px([4., -6., 6., -2.][i % 4])).child(slab(pal::IVORY, pal::FACE_BASE, 16., 4., face_tile(u, tile, 16., pal::IVORY, cx))))
-        .collect();
+        .on_click(cx.listener(move |r, _, _, cx| {
+            if replay {
+                replay::banner_done(r);
+            } else if let Some(month) = r.recap_home.banner.as_ref().map(|b| b.month.clone()) {
+                banner_done(&mut r.recap_home, &month);
+            }
+            cx.notify();
+        }));
+    // The accounts that played, their faces on light tiles, a little turned: beside Watch in the wide layout, across
+    // from it in the narrow one. (Going from one to the other the first set goes, then the other comes.)
+    let squad = |n: usize, tile: f32, over: f32, cx: &mut Context<Root>| {
+        let at = [4., -6., 6., -2.].map(|v| v * tile / 66.);
+        let faces: Vec<Div> = look
+            .faces
+            .iter()
+            .take(n)
+            .enumerate()
+            .map(|(i, u)| div().ml(px(if i == 0 { 0. } else { -over })).relative().top(px(at[i % 4])).child(slab(pal::IVORY, pal::IVORY_BASE, tile * 0.24, 4., face_tile(u, tile, tile * 0.24, pal::IVORY, cx))))
+            .collect();
+        let n = faces.len() as f32;
+        (div().flex().items_center().children(faces), if n > 0. { n * tile - (n - 1.) * over } else { 0. })
+    };
+    let (many, few) = (if full >= 900. { 4 } else if full >= 760. { 2 } else { 0 }, if half >= 380. { 4 } else { 0 });
+    // The wide layout's places, in a banner as wide as it will be at rest there.
+    let rest = if half >= 640. { w } else { full };
+    let (big_squad, big_w) = squad(many, 66., 12., cx);
+    let (small_squad, small_w) = squad(if q < 1. { few } else { 0 }, 40., 8., cx);
+    // Words: as large as fit on a line in the narrow layout, large in the wide one.
+    let narrow_room = w - IN - 56.;
+    let small = [T_FIG, T_GROUP, T_SEC].into_iter().find(|s| wide(&look.title, *s, FontWeight::BOLD, window) <= half - IN - 56.).unwrap_or(T_SEC);
+    let wide_room = rest - IN - 24. - if big_w > 0. { big_w + 24. } else { 0. } - button - 56.;
+    let large = [T_TITLE, 26., T_FIG].into_iter().find(|s| wide(&look.title, *s, FontWeight::BOLD, window) <= wide_room).unwrap_or(T_FIG);
+    let size = mix(small, large, q);
+    let title_h = mix(30., 36., q);
+    let words_h = 18. + 4. + title_h + 4. + 20.;
     let words = div()
-        .flex_1()
-        .min_w(px(260.))
+        .absolute()
+        .left(px(IN))
+        .top(px((tall - mix(H_XL + 14., 0., q) - words_h) / 2.))
+        .w(px(mix(narrow_room, wide_room.min(narrow_room), q).max(60.)))
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(div().text_size(px(T_M)).font_weight(FontWeight::BOLD).text_color(ca(pal::INK, 0.7)).child(look.kicker))
-        .child(div().truncate().text_size(px(if narrow { T_FIG } else { T_TITLE })).line_height(px(if narrow { 30. } else { 36. })).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(look.title))
-        .child(
-            div()
-                .truncate()
-                .text_size(px(T_L))
-                .font_weight(FontWeight::MEDIUM)
-                .font_features(tnum())
-                .text_color(ca(pal::INK, 0.72))
-                .child(look.line),
-        );
-    // Blocks as the video draws them, at the banner's edges.
-    let blocks = [(0.38, -18., 30., 14., pal::GREEN, 0x1f8a50), (0.965, 104., 26., -18., if ground == pal::BLUE { pal::FACE } else { pal::BLUE }, if ground == pal::BLUE { pal::FACE_BASE } else { pal::BLUE_BASE }), (0.3, 126., 22., 24., pal::RED, 0xa3322b)];
+        .child(div().truncate().text_size(px(T_M)).line_height(px(18.)).font_weight(FontWeight::BOLD).text_color(ca(pal::INK, 0.7)).child(look.kicker.clone()))
+        .child(div().truncate().text_size(px(size)).line_height(px(title_h)).font_weight(FontWeight::BOLD).text_color(c(pal::INK)).child(look.title.clone()))
+        .child(div().truncate().text_size(px(T_L)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).font_features(tnum()).text_color(ca(pal::INK, 0.72)).child(look.line.clone()));
+    // (Watch goes along under the words first, then up beside them.)
+    let across = ease_out(part(q, 0., 0.7));
+    let up = part(q, 0.5, 0.5);
+    let under = (tall - H_XL - 14. - words_h) / 2. + words_h + 14.;
+    let watch = div().absolute().left(px(mix(IN, w - 56. - button, across))).top(px(mix(under, (tall - H_XL) / 2., up * up * (3. - 2. * up)))).child(watch);
+    // (The small faces go before Watch gets to them, the large ones come once the title is clear of their place.)
+    let small_seen = 1. - part(q, 0., 0.12);
+    let clear = IN + wide(&look.title, size, FontWeight::BOLD, window) + 20. + big_w + 24. + button + 56.;
+    let big_seen = part(w, clear, 60.).max(part(q, 0.9, 0.1)) * part(q, 0.5, 0.1);
+    // Blocks as the video draws them, at the banner's edges and clear of its words and buttons.
+    let [first, second, third] = blocks_on(ground);
+    let blocks = [(0.38, -18., 30., first), (0.965, 104., 26., second), (mix(0.6, 0.3, q), tall - mix(12., 22., q), 22., third)];
     div()
-            .id("home-recap")
-            .w(px(w))
-            .h(px(tall))
-            .flex_none()
-            .relative()
-            .rounded(px(R_PANEL))
-            .overflow_hidden()
-            .bg(c(ground))
-            .children(blocks.into_iter().map(|(x, y, side, _turn, face, base)| {
-                div()
-                    .absolute()
-                    .left(px(w * x))
-                    .top(px(y))
-                    .opacity(0.85)
-                    .child(slab(face, base, side * 0.22, side * 0.14, div().size(px(side))))
-            }))
-            .child(div().absolute().top(px(10.)).right(px(10.)).child(shut))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .px(px(28.))
-                    .pr(px(56.))
-                    .flex()
-                    .when(narrow, |d| d.flex_col().justify_center().gap(px(14.)))
-                    .when(!narrow, |d| d.items_center().gap(px(24.)))
-                    .child(words)
-                    .when(!narrow && !squad.is_empty(), |d| d.child(div().flex().items_center().children(squad)))
-                    .child(div().flex().child(watch)),
-            )
-            .into_any_element()
+        .id(id)
+        .w(px(w))
+        .h(px(tall))
+        .flex_none()
+        .relative()
+        .rounded(px(R_PANEL))
+        .overflow_hidden()
+        .children(blocks.into_iter().map(|(x, y, side, (face, base))| div().absolute().left(px(w * x)).top(px(y)).opacity(0.85).child(slab(face, base, side * 0.22, side * 0.14, div().size(px(side))))))
+        .child(words)
+        .when(small_w > 0. && small_seen > 0., |d| d.child(div().absolute().right(px(IN + 8.)).top(px(under)).opacity(small_seen).child(small_squad)))
+        .when(big_w > 0. && big_seen > 0., |d| d.child(div().absolute().right(px(56. + button + 24.)).top(px((tall - 70.) / 2.)).opacity(big_seen).child(big_squad)))
+        .child(watch)
+        .child(div().absolute().top(px(10.)).right(px(10.)).child(shut))
+        .into_any_element()
 }
 
 /// BLOXKEEP_SHOT_RECAP=page:seconds: a shot's Recap held on that page (from 0), that far into it, and not moving on.

@@ -209,6 +209,11 @@ pub fn layer(window: &mut Window, cx: &mut Context<Root>) -> Option<AnyElement> 
     )
 }
 
+/// The theme's still picture as it shows.
+pub fn still(cx: &App) -> Option<Arc<RenderImage>> {
+    cx.try_global::<Scene>()?.shown.as_ref().map(|s| s.1.clone())
+}
+
 /// Pictures whose pixels went to the graphics card and are wanted again where they aren't (another window, or the card
 /// started over): the backdrop and the theme tiles among them are let go, and drawn again as the window next asks.
 pub fn lost(ids: &[gpui_kit::ImageId], cx: &mut App) {

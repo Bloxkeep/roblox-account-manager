@@ -148,7 +148,7 @@ fn focus_of(root: &Root, all: &[Game]) -> usize {
     root.picked.and_then(|p| all.iter().position(|g| g.place == p)).unwrap_or(0)
 }
 
-pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
+pub fn home(root: &Root, width: f32, window: &mut Window, cx: &mut Context<Root>) -> impl IntoElement + use<> {
     let inner = width - 2. * SIDE;
     let all = home_games(root);
     let focus = focus_of(root, &all);
@@ -189,8 +189,8 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                         .flex()
                         .flex_col()
                         .gap(px(SECTION_GAP))
-                        // (A month's first week: last month's Recap, till it's watched or put away.)
-                        .children(crate::pages::recap::home_banner(root, inner, cx).map(banner_in))
+                        // (Last month's Recap and the year's Replay, each till it is put away.)
+                        .children(crate::pages::recap::home_banners(root, inner, window, cx))
                         // (No strip of the accounts here: the column beside the page lists them already.)
                         // (Nothing played and no community game to offer: the hero says it already, no empty shelf.)
                         .when(!all.is_empty() || !community_games(root).is_empty(), |d| d.child(shelf(root, &all, focus, inner, None, cx)))
@@ -198,22 +198,6 @@ pub fn home(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement
                         .children(crate::pages::stats::recent(root, cx).map(|e| crate::kit::arrive("home-recent", e))),
                 ),
         ))
-}
-
-/// The Recap banner: it opens into the column the first time it shows in a run (its month is worked out after the page
-/// is drawn, and it pushed the games down in one frame), and stands as it is when Home is shown again.
-fn banner_in(b: AnyElement) -> AnyElement {
-    thread_local!(static FIRST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
-    let first = FIRST.with(|f| {
-        let at = f.get().unwrap_or_else(std::time::Instant::now);
-        f.set(Some(at));
-        at
-    });
-    // (Drawn at every frame of its opening; after that, as it is.)
-    if first.elapsed().as_secs_f32() * 1000. > ENTER_MS + 100. {
-        return b;
-    }
-    open_in("home-recap-in", 168., SECTION_GAP, b).into_any_element()
 }
 
 // ---- The welcome, before any account. Built to a launcher home picked on Dribbble (one of

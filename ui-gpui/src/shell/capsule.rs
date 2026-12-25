@@ -55,7 +55,8 @@ thread_local! {
     static PILL_AT: RefCell<HashMap<&'static str, Bounds<Pixels>>> = RefCell::new(HashMap::new());
     /// Each open window's RAM over the last minute, for its sparkline (account id → when last taken, the samples).
     static RAM_HISTORY: RefCell<HashMap<String, (Instant, VecDeque<f32>)>> = RefCell::new(HashMap::new());
-    static TICK_ASKED: Cell<bool> = const { Cell::new(false) };
+    /// When the song's card is drawn again.
+    static TICK_ASKED: Cell<Option<Instant>> = const { Cell::new(None) };
     static ROLLS: RefCell<HashMap<&'static str, Roll>> = RefCell::new(HashMap::new());
 }
 
@@ -583,7 +584,7 @@ impl Root {
     /// The song large: its cover filling the form's left end, its title and artist, where it is, and the keys; on its
     /// cover's own colour, dark. Gives the form, its cover (which comes from the pill's small round one) and its ground.
     /// `body`: how large it is drawn now, and its corner.
-    pub(super) fn music_form(&self, show: &Show, body: (f32, f32, f32), cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement, Hsla)> {
+    pub(super) fn music_form(&mut self, show: &Show, body: (f32, f32, f32), form: (f32, f32), cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement, Hsla)> {
         let s = self.music(cx)?;
         let cover = s.cover.as_deref().and_then(|p| images::pic(p, cx));
         let tone = s.cover.as_deref().and_then(|p| images::tone(p, cx));
@@ -598,15 +599,17 @@ impl Root {
         let (w, h, r) = body;
         let _ = w;
         let k = sm(0.04, 0.27, show.q);
+        // (With the words under it, its foot is straight too.)
         let (round, straight) = (mix(12., r, sm(0., 0.35, k)), mix(12., 0., sm(0.1, 0.6, k)));
+        let foot = mix(round, straight, sm(0., r, h - side));
         let picture = div()
             .absolute()
             .left(px(mix(show.small.0 + 4., 0., k)))
             .top(px(mix(show.small.1 + 4., 0., k)))
-            .size(px(mix(24., h, k)))
+            .size(px(mix(24., h.min(side), k)))
             .map(|d| match cover {
-                Some(p) => d.child(img(p).size_full().rounded_tl(px(round)).rounded_bl(px(round)).rounded_tr(px(straight)).rounded_br(px(straight)).object_fit(ObjectFit::Cover)),
-                None => d.bg(white(0.08 * k)).rounded_tl(px(round)).rounded_bl(px(round)).flex().items_center().justify_center().child(icon(s.player.icon(), mix(12., 56., k), c(s.player.colour()))),
+                Some(p) => d.child(img(p).size_full().rounded_tl(px(round)).rounded_bl(px(foot)).rounded_tr(px(straight)).rounded_br(px(straight)).object_fit(ObjectFit::Cover)),
+                None => d.bg(white(0.08 * k)).rounded_tl(px(round)).rounded_bl(px(foot)).flex().items_center().justify_center().child(icon(s.player.icon(), mix(12., 56., k), c(s.player.colour()))),
             })
             .into_any_element();
 
@@ -628,7 +631,10 @@ impl Root {
             )
             .children(progress.map(|p| show.on(2, div()).mt(px(10.)).child(p)))
             .child(keys);
-        Some((div().relative().size_full().font_features(tnum()).child(content).child(self.tuck(Pill::Music, show, 14., true, cx)).into_any_element(), picture, ground))
+        let key = self.song_words_key(&s, cx).map(|k| div().absolute().right(px(54.)).top(px(14.)).opacity(show.tuck()).child(k));
+        let more = form.1 - side;
+        let words = self.song_words(false, MUSIC.0 - 48., more, show, cx).map(|w| div().absolute().left(px(24.)).top(px(side)).child(w));
+        Some((div().relative().size_full().font_features(tnum()).child(content).children(words).children(key).child(self.tuck(Pill::Music, show, 14., true, cx)).into_any_element(), picture, ground))
     }
 
     /// While a song plays, where it is moves on: the forms' part is drawn again each second.
@@ -638,15 +644,23 @@ impl Root {
         // for longer and the next for less.) A little after the turn, so the count it reads is past it even with
         // Windows' timers a tick late. Only the forms' part is drawn again (shell/parts.rs): where the song is comes
         // from the clock as it is drawn, nothing of Root's changed.
-        if s.playing && !TICK_ASKED.with(|t| t.replace(true)) {
-            let wait = s.at().map_or(1000, |(at, _)| 1000 - at % 1000 + 20);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(wait)).await;
-                TICK_ASKED.with(|t| t.set(false));
-                this.update(cx, |r, cx| r.over_changed(cx)).ok();
-            })
-            .detach();
+        // (And as the next line of its words is sung, or while they are looked for.)
+        let second = s.playing.then(|| s.at().map_or(1000, |(at, _)| 1000 - at % 1000 + 20));
+        let Some(wait) = second.into_iter().chain(self.fly.words.wake()).min() else { return };
+        let at = Instant::now() + Duration::from_millis(wait);
+        if TICK_ASKED.with(|t| t.get()).is_some_and(|asked| asked <= at) {
+            return;
         }
+        TICK_ASKED.with(|t| t.set(Some(at)));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(wait)).await;
+            // (One asked for later, for sooner, has drawn it.)
+            if TICK_ASKED.with(|t| t.get()) == Some(at) {
+                TICK_ASKED.with(|t| t.set(None));
+                this.update(cx, |r, cx| r.over_changed(cx)).ok();
+            }
+        })
+        .detach();
     }
 
     /// Where the song is, `inner` wide, to be pressed and dragged.
@@ -720,7 +734,7 @@ impl Root {
     }
 
     /// The song over the pill's own place: its cover, title and artist, where it is, and the keys.
-    pub(super) fn music_card(&self, show: &Show, cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement, Hsla)> {
+    pub(super) fn music_card(&mut self, show: &Show, form: (f32, f32), cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement, Hsla)> {
         let s = self.music(cx)?;
         let cover = s.cover.as_deref().and_then(|p| images::pic(p, cx));
         let tone = s.cover.as_deref().and_then(|p| images::tone(p, cx));
@@ -758,7 +772,9 @@ impl Root {
                     .when(!s.artist.trim().is_empty(), |d| d.child(div().mt(px(2.)).text_size(px(T_M)).text_color(white(0.72)).truncate().child(s.artist.clone())))
                     .child(div().mt(px(9.)).child(playing_bars("pill-eq", s.playing, tone.map_or(c(OK), |t| lift(c(t)))))),
             )
-            .child(div().self_start().flex_none().child(icon(s.player.icon(), 20., c(s.player.colour()))));
+            .child(div().self_start().flex_none().flex().items_center().gap(px(10.)).children(self.song_words_key(&s, cx)).child(icon(s.player.icon(), 20., c(s.player.colour()))));
+        let more = form.1 - MUSIC_CARD.1;
+        let lines = self.song_words(true, inner, more, show, cx);
         let content = div()
             .relative()
             .size_full()
@@ -768,6 +784,7 @@ impl Root {
             .flex_col()
             .font_features(tnum())
             .child(words)
+            .children(lines.map(|l| div().flex_none().child(l)))
             .children(at.map(|at| show.on(2, div()).mt(px(12.)).child(self.song_bar(at, inner, cx))))
             .child(show.on(4, div()).mt(px(if at.is_some() { 4. } else { 30. })).child(self.song_keys(&s, cx)));
         Some((content.into_any_element(), picture, ground))
