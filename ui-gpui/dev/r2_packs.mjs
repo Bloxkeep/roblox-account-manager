@@ -18,6 +18,18 @@ const ui = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HOST = 'https://img.letanlex.id.vn';
 const BUCKET = 'bloxkeep-itempics';
 
+// Whether a file is there and how large. A connection that drops is asked again; an answer, whatever it is, counts.
+async function head(path) {
+    for (let left = 4; ; left--) {
+        try {
+            return await fetch(`${HOST}/${path}`, { method: 'HEAD' });
+        } catch (e) {
+            if (!left) throw e;
+            await new Promise((done) => setTimeout(done, 1500));
+        }
+    }
+}
+
 const packs = [];
 packs.push({ what: 'network logos', folder: 'isp', bytes: readFileSync(join(ui, 'packs', 'isp_logos.bin')) });
 
@@ -27,7 +39,7 @@ try {
     for (const p of packs) {
         const sha = createHash('sha256').update(p.bytes).digest('hex');
         const key = `${p.folder}/${sha}.bin`;
-        const there = await fetch(`${HOST}/${key}`, { method: 'HEAD' });
+        const there = await head(key);
         if (there.ok) continue;
         const file = join(tmp, `${sha}.bin`);
         writeFileSync(file, p.bytes);
@@ -38,7 +50,7 @@ try {
                 '--content-type', 'application/octet-stream', '--cache-control', 'public,max-age=31536000,immutable'],
             { stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' },
         );
-        const now = await fetch(`${HOST}/${key}`, { method: 'HEAD' });
+        const now = await head(key);
         if (!now.ok) throw new Error(`${key} put but ${HOST} answers ${now.status}`);
         put++;
     }
@@ -52,7 +64,7 @@ const missing = [];
 // (Asked past Cloudflare's copies: a "not there" it kept would be read by the first people who want the pack.)
 await Promise.all(effects.map(async ({ id, size, sha256 }) => {
     const name = `${id}-${sha256.slice(0, 16)}.bin`;
-    const r = await fetch(`${HOST}/fx/${name}?at=${Date.now()}`, { method: 'HEAD' });
+    const r = await head(`fx/${name}?at=${Date.now()}`);
     if (!r.ok || Number(r.headers.get('content-length')) !== size) missing.push(`${name} (${r.status})`);
 }));
 if (missing.length) {
