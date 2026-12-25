@@ -7,7 +7,7 @@
 // day's error.log, and the log, kept to about 1 MB, held a day: a report sent later had lost its trouble.)
 use std::time::{Duration, Instant};
 
-use gpui_kit::App;
+use gpui_kit::{App, AsyncApp};
 
 const FIRST: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(3600);
@@ -25,7 +25,7 @@ pub fn start(cx: &mut App) {
         cx.background_executor().timer(first).await;
         #[cfg(windows)]
         let _ = cx.background_executor().spawn(async { crate::mem_regions::news() }).await;
-        let mut last = cx.update(|cx| line("a minute after the start", cx));
+        let mut last = tell("a minute after the start".to_string(), cx).await;
         let mut at = Instant::now();
         loop {
             cx.background_executor().timer(LOOK).await;
@@ -46,7 +46,7 @@ pub fn start(cx: &mut App) {
             } else {
                 continue;
             };
-            last = cx.update(|cx| line(&why, cx));
+            last = tell(why, cx).await;
             at = Instant::now();
         }
     })
@@ -64,8 +64,32 @@ pub fn now() -> String {
     format!("in RAM {:.1}, private {:.1}, on the card {:.1}, in system memory {:.1}, textures {:.1}", m(ram), m(private), m(card), m(system), m(atlas))
 }
 
-/// Writes the line; the memory in RAM it saw (Task Manager's number).
-fn line(why: &str, cx: &mut App) -> usize {
+/// Writes the lines; the memory in RAM they saw (Task Manager's number). Only what the pictures are counted from is read
+/// on the interface's thread: asking the graphics cards, Windows' heaps and the rest there stood the window still for
+/// 0.9 to 2.5 s on a laptop, a minute after each start.
+async fn tell(why: String, cx: &mut AsyncApp) -> usize {
+    let shown = cx.update(|cx| Shown::now(cx));
+    cx.background_executor().spawn(async move { line(&why, shown) }).await
+}
+
+/// What only the interface's thread can count: the pictures and textures it holds.
+struct Shown {
+    pics: gpui_kit::HeldPictures,
+    /// (textures, bytes), then the ones holding pictures.
+    atlas: ((usize, usize), (usize, usize)),
+    /// Text and icons let go: times, bytes.
+    swept: (usize, usize),
+    /// Pictures kept, their files' bytes, smaller copies.
+    kept: (usize, usize, usize),
+}
+
+impl Shown {
+    fn now(cx: &mut App) -> Shown {
+        Shown { pics: gpui_kit::held_pictures(6), atlas: gpui_kit::atlas_textures(), swept: gpui_kit::text_atlas_swept(), kept: crate::images::kept(cx) }
+    }
+}
+
+fn line(why: &str, shown: Shown) -> usize {
     let (private, private_working, working, peak_working) = process();
     let heap = crate::heap::in_use();
     #[cfg(feature = "shot")]
@@ -76,10 +100,7 @@ fn line(why: &str, cx: &mut App) -> usize {
     // A peak 48 MB past this has its holders taken as it comes.
     #[cfg(any(feature = "shot", feature = "core"))]
     crate::heap::sites::watch_above(heap + (48 << 20));
-    let pics = gpui_kit::held_pictures(6);
-    let ((textures, atlas), (picture_textures, picture_atlas)) = gpui_kit::atlas_textures();
-    let (swept, swept_bytes) = gpui_kit::text_atlas_swept();
-    let (kept, files, copies) = crate::images::kept(cx);
+    let Shown { pics, atlas: ((textures, atlas), (picture_textures, picture_atlas)), swept: (swept, swept_bytes), kept: (kept, files, copies) } = shown;
     let biggest: Vec<String> = pics
         .biggest
         .iter()
@@ -89,10 +110,12 @@ fn line(why: &str, cx: &mut App) -> usize {
             if *frames > 1 { format!("{w}x{h} x{frames} frames{what} {size:.1} MB") } else { format!("{w}x{h}{what} {size:.1} MB") }
         })
         .collect();
+    let asked = Instant::now();
     let (card, system) = gpu();
+    let asked = asked.elapsed();
     let ((own_committed, own_used), (other_committed, other_used, other_count)) = heaps();
     write(&format!(
-        "Memory ({why}): private {} MB, in RAM {} MB (Task Manager's number), working set {} MB (peak {} MB); Rust heap {} MB (peak {} MB since the last line), of it picture pixels {} MB in {} of {} pictures (biggest: {}); graphics card atlas {} textures, {} MB ({} holding pictures, {} MB; the rest text and icons; text and icons no longer shown let go {} times, {} MB); pictures kept {} ({} MB as files, {} smaller copies); graphics memory this process uses {} MB on the card, {} MB in system memory; not in Rust's heap (Windows, graphics driver, freed heap): {} MB; Windows heaps: the app's {} MB kept, {} MB of it in use; {} others (graphics driver, Windows) {} MB kept, {} MB in use.",
+        "Memory ({why}): private {} MB, in RAM {} MB (Task Manager's number), working set {} MB (peak {} MB); Rust heap {} MB (peak {} MB since the last line), of it picture pixels {} MB in {} of {} pictures (biggest: {}); graphics card atlas {} textures, {} MB ({} holding pictures, {} MB; the rest text and icons; text and icons no longer shown let go {} times, {} MB); pictures kept {} ({} MB as files, {} smaller copies); graphics memory this process uses {} MB on the card, {} MB in system memory (asked in {} ms); not in Rust's heap (Windows, graphics driver, freed heap): {} MB; Windows heaps: the app's {} MB kept, {} MB of it in use; {} others (graphics driver, Windows) {} MB kept, {} MB in use.",
         mb(private),
         mb(private_working),
         mb(working),
@@ -114,6 +137,7 @@ fn line(why: &str, cx: &mut App) -> usize {
         copies,
         mb(card),
         mb(system),
+        asked.as_millis(),
         mb(private.saturating_sub(heap)),
         mb(own_committed),
         mb(own_used),
