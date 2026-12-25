@@ -76,18 +76,20 @@ impl G {
         if js::truthy(&watch) {
             changed = changed || differs("watch", &watch);
             snap["watch"] = watch.clone();
-            // A build coming, once the watch has checked it; a build gone live. A new weekly release always, a build within
-            // the same release (a fix Roblox pushes) only when it changes something for Multi-Roblox.
+            // A build gone live always, said to be a fix when it is within the release already out. A build coming, once the
+            // watch has checked it: a new weekly release always, a fix only when it changes something for Multi-Roblox (it
+            // goes live minutes later, and is posted then).
             let worth = |build: &Value, before: &Value| {
                 let verdict = js::get(build, "verdict");
                 !js::truthy(before) || release(js::get(build, "version")) != release(before) || (js::truthy(verdict) && verdict.as_str() != Some("same"))
             };
-            // With Roblox's notes when they're out already; else posted without, and the notes edited in later (add_notes).
+            // With Roblox's notes when they're out already; else posted without, and the notes edited in later (add_notes). A
+            // fix has none of its own: nothing is waited for.
             let update = |kind: &'static str, build: Value| {
                 let env = self.env.clone();
                 async move {
                     let notes = read_notes(&env, release(js::get(&build, "version"))).await.unwrap_or(Value::Null);
-                    let waiting = if js::truthy(&notes) { None } else { Some(obj(vec![("kind", kind.into()), ("build", build.clone())])) };
+                    let waiting = if js::truthy(&notes) || kind == "fix" { None } else { Some(obj(vec![("kind", kind.into()), ("build", build.clone())])) };
                     let b = build.clone();
                     Post { kind: "roblox", make: Box::new(move |l| build_message(l, kind, &b, &notes, now)), waiting }
                 }
@@ -108,8 +110,9 @@ impl G {
             let live = js::get(&snap["announced"], "live").clone();
             let lv = js::get(&wl, "version").clone();
             if js::truthy(&wl) && live != lv && (!js::truthy(&live) || newer(&lv, &live)) {
-                if had && worth(&wl, &live) {
-                    posts.push(update("live", wl.clone()).await);
+                if had {
+                    let fix = js::truthy(&live) && release(&lv) == release(&live);
+                    posts.push(update(if fix { "fix" } else { "live" }, wl.clone()).await);
                 }
                 snap["announced"]["live"] = lv;
             }
