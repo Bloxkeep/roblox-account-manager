@@ -18,6 +18,7 @@ use crate::core::{
     app::{
         App,
         controller::{PendingLaunch, RejoinRequest},
+        rejoin::CheckWait,
     },
     base::{Guid, Stamp},
     game_target::GameTarget,
@@ -317,6 +318,58 @@ pub async fn run(c: &mut Checks, dir: &str) {
     restore(Stamp::utc_now().plus_secs(-60.0));
     c.check("…one due a minute ago is, shortly", app.controller.rejoin_queue.borrow().len() == 1, app.controller.rejoin_queue.borrow().len());
     app.controller.rejoin_queue.borrow_mut().clear();
+    // One being opened as Bloxkeep closes or locks, and one waiting on Roblox's human check: neither is lost.
+    let to = || GameTarget::new(PLACE, None, None, None);
+    *app.rejoin.rejoin_in_flight.borrow_mut() = Some(std::rc::Rc::new(RejoinRequest::new(fresh, to(), Stamp::utc_now())));
+    let since = Stamp::utc_now().plus_secs(-2.0 * 3600.0);
+    app.rejoin.check_waits.borrow_mut().insert(kicked, CheckWait::new(to(), None, true, since));
+    app.note_open_sessions();
+    let _ = call(&app, "lock", serde_json::json!({})).await;
+    c.check("a lock calls off what was coming back", app.comebacks().iter().all(|(id, _)| *id == fresh) && app.rejoin.check_waits.borrow().is_empty(), app.comebacks().len());
+    *app.rejoin.rejoin_in_flight.borrow_mut() = None;
+    unlock(&app).await;
+    let queued = app.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == fresh);
+    c.check("…the rejoin that was being opened is put back in line after the unlock", queued, queued);
+    let kept = app.rejoin.check_waits.borrow().get(&kicked).map(|w| (w.restart, w.asked.is_none(), w.since.secs_since(since).abs() < 1.0));
+    c.check("…the one waiting on Roblox's human check waits on, from when it began", kept == Some((true, true, true)), format!("{kept:?}"));
+    app.cancel_all_comebacks();
+    let vault = app.controller.vault.borrow().clone().expect("unlocked");
+    let w = vec![WaitingRejoin { account_id: kicked, target: Some(to()), due: Stamp::utc_now().plus_secs(-7.0 * 3600.0), check: true, ..Default::default() }];
+    app.restore_waiting_rejoins(&vault, &w);
+    c.check("…but not one held longer than it is asked about", app.rejoin.check_waits.borrow().is_empty(), ());
+
+    // Every way of closing for good ends each kind of comeback: in line, being opened, waiting on the check.
+    let preset = Guid::new_v4();
+    let coming = || {
+        app.cancel_all_comebacks();
+        app.controller.rejoin_queue.borrow_mut().push(RejoinRequest { preset_id: Some(preset), ..waiting(300.0) });
+        app.rejoin.check_waits.borrow_mut().insert(kicked, CheckWait::new(to(), Some(preset), false, Stamp::utc_now()));
+        app.coming_back(fresh) && app.coming_back(kicked)
+    };
+    let gone = || !app.coming_back(fresh) && !app.coming_back(kicked);
+    let there = coming();
+    app.close_accounts(&[fresh, kicked], false);
+    c.check("Close on the accounts: nothing of theirs comes back later", there && gone(), app.comebacks().len());
+    let there = coming();
+    let mut listed = app.preset_windows(preset);
+    listed.sort();
+    let mut both = vec![fresh, kicked];
+    both.sort();
+    let _ = app.close_preset_windows(preset);
+    c.check("…a preset's Close counts them as its own and ends them", there && listed == both && gone(), listed.len());
+    let there = coming();
+    app.cancel_rejoin(kicked);
+    c.check("…Cancel on a card ends that one alone", there && !app.coming_back(kicked) && app.coming_back(fresh), app.comebacks().len());
+    let there = coming();
+    app.close_all(false);
+    c.check("…Close all ends them all", there && gone(), app.comebacks().len());
+
+    // What holds the rejoins back, in error.log's words.
+    app.controller.sweep_background_until.set(Stamp::utc_now().plus_secs(-1.0));
+    app.power.network_up.set(false);
+    app.power.network_asked_at.set(Stamp::utc_now());
+    c.check("rejoins held without a network: said so, not \"the PC just woke\"", app.rejoins_held(Stamp::utc_now()) == Some("no network"), app.rejoins_held(Stamp::utc_now()));
+    app.power.network_up.set(true);
     vault.data().waiting_rejoins.clear();
     drop(kick_log);
 }

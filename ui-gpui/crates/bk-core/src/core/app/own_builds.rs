@@ -259,7 +259,17 @@ impl App {
             if let Some(why) = job.failed
                 && self.own_builds.told.borrow_mut().insert(folder.clone())
             {
-                self.toast(&l::f("Roblox {0} couldn't be downloaded; windows open on the build Bloxkeep already has. It's tried again in 10 minutes.", &[&job.version]), "warn");
+                // (With none here yet, windows open on Roblox's own install.)
+                let text = if roblox_builds::newest_installed().is_some() {
+                    l::f("Roblox {0} couldn't be downloaded; windows open on the build Bloxkeep already has. It's tried again in 10 minutes.", &[&job.version])
+                } else {
+                    super::said(
+                        "Roblox {0} couldn't be downloaded; windows open on the Roblox installed on this PC. It's tried again in 10 minutes.",
+                        "Không tải được Roblox {0}; cửa sổ sẽ mở bằng Roblox cài sẵn trên máy. Bloxkeep thử tải lại sau 10 phút.",
+                        &[&job.version],
+                    )
+                };
+                self.toast(&text, "warn");
                 log::note(&format!("Roblox builds: {} not here, Roblox windows open on {}: {why}", job.version, roblox_builds::newest_installed().unwrap_or_else(|| "nothing yet".into())));
                 self.own_builds.seen_ended.borrow_mut().remove(&folder.to_ascii_lowercase());
             }

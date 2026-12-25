@@ -202,7 +202,9 @@ pub(super) fn start_cut(r: &mut Root, i: usize, window: &mut Window, cx: &mut Co
 }
 
 /// The part of a still inside a box, as a PNG in base64 (cut down to 256 × 256 px), and whether it was cut down.
-pub(super) fn crop(pic: &Arc<Image>, r: [f32; 4], cx: &App) -> Option<(String, bool)> {
+/// `recorded`: the window's width the macro's pictures are measured by; a cut from a window of another width is sized to it,
+/// as the player scales every picture from that one width.
+pub(super) fn crop(pic: &Arc<Image>, r: [f32; 4], recorded: Option<i64>, cx: &App) -> Option<(String, bool)> {
     let data = pic.to_image_data(cx.svg_renderer()).ok()?;
     let size = data.size(0);
     let (iw, ih) = (u32::try_from(size.width.0).ok()?, u32::try_from(size.height.0).ok()?);
@@ -214,7 +216,9 @@ pub(super) fn crop(pic: &Arc<Image>, r: [f32; 4], cx: &App) -> Option<(String, b
     let sy = ((r[1].max(0.) * ih as f32).round() as u32).min(ih - 1);
     let w0 = ((r[2].max(0.) * iw as f32).round() as u32).clamp(1, iw - sx);
     let h0 = ((r[3].max(0.) * ih as f32).round() as u32).clamp(1, ih - sy);
-    let (w, h) = (w0.min(MAX_CUT), h0.min(MAX_CUT));
+    let scale = recorded.filter(|w| *w > 0).map_or(1., |w| w as f32 / iw as f32);
+    let most = ((MAX_CUT as f32 / scale.max(1.)) as u32).max(1);
+    let (w, h) = (w0.min(most), h0.min(most));
     let mut out = Vec::with_capacity((w * h * 4) as usize);
     for y in sy..sy + h {
         let at = ((y * iw + sx) * 4) as usize;
@@ -226,7 +230,11 @@ pub(super) fn crop(pic: &Arc<Image>, r: [f32; 4], cx: &App) -> Option<(String, b
             }
         }
     }
-    let img = image::RgbaImage::from_raw(w, h, out)?;
+    let mut img = image::RgbaImage::from_raw(w, h, out)?;
+    let sized = |n: u32| ((n as f32 * scale).round() as u32).clamp(1, MAX_CUT);
+    if (sized(w), sized(h)) != (w, h) {
+        img = image::imageops::resize(&img, sized(w), sized(h), image::imageops::FilterType::Triangle);
+    }
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
     Some((base64::engine::general_purpose::STANDARD.encode(png), w < w0 || h < h0))
@@ -335,7 +343,8 @@ pub(super) fn finish_drag(r: &mut Root, d: Drag, window: &mut Window, cx: &mut C
                 return cx.notify();
             }
             let Some(pic) = f.seen.as_ref().map(|x| x.pic.image.clone()).or_else(|| f.picture.as_ref().map(|p| p.image.clone())) else { return };
-            let got = crop(&pic, r4, cx);
+            let recorded = f.m.recorded_size.map(|s| s.w);
+            let got = crop(&pic, r4, recorded, cx);
             let Some(f) = r.auto.macro_form.as_mut() else { return };
             if let Some((b64, down)) = got {
                 let path = f.steps().get(i).and_then(image_path).unwrap_or("image");

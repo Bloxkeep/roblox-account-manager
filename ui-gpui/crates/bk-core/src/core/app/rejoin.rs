@@ -24,7 +24,6 @@ use crate::core::{
     game_target::GameTarget,
     l, log,
     models::{Account, GameBan},
-    multi_instance,
     roblox_api::{self, JoinAnswer, Playability, is_fail_kind},
     roblox_log_watcher::ClientState,
     roblox_processes, rt,
@@ -92,7 +91,8 @@ pub struct RejoinState {
     /// A field, so the checks can answer for Windows. None: system_memory::read.
     pub read_memory: RefCell<Option<Rc<dyn Fn() -> MemoryStatus>>>,
     pub memory_held_told: RefCell<HashSet<Guid>>,
-    /// Accounts told their rejoin waits for Roblox's update (hold_for_roblox_update), once each.
+    /// Accounts told their rejoin waits for the windows open to close: for Roblox's update (hold_for_roblox_update), or
+    /// Multi-Roblox not ready. Once each, until it goes. They open nothing meanwhile, so nothing else waits for them.
     pub update_held_told: RefCell<HashSet<Guid>>,
     /// Accounts whose window was hidden when their client ended: the window their rejoin opens is hidden too.
     pub hide_when_in: RefCell<HashSet<Guid>>,
@@ -146,6 +146,16 @@ pub struct CheckWait {
     pub auto_tried: bool,
     /// When the person was last told it waits for them.
     pub told: Option<Stamp>,
+    /// A planned restart or a server switch: it goes back whatever auto-rejoin says.
+    pub restart: bool,
+    /// Its check is still to be shown by itself, once (bot_check.rs show_waiting_check).
+    pub show: bool,
+}
+
+impl CheckWait {
+    pub fn new(target: GameTarget, preset_id: Option<Guid>, restart: bool, since: Stamp) -> CheckWait {
+        CheckWait { target, preset_id, since, asked: None, solving: false, auto_tried: false, told: None, restart, show: false }
+    }
 }
 pub const GAME_BAN_RECHECK_LIMIT: Duration = Duration::from_secs(6);
 pub const MEMORY_HOLD_RECHECK: Duration = Duration::from_secs(30);
@@ -507,7 +517,7 @@ impl App {
                 && self.rejoin_on(&account, launch.preset_id)
                 && let Some(target) = rejoin_target(launch, last_log)
             {
-                self.rejoin.check_waits.borrow_mut().insert(account_id, CheckWait { target, preset_id: launch.preset_id, since: Stamp::utc_now(), asked: None, solving: false, auto_tried: false, told: None });
+                self.rejoin.check_waits.borrow_mut().insert(account_id, CheckWait::new(target, launch.preset_id, restart, Stamp::utc_now()));
                 return no("held by Roblox's human check; rejoined once Roblox lets it in");
             }
             return no("held by Roblox's human check");
@@ -567,16 +577,9 @@ impl App {
     }
 
     pub fn cancel_rejoin(&self, id: Guid) -> serde_json::Value {
-        self.controller.rejoins_in_a_row.borrow_mut().remove(&id);
-        let under_way = self.cancel_rejoin_under_way(id);
-        let removed = {
-            let mut q = self.controller.rejoin_queue.borrow_mut();
-            let before = q.len();
-            q.retain(|r| r.account_id != id);
-            before - q.len()
-        };
-        if removed > 0 || under_way {
-            log::note(&format!("Rejoin: account {} cancelled by hand, queued-removed={removed} interrupted={under_way}", short(id)));
+        let called_off = self.cancel_comeback(id);
+        if called_off.any() {
+            log::note(&format!("Rejoin: account {} cancelled by hand, {called_off}", short(id)));
             self.forget_scheduled_open(id); // closed for good now
         } else {
             log::note_file(&format!("Rejoin: account {} nothing left to cancel.", short(id)));
@@ -594,12 +597,12 @@ impl App {
         for id in ids {
             let open = running(self).iter().any(|(a, _)| *a == id) || self.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == id);
             let account = self.find_account(id);
-            let (preset, since, target) = {
+            let (preset, since, target, restart) = {
                 let waits = self.rejoin.check_waits.borrow();
                 let Some(w) = waits.get(&id) else { continue };
-                (w.preset_id, w.since, w.target.clone())
+                (w.preset_id, w.since, w.target.clone(), w.restart)
             };
-            let keep = account.as_ref().is_some_and(|a| self.rejoin_on(a, preset) && !a.cookie.is_empty()) && !open;
+            let keep = account.as_ref().is_some_and(|a| (restart || self.rejoin_on(a, preset)) && !a.cookie.is_empty()) && !open;
             if !keep {
                 self.rejoin.check_waits.borrow_mut().remove(&id);
                 log::note(&format!("Rejoin: account {} no longer waits for Roblox's human check (auto-rejoin off, opened again or gone).", short(id)));
@@ -632,11 +635,31 @@ impl App {
                         due: now,
                         network_retries: 0,
                         preset_id: preset,
-                        restart: false,
+                        restart,
                         open_retries: 0,
                     });
                     let n = self.name(&account);
                     self.notify(&l::f("{0} passed Roblox's human check, rejoining…", &[&n]), "info", "drop", id, true, None);
+                    self.push_state();
+                }
+                // No check any more, but a ban by the game or a refusal for good: it would be asked for hours for nothing.
+                // (A private server's join is asked as its public game's: only a ban counts from that answer.)
+                Some((Some(Some(a)), _)) if a.challenge.is_none() && (a.banned() || (a.refused() && !target.is_private() && target.share_code.is_none())) => {
+                    self.rejoin.check_waits.borrow_mut().remove(&id);
+                    log::note(&format!(
+                        "Rejoin: account {} no longer held by Roblox's human check, but refused by the game (status {}, banned={}); stopped waiting.",
+                        short(id),
+                        a.status.map(|s| s.to_string()).unwrap_or_default(),
+                        a.banned()
+                    ));
+                    if a.banned() {
+                        self.note_game_ban(id, Some(target.place_id), a.reason(), since, a.creator_ban().and_then(|b| b.until));
+                    } else {
+                        let n = self.name(&account);
+                        let why = join_refusal_words(a.status, a.message.as_deref());
+                        self.notify(&l::f("{0} can't get into the game, so Bloxkeep doesn't try again: {1}", &[&n, &why]), "warn", "drop", id, true, None);
+                    }
+                    self.forget_scheduled_open(id);
                     self.push_state();
                 }
                 // Still the check, and Auto-solve captcha on: answered by itself (the hourly limit holds), then looked
@@ -651,7 +674,18 @@ impl App {
                     if let Some(w) = self.rejoin.check_waits.borrow_mut().get_mut(&id) {
                         w.solving = opened;
                         w.auto_tried = true;
+                        w.show = false;
                     }
+                }
+                // Still the check, met as its window was about to open: shown for the person, once.
+                Some((Some(Some(a)), _)) if a.challenge.is_some() && self.rejoin.check_waits.borrow().get(&id).is_some_and(|w| w.show && !w.solving) => {
+                    if let Some(w) = self.rejoin.check_waits.borrow_mut().get_mut(&id) {
+                        w.solving = true;
+                        w.show = false;
+                        w.told = Some(now); // (said as it is shown)
+                    }
+                    self.show_waiting_check(id, target);
+                    self.push_state();
                 }
                 // Not let in yet (still the check, or no answer): asked again after check_recheck. Still the check and
                 // nothing solving it: the person's, and they are told so, its window being gone.
@@ -916,7 +950,7 @@ impl App {
                         let newly_refused = add_launch(&mut self.rejoin.join_refused.borrow_mut(), &info.1);
                         if newly_refused {
                             log::note(&format!(
-                                "Rejoin: window {} refused by Roblox's join answer (status {}); waiting for manual verification.",
+                                "Rejoin: window {} refused by Roblox's join answer (status {}); its window left open, not tried again.",
                                 info.0,
                                 said.status.map(|s| s.to_string()).unwrap_or_default()
                             ));
@@ -972,7 +1006,7 @@ impl App {
                 ));
             }
             if state.status != "disconnected" && self.rejoin.rejoin_wait_noted.borrow_mut().remove(&info.0) {
-                log::note(&format!("Rejoin: window {} is {} again by itself within the wait; waiting for manual verification.", info.0, state.status));
+                log::note(&format!("Rejoin: window {} is {} again by itself within the wait; left as it is.", info.0, state.status));
             }
             let dropped = state.status == "disconnected" && !signed_in_elsewhere(state.reason) && now.secs_since(state.at) >= wait;
             // Taken by another device (273): never fought while that device plays. Once Roblox's own status says the
@@ -1532,37 +1566,20 @@ impl App {
     pub fn run_due_rejoin(self: &Rc<Self>, now: Stamp) {
         // One client at a time, after the wait between accounts. A multi-account launch lets rejoins go while it waits
         // between two, except of the accounts it is about to open.
-        let launching = self.controller.launch_cts.borrow().is_some();
+        if self.controller.rejoin_queue.borrow().is_empty() {
+            return;
+        }
         let launch_waiting = self.controller.launch_waiting.borrow().clone();
-        let sweeping = now < self.controller.sweep_background_until.get();
-        let update_reopen = self.roblox_updates.update_reopen_since.get().is_some();
-        if self.controller.rejoin_queue.borrow().is_empty()
-            || self.controller.rejoining.get()
-            || self.tray.opening_home.get()
-            || (launching && launch_waiting.is_none())
-            || sweeping
-            || !self.controller.pending.borrow().is_empty()
-            || self.settling()
-            || update_reopen
-        {
-            // Logged when the reason a due rejoin waits changes, not every tick; one window at a time is the usual pace, not said.
-            let held_by = if self.tray.opening_home.get() {
-                Some("a home screen opening")
-            } else if launching && launch_waiting.is_none() {
-                Some("a launch under way")
-            } else if sweeping {
-                Some("Roblox still closing")
-            } else if self.settling() {
-                Some("the PC just woke")
-            } else if update_reopen {
-                Some("Roblox updating (Close, update, reopen)")
-            } else {
-                None
-            };
+        if let Some(why) = self.rejoins_held(now) {
+            // Logged when the reason a due rejoin waits changes, not every tick.
             let any_due = self.controller.rejoin_queue.borrow().iter().any(|r| r.due <= now);
-            if any_due && let Some(held_by) = held_by {
-                self.note_rejoin_held(Some(held_by));
+            if any_due {
+                self.note_rejoin_held(Some(why));
             }
+            return;
+        }
+        // One window at a time: the usual pace.
+        if self.controller.rejoining.get() || !self.controller.pending.borrow().is_empty() {
             return;
         }
         let due = self
@@ -1650,6 +1667,25 @@ impl App {
                 app.clone().rejoin_taken(due, Some((under_way, cts, generation))).await
             }
         });
+    }
+
+    /// What holds every rejoin back for now, in error.log's words.
+    pub fn rejoins_held(&self, now: Stamp) -> Option<&'static str> {
+        if self.tray.opening_home.get() {
+            Some("a home screen opening")
+        } else if self.controller.launch_cts.borrow().is_some() && self.controller.launch_waiting.borrow().is_none() {
+            Some("a launch under way")
+        } else if now < self.controller.sweep_background_until.get() {
+            Some("Roblox still closing")
+        } else if !self.network_up() {
+            Some("no network")
+        } else if self.settling() {
+            Some("the PC just woke")
+        } else if self.roblox_updates.update_reopen_since.get().is_some() {
+            Some("Roblox updating (Close, update, reopen)")
+        } else {
+            None
+        }
     }
 
     fn note_rejoin_held(&self, why: Option<&str>) {
@@ -1812,23 +1848,34 @@ impl App {
                 Err(ex) => return Err(ex),
             }
             ct.check()?;
-            let players = roblox_processes::get_player_pids();
-            let multi_on = self.vault(|d| d.settings.multi_instance).unwrap_or(false);
-            if multi_on && !multi_instance::armed() && players.is_empty() {
-                multi_instance::enable();
-            }
-            // Without Multi-Roblox the new client closes the open one, which would then rejoin and close this one.
-            if !multi_instance::armed() && roblox_processes::visible_windows(&players.iter().copied().collect::<Vec<_>>()).values().any(|w| !w.is_empty()) {
-                log::warn(&format!("Rejoin: account {} not rejoined, Multi-Roblox not ready with {} Roblox open.", short(account.id), players.len()));
-                let n = self.name(&account);
-                self.notify(
-                    &l::f("Didn't rejoin {0}: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open.", &[&n]),
-                    "warn",
-                    "rejoinFail",
-                    account.id,
-                    true,
-                    None,
-                );
+            let players: Vec<i32> = roblox_processes::get_player_pids().into_iter().collect();
+            self.arm_multi_if_free(&players);
+            // Without Multi-Roblox the new client closes the open one, which would then rejoin and close this one: it
+            // waits for that one to close, said once.
+            if self.would_close_open_one(&players) {
+                if self.rejoin.update_held_told.borrow_mut().insert(account.id) {
+                    log::warn(&format!(
+                        "Rejoin: account {} waits, Multi-Roblox not ready with {} Roblox open; recheck in {} s.",
+                        short(account.id),
+                        players.len(),
+                        UPDATE_HOLD_RECHECK.as_secs()
+                    ));
+                    let n = self.name(&account);
+                    self.notify(
+                        &super::said(
+                            "{0} waits to rejoin: Multi-Roblox isn't ready, so a new Roblox window would close the one that's open. It rejoins once that one is closed.",
+                            "{0} chờ để vào lại: Multi-Roblox chưa sẵn sàng nên cửa sổ Roblox mới sẽ đóng cửa sổ đang mở. Nó sẽ tự vào lại khi cửa sổ đó đóng.",
+                            &[&n],
+                        ),
+                        "warn",
+                        "rejoinFail",
+                        account.id,
+                        true,
+                        None,
+                    );
+                }
+                again(&self, RejoinRequest { due: Stamp::utc_now().plus_secs(secs(UPDATE_HOLD_RECHECK)), ..(*request).clone() });
+                self.push_state();
                 return Ok(());
             }
             let via = self.vault(|d| d.settings.launch_via.clone())?;
@@ -1944,6 +1991,11 @@ impl App {
         }
         // finally
         self.controller.rejoining.set(false);
+        // What it said while it got ready (Roblox downloading, an update waited for) goes with it, however it ended; a
+        // launch under way says its own.
+        if self.controller.launch_cts.borrow().is_none() {
+            self.progress(None);
+        }
         let mine = self.rejoin.rejoin_in_flight.borrow().as_ref().is_some_and(|r| Rc::ptr_eq(r, &request));
         if mine {
             *self.rejoin.rejoin_in_flight.borrow_mut() = None;

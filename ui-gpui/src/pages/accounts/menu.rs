@@ -256,7 +256,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     // The window closes and opens again into another server of its game.
     if picked.iter().any(|x| is_local(x) && server_of(x).is_some()) {
         let go = ids_of();
-        out.push(Some(line("cm-switch", Some("shuffle"), root.tr("m.switchServer"), run(move |r, _, _| r.send(Cmd::SwitchServer { ids: go.iter().map(|x| x.to_string()).collect() })))));
+        out.push(Some(line("cm-switch", Some("shuffle"), root.tr("m.switchServer"), run(move |r, _, cx| r.ask_typed::<()>(Cmd::SwitchServer { ids: go.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {})))));
     }
     // Ticked as the card shows it (a running window's preset may decide, and says so); some on and some off shows a bar,
     // and a click turns it on for all.
@@ -296,7 +296,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     // Roblox holds its join for a bot check: solved in Bloxkeep's own window, then the window opens again.
     if !many && (held(a) || a.check_wait) {
         let me = id.clone();
-        out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, _| r.send(Cmd::SolveBotCheck { id: me.to_string() })))));
+        out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, cx| r.ask_typed::<()>(Cmd::SolveBotCheck { id: me.to_string() }, cx, |_, _| {})))));
     }
     if root.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()) == Some("marked") {
         let go = ids_of();
@@ -336,7 +336,7 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
     if many {
         let go = ids_of();
         let able = picked.iter().filter(|x| x.realm.as_str() != "vng" && x.cookie_valid != Some(false)).count();
-        let mut l = line("cm-friends", Some("userPlus"), root.tr("m.friends"), run(move |r, _, _| r.send(Cmd::MakeFriends { ids: go.iter().map(|x| x.to_string()).collect() })));
+        let mut l = line("cm-friends", Some("userPlus"), root.tr("m.friends"), run(move |r, _, cx| r.ask_typed::<()>(Cmd::MakeFriends { ids: go.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {})));
         l.off = able < 2;
         l.tip = Some(root.tr("m.friendsTip"));
         out.push(Some(l));

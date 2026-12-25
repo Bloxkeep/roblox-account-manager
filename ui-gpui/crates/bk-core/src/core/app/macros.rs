@@ -1059,8 +1059,10 @@ impl App {
             return;
         }
         log::note(&format!("{tag} pressed for {} open accounts.", open.len()));
-        if let Err(e) = self.queue_macro(&m, &open) {
-            log::write(&e);
+        match self.queue_macro(&m, &open) {
+            Ok(0) => self.toast(&l::t(super::panels::BUSY_WITH_ANOTHER), "warn"),
+            Ok(_) => {}
+            Err(e) => log::write(&e),
         }
     }
 

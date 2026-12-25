@@ -571,11 +571,11 @@ impl App {
 
     pub fn remote_close(&self, name: &str) -> Res<Value> {
         if is_all_accounts(name) {
-            // Also a window still to come (late) and a rejoin under way: Close all stops them too.
+            // Also a window still to come (late) and an account coming back: Close all stops them too.
             let open = self.controller.running.borrow().len()
                 + self.controller.pending.borrow().len()
                 + self.launching.late.borrow().len()
-                + if self.rejoin.rejoin_in_flight.borrow().is_none() { 0 } else { 1 };
+                + self.comebacks().len();
             log::note(&format!("Remote: /pc close all: {open} window(s) to close."));
             if open == 0 {
                 return Ok(self.remote_say(&l::t("No Roblox window is open on this PC.")));
@@ -589,8 +589,7 @@ impl App {
         let has_window = self.controller.running.borrow().contains_key(&account.id)
             || self.controller.pending.borrow().iter().any(|p| p.account_id == account.id)
             || self.launching.late.borrow().iter().any(|p| p.account_id == account.id)
-            || self.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == account.id)
-            || self.rejoin.rejoin_in_flight.borrow().as_ref().is_some_and(|r| r.account_id == account.id);
+            || self.coming_back(account.id);
         if !has_window {
             log::note(&format!("Remote: /pc close: account {short} has no window; nothing closed."));
             return Ok(self.remote_say(&l::f("{0} has no Roblox window open.", &[&self.discord_name(&account)])));

@@ -195,7 +195,8 @@ pub fn delete_caches() {
 /// Every file Bloxkeep itself makes at the top of the data folder, by exact name (the one the code that
 /// writes it joins to `data_dir`). Each new one is added here, or "Delete my accounts and settings" leaves it behind and
 /// the folder stays: DataFolderSuite reads the source for the names and checks every one is covered.
-const OWN_FILES: [&str; 22] = [
+const OWN_FILES: [&str; 23] = [
+    NAME_MARKS_FILE,
     "prefs.json", "error.log", "error.log.1", "error.log.2", "roblox-settings.json", "roblox-flags.json", "game-hours.json", "hidden-windows.txt",
     "window-icons.txt", "starting.flag", "resume.bin", "capacity.json", "running.mark", "heap-sites.txt", "roblox-builds.txt",
     // Game stats: the numbers kept (and the file before them), the things in bags, the collector's status and log (with
@@ -475,7 +476,11 @@ impl Vault {
         let path = path.unwrap_or_else(vault_path);
         let backup_path = with_suffix(&path, ".bak");
         let file = fs::read(&path)?;
-        let backup = if backup_path.is_file() { Some(fs::read(&backup_path)?) } else { None };
+        // One that can't be read (an antivirus or a backup program has it open) only matters when the vault itself is broken.
+        let (backup, unread) = match backup_path.is_file().then(|| fs::read(&backup_path)).transpose() {
+            Ok(backup) => (backup, None),
+            Err(ex) => (None, Some(ex)),
+        };
         if let Some((iterations, salt)) = header_ok(&file) {
             let mut key = derive_key(password, &salt, iterations);
             if let Some(data) = decrypt(&file, &key)? {

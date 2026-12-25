@@ -2060,8 +2060,11 @@ impl MacroPlayer {
 
     fn find_image(&self, turn: &Turn, image: &str, region: Option<&MacroRect>, threshold: f64) -> Option<(Rect, i32, i32)> {
         let picture = self.picture(turn)?;
-        // Cut from a window of another width: scaled to this one's.
-        let recorded = lk(&turn.run).r#macro.recorded_size.clone();
+        // Cut from a window of another width: scaled to this one's. (A macro run by "Run a macro" has its own pictures.)
+        let recorded = {
+            let r = lk(&turn.run);
+            r.owner.as_ref().unwrap_or(&r.r#macro).recorded_size.clone()
+        };
         let scale = match recorded {
             Some(size) if size.w > 0 => picture.width as f64 / size.w as f64,
             _ => 1.0,

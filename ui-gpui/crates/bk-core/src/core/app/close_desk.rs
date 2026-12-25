@@ -328,8 +328,7 @@ impl App {
         let busy = ask.account.is_some_and(|id| {
             pending(self).iter().any(|p| p.account_id == id)
                 || self.launching.late.borrow().iter().any(|p| p.account_id == id)
-                || self.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == id)
-                || self.rejoin.rejoin_in_flight.borrow().as_ref().is_some_and(|r| r.account_id == id)
+                || self.rejoin_pending(id)
         });
         AskFacts {
             now,

@@ -125,7 +125,7 @@ impl App {
                         "drop" if starts("{0}'s server shut down") => (self.dt("Server shut down, joining another"), None, webhook::YELLOW),
                         "drop" if starts("{0} ran out of memory") => (self.dt("Crashed for want of memory, rejoining"), None, webhook::YELLOW),
                         "rejoinFail" if starts("{0} waits to join") => (self.dt("Waiting to join a player"), escaped_why(), webhook::YELLOW),
-                        "rejoinFail" if starts("{0} waits to rejoin") => (self.dt("Waiting for memory to rejoin"), escaped_why(), webhook::YELLOW),
+                        "rejoinFail" if starts("{0} waits to rejoin: Windows' virtual memory") => (self.dt("Waiting for memory to rejoin"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} isn't rejoined") => (self.dt("Disconnected, not rejoining"), escaped_why(), webhook::RED),
                         "drop" if starts("{0} couldn't get into that server") => (self.dt("Couldn't get into the server, joining another"), escaped_why(), webhook::YELLOW),
                         "drop" if starts("{0} couldn't get into the game") => (self.dt("Couldn't get into the game, trying again"), escaped_why(), webhook::YELLOW),
@@ -142,6 +142,8 @@ impl App {
                         "drop" if starts("{0} can't get into the game") => (self.dt("Roblox won't let it in, not trying again"), escaped_why(), webhook::RED),
                         "drop" => (self.dt("Disconnected, rejoining"), None, webhook::YELLOW),
                         "rejoinSlow" => (self.dt("Keeps getting disconnected"), Some(self.dt("Bloxkeep keeps rejoining every 10 seconds.")), webhook::RED),
+                        // Held back by the windows open (Roblox's update, Multi-Roblox not ready): it goes on waiting.
+                        "rejoinFail" if starts("{0} waits to rejoin") || starts("{0} chờ để vào lại") => (self.dt("Couldn't rejoin"), escaped_why(), webhook::YELLOW),
                         "rejoinFail" => (self.dt("Couldn't rejoin"), escaped_why(), webhook::RED),
                         _ => (self.dt("Kicked for being AFK"), escaped_why(), webhook::YELLOW),
                     };

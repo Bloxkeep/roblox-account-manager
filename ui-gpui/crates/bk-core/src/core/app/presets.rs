@@ -168,7 +168,7 @@ impl App {
         }
     }
 
-    /// Also a window still to come after its wait (`late`) and a rejoin under way: Close stops them too.
+    /// Also a window still to come after its wait (`late`) and an account coming back: Close stops them too.
     pub(crate) fn preset_windows(&self, preset_id: Guid) -> Vec<Guid> {
         let mut ids: Vec<Guid> = Vec::new();
         for (id, (_, launch)) in self.controller.running.borrow().iter() {
@@ -181,16 +181,7 @@ impl App {
                 ids.push(l.account_id);
             }
         }
-        for r in self.controller.rejoin_queue.borrow().iter() {
-            if r.preset_id == Some(preset_id) {
-                ids.push(r.account_id);
-            }
-        }
-        if let Some(under_way) = self.rejoin.rejoin_in_flight.borrow().as_ref() {
-            if under_way.preset_id == Some(preset_id) {
-                ids.push(under_way.account_id);
-            }
-        }
+        ids.extend(self.comebacks().into_iter().filter(|(_, preset)| *preset == Some(preset_id)).map(|(id, _)| id));
         let mut seen = HashSet::new();
         ids.retain(|id| seen.insert(*id));
         ids
@@ -929,7 +920,8 @@ impl App {
             || self.controller.launch_cts.borrow().is_some()
             || self.roblox_updates.update_reopen_since.get().is_some()
             || !self.controller.pending.borrow().is_empty()
-            || self.controller.rejoin_queue.borrow().iter().any(|r| r.restart)
+            // (One held for Roblox's update can wait for hours: the others, a frozen window above all, don't wait for it.)
+            || self.controller.rejoin_queue.borrow().iter().any(|r| r.restart && !self.rejoin.update_held_told.borrow().contains(&r.account_id))
             || now < self.controller.sweep_background_until.get()
             || now.secs_since(self.controller.last_session_start.get()) < secs(RESTART_SPACING);
         if held {

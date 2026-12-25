@@ -265,7 +265,11 @@ pub fn main_core(args: &[String]) {
     }
 
     vault::tidy(); // before anything opens the files it moves
-    roblox_processes::show_left_hidden(); // Roblox windows a run that ended suddenly had hidden
+    if relaunch::is_update_run(args) {
+        roblox_processes::take_over_hidden(); // hidden before the update: still hidden, and shown again as before
+    } else {
+        roblox_processes::show_left_hidden(); // Roblox windows a run that ended suddenly had hidden
+    }
     window_icons::clear_leftovers(); // …and the icons it had put on them (its taskbar groups: at the first window check)
     prefs::load();
     {
@@ -360,8 +364,10 @@ pub fn main_core(args: &[String]) {
     super::live_monitor::shutdown();
     // Wallpaper Engine's second copy of the wallpaper (wallpaper_engine.rs › keep_live) plays for Bloxkeep's page only.
     crate::core::ui_hooks::stop_wallpaper_live();
-    // Nobody could show them once Bloxkeep is gone.
-    roblox_processes::show_windows(None);
+    // Nobody could show them once Bloxkeep is gone (an update's restart takes them over: take_over_hidden).
+    if !roblox_processes::HIDDEN_FOR_UPDATE.load(Ordering::SeqCst) {
+        roblox_processes::show_windows(None);
+    }
     ending.store(true, Ordering::SeqCst);
     let _ = stop_tx.send(());
     if let Ok(core) = core {

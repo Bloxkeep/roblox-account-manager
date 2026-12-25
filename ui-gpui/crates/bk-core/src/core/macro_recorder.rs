@@ -810,7 +810,8 @@ impl Rec {
                 });
             }
         } else if !injected
-            && self.ours()
+            // (A key let go with another window in front: it was pressed in Roblox, and would stay down in the macro.)
+            && (up || self.ours())
             && let Some(key) = macro_keys::from_scan(scan as u16, (flags & LLKHF_EXTENDED) != 0, vk as u16)
         {
             let name = key.name.to_string();

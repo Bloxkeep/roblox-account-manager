@@ -414,8 +414,8 @@ fn load_kinds(link: Link, site: String, cx: &mut Context<Root>) {
         }
         kinds.sort_by(|a, b| b.count.cmp(&a.count));
         kinds.truncate(KINDS_MAX);
-        // (Neither asking answered: the wiki or the network failed a moment; asked again after a while.)
-        let failed = boxes.is_none() && used.is_none();
+        // (The list takes both answers: one missing, the wiki or the network failed a moment; asked again after a while.)
+        let failed = boxes.is_none() || used.is_none();
         let site2 = site.clone();
         let _ = this.update(cx, |r, cx| {
             r.wiki.kinds.insert(site2, kinds);

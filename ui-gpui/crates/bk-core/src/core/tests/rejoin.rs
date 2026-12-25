@@ -27,7 +27,7 @@ use crate::core::{
     app::{
         App,
         controller::{PendingLaunch, RejoinRequest},
-        rejoin::JoinCheck,
+        rejoin::{CheckWait, JoinCheck},
     },
     base::{Cancel, Guid, Stamp},
     close_plan::{Cause, DropWhy, End, Then},
@@ -2172,6 +2172,45 @@ async fn joins(c: &mut Checks, r: &mut R, questions: &Arc<AtomicI32>, reply: &Ar
         (r.queue_len(), &passed),
     );
     r.clear_queue();
+    // The check gone, but the game refuses the account: said why, not asked about for hours more.
+    {
+        let wait_with = |a: JoinAnswer, to: GameTarget| {
+            let mut w = CheckWait::new(to, None, false, now());
+            w.asked = Some(JoinCheck { answer: Rc::new(RefCell::new(Some(Some(a)))), at: now() });
+            app.rejoin.check_waits.borrow_mut().insert(id, w);
+        };
+        let plain = || GameTarget::new(920587237, None, None, None);
+        let refused = || answer(200, Some(12), Some("You do not have permission to join this experience."));
+        r.told();
+        wait_with(refused(), plain());
+        r.tick().await;
+        let said = r.told();
+        c.check(
+            "…the check gone but the game refuses the account: the wait ends, and why is said",
+            app.rejoin.check_waits.borrow().is_empty() && r.queue_len() == 0 && said.as_deref().is_some_and(|s| s.contains("doesn't try again")),
+            &said,
+        );
+        wait_with(refused(), GameTarget::new(920587237, None, Some("0123456789".into()), None));
+        r.tick().await;
+        c.check("…not for a private server, asked as its public game", app.rejoin.check_waits.borrow().contains_key(&id), ());
+        app.rejoin.check_waits.borrow_mut().clear();
+        // A rejoin that meets the check before its window opens: it waits by itself, with what it was, and holds up nobody.
+        let held = || JoinAnswer { challenge: Some(roblox_api::JoinChallenge { r#type: "captchav2".into(), ..Default::default() }), ..answer(403, None, None) };
+        set_reply(held());
+        let account = app.find_account(id).expect("account");
+        let begun = Instant::now();
+        let goes_on = app.check_before_start(&account, &plain(), Some((None, true)), &Cancel::new()).await;
+        let kept = app.rejoin.check_waits.borrow().get(&id).map(|w| (w.restart, w.show, w.solving, w.target.place_id));
+        c.check(
+            "a rejoin met by the check before its window opens: not opened, not waited on, kept waiting as the restart it was",
+            matches!(goes_on, Ok(false)) && kept == Some((true, true, false, 920587237)) && begun.elapsed() < Duration::from_secs(20),
+            format!("{goes_on:?} {kept:?}"),
+        );
+        app.rejoin.check_waits.borrow_mut().clear();
+        set_reply(answer(200, Some(2), None));
+        let goes_on = app.check_before_start(&account, &plain(), Some((None, false)), &Cancel::new()).await;
+        c.check("…let in at once: its window opens", matches!(goes_on, Ok(true)) && app.rejoin.check_waits.borrow().is_empty(), format!("{goes_on:?}"));
+    }
     r.put_running(held_run);
     set_reply(answer(403, None, None));
     app.rejoin.check_waits.borrow_mut().clear();

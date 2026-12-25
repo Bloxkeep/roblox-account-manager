@@ -400,6 +400,41 @@ pub fn want(r: &mut Root, place: i64, cx: &mut Context<Root>) {
     .detach();
 }
 
+/// The buyer's Robux and whether it owns the pass: asked again after a while when Roblox didn't say (Buy stays off until
+/// it does).
+fn ask_buyer(place: i64, id: i64, signed: Option<(String, i64, String)>, cx: &mut Context<Root>) {
+    let buyer = signed.clone();
+    let quick = roblox::run(move || {
+        let me = buyer.as_ref().map(|s| (s.1, s.2.as_str()));
+        (me.and_then(|m| roblox::robux(m.1, m.0)), me.map_or(Some(false), |m| roblox::owns("GamePass", id, m.0, m.1)))
+    });
+    cx.spawn(async move |this, cx| {
+        // (No answer at all: left unknown, so Buy stays off; taking it as "not owned" could buy it again.)
+        let Ok((robux, mine)) = quick.await else { return };
+        let _ = this.update(cx, |r, cx| {
+            if r.passes.place == place && r.passes.at == Some(id) {
+                let me = r.passes.me;
+                r.passes.robux = robux;
+                // Roblox didn't say (and not bought here): left unknown, Buy stays off.
+                r.passes.mine = if me > 0 && r.passes.bought.contains(&(me, id)) { Some(true) } else { mine };
+                if r.passes.mine.is_none() {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(crate::pages::games::RETRY).await;
+                        let _ = this.update(cx, |r, cx| {
+                            if r.passes.place == place && r.passes.at == Some(id) && r.passes.mine.is_none() {
+                                ask_buyer(place, id, signed, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
 /// Opens a pass (who owns it and the buyer's Robux are asked), or closes the one open.
 fn open(r: &mut Root, id: i64, cx: &mut Context<Root>) {
     let p = &mut r.passes;
@@ -419,25 +454,7 @@ fn open(r: &mut Root, id: i64, cx: &mut Context<Root>) {
     let signed = friends::signed(r);
     let users: Vec<i64> = profile::named(r).into_iter().map(|a| a.0).collect();
     // First the buyer's Robux and whether it owns the pass (Buy waits for these only), then every account's.
-    let buyer = signed.clone();
-    let quick = roblox::run(move || {
-        let me = buyer.as_ref().map(|s| (s.1, s.2.as_str()));
-        (me.and_then(|m| roblox::robux(m.1, m.0)), me.map_or(Some(false), |m| roblox::owns("GamePass", id, m.0, m.1)))
-    });
-    cx.spawn(async move |this, cx| {
-        // (No answer at all: left unknown, so Buy stays off; taking it as "not owned" could buy it again.)
-        let Ok((robux, mine)) = quick.await else { return };
-        let _ = this.update(cx, |r, cx| {
-            if r.passes.place == place && r.passes.at == Some(id) {
-                let me = r.passes.me;
-                r.passes.robux = robux;
-                // Roblox didn't say (and not bought here): left unknown, Buy stays off.
-                r.passes.mine = if me > 0 && r.passes.bought.contains(&(me, id)) { Some(true) } else { mine };
-                cx.notify();
-            }
-        });
-    })
-    .detach();
+    ask_buyer(place, id, signed.clone(), cx);
     let rx = roblox::run(move || {
         let me = signed.as_ref().map(|s| (s.1, s.2.as_str()));
         roblox::owners("GamePass", id, &users, me)

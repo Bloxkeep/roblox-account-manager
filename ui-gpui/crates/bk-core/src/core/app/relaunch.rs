@@ -484,6 +484,7 @@ impl App {
             c.cancel();
         }
         ui::clear_secret_clipboard();
+        crate::core::roblox_processes::HIDDEN_FOR_UPDATE.store(true, std::sync::atomic::Ordering::SeqCst);
         let quit = self.relaunch.quit_for_update.borrow().clone();
         if let Some(quit) = quit {
             quit();
@@ -505,6 +506,7 @@ impl App {
         }
         log::note("Update: the window didn't close to install; the hand-over was removed.");
         relaunch::discard();
+        crate::core::roblox_processes::HIDDEN_FOR_UPDATE.store(false, std::sync::atomic::Ordering::SeqCst);
         *self.relaunch.relaunch_args.borrow_mut() = None;
         false
     }

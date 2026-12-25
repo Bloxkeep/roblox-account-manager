@@ -973,11 +973,13 @@ pub struct WaitingRejoin {
     pub due: Stamp,
     pub preset_id: Option<Guid>,
     pub restart: bool,
+    /// Held by Roblox's human check since `due`, not in line to open.
+    pub check: bool,
 }
 
 impl Default for WaitingRejoin {
     fn default() -> WaitingRejoin {
-        WaitingRejoin { account_id: Guid::nil(), target: None, due: stamp_min(), preset_id: None, restart: false }
+        WaitingRejoin { account_id: Guid::nil(), target: None, due: stamp_min(), preset_id: None, restart: false, check: false }
     }
 }
 

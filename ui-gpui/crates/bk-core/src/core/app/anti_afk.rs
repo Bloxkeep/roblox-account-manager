@@ -44,6 +44,7 @@ pub enum AfkHeld {
     Locked,
     Refused,
     MacroBusy,
+    NotAnswering,
 }
 
 impl fmt::Display for AfkHeld {
@@ -54,6 +55,7 @@ impl fmt::Display for AfkHeld {
             AfkHeld::Locked => "Locked",
             AfkHeld::Refused => "Refused",
             AfkHeld::MacroBusy => "MacroBusy",
+            AfkHeld::NotAnswering => "NotAnswering",
         })
     }
 }
@@ -371,7 +373,7 @@ impl App {
             let idle: HashSet<i32> = clients.iter().map(|c| c.0).filter(|pid| self.controller.logs.borrow().roblox_idle_since(*pid).is_some()).collect();
             let sent_at = Stamp::utc_now();
             sent_at_all = sent_at;
-            let reached = {
+            let round = {
                 let keep = keep.clone();
                 let key = self.vault(|d| d.settings.anti_afk_key.clone()).unwrap_or_default();
                 rt::blocking(move || anti_afk::nudge_held(&handles, &longer, &|| keep.load(Ordering::SeqCst), Some(&|_| anti_afk::press_named(&key)))).await
@@ -379,7 +381,7 @@ impl App {
             drop(finish);
             for (pid, window) in &clients {
                 let pid = *pid;
-                if reached.contains(window) {
+                if round.reached.contains(window) {
                     self.anti_afk.last_input.borrow_mut().insert(pid, Stamp::utc_now());
                     self.anti_afk.nudge_retry_at.borrow_mut().remove(&pid);
                     self.anti_afk.nudge_misses.borrow_mut().remove(&pid);
@@ -389,9 +391,14 @@ impl App {
                         self.anti_afk.nudge_retry_at.borrow_mut().insert(pid, Stamp::utc_now().plus_secs(secs(TAKEN_WAIT) + 5.0));
                         confirm.push(pid);
                     }
+                } else if round.untried.contains(window) {
+                    // Its turn never came: no miss, so it goes first chance, not after the wait of one that keeps failing.
+                    self.anti_afk.afk_held.borrow_mut().insert(pid, AfkHeld::InUse);
                 } else {
-                    // Not reached: the person came back meanwhile, or Windows kept it in the background.
-                    let why = if anti_afk::idle_time() < USER_IDLE_NEEDED {
+                    // Not reached: it doesn't answer, the person came back meanwhile, or Windows kept it in the background.
+                    let why = if round.hung.contains(window) {
+                        AfkHeld::NotAnswering
+                    } else if anti_afk::idle_time() < USER_IDLE_NEEDED {
                         AfkHeld::InUse
                     } else if anti_afk::locked() {
                         AfkHeld::Locked
@@ -506,6 +513,11 @@ impl App {
                 Some(AfkHeld::FullScreen) => l::f("{0} was kicked for being AFK: a full-screen app was in front, and anti-AFK doesn't interrupt one.", &[&name]),
                 Some(AfkHeld::Locked) => l::f("{0} was kicked for being AFK: the PC was locked, and anti-AFK can't reach Roblox then.", &[&name]),
                 Some(AfkHeld::Refused) => l::f("{0} was kicked for being AFK: Windows didn't let Bloxkeep bring its window to the front.", &[&name]),
+                Some(AfkHeld::NotAnswering) => super::said(
+                    "{0} was kicked for being AFK: its Roblox window wasn't answering, so anti-AFK couldn't reach it.",
+                    "{0} bị kick vì AFK: cửa sổ Roblox bị đơ nên chống AFK không bấm được.",
+                    &[&name],
+                ),
                 Some(AfkHeld::MacroBusy) => l::f("{0} was kicked for being AFK: a macro kept the PC, so anti-AFK had to wait.", &[&name]),
                 None => l::f("{0} was kicked for being AFK.", &[&name]),
             };

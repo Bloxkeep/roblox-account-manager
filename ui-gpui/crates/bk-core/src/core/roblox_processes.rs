@@ -507,30 +507,62 @@ pub fn show_windows(pids: Option<&[i32]>) -> i32 {
     shown.len() as i32
 }
 
-/// At start: shows windows a crashed run left hidden (only those still there, of the same process).
-pub fn show_left_hidden() -> i32 {
-    let mut shown = 0;
+/// The windows the last run left hidden (only those still there, of the same process).
+fn left_hidden(path: &std::path::Path) -> std::io::Result<Vec<(isize, i32)>> {
+    let mut left = Vec::new();
+    for line in std::fs::read_to_string(path)?.lines() {
+        let parts: Vec<&str> = line.split(' ').collect();
+        if parts.len() != 2 {
+            continue;
+        }
+        let (Ok(pid), Ok(handle)) = (parts[0].trim().parse::<i32>(), parts[1].trim().parse::<i64>()) else {
+            continue;
+        };
+        let h = handle as isize;
+        if still_of(h, pid) && !is_visible(h) {
+            left.push((h, pid));
+        }
+    }
+    Ok(left)
+}
+
+/// Bloxkeep is ending to start again updated: the windows it hid stay hidden for the new run (`take_over_hidden`).
+pub static HIDDEN_FOR_UPDATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// At start after an update: the windows hidden before it are still this Bloxkeep's to show again.
+pub fn take_over_hidden() -> i32 {
     let path = hidden_file();
     if !path.is_file() {
         return 0;
     }
-    let done = (|| -> std::io::Result<()> {
-        for line in std::fs::read_to_string(&path)?.lines() {
-            let parts: Vec<&str> = line.split(' ').collect();
-            if parts.len() != 2 {
-                continue;
-            }
-            let (Ok(pid), Ok(handle)) = (parts[0].trim().parse::<i32>(), parts[1].trim().parse::<i64>()) else {
-                continue;
-            };
-            let h = handle as isize;
-            if still_of(h, pid) && !is_visible(h) {
-                show_async(h, SW_SHOWNA);
-                shown += 1;
-            }
+    match left_hidden(&path) {
+        Ok(left) => {
+            let count = left.len() as i32;
+            hidden_map().extend(left);
+            save_hidden();
+            count
+        }
+        Err(ex) => {
+            log::write(&ex);
+            0
+        }
+    }
+}
+
+/// At start: shows windows a crashed run left hidden.
+pub fn show_left_hidden() -> i32 {
+    let path = hidden_file();
+    if !path.is_file() {
+        return 0;
+    }
+    let mut shown = 0;
+    let done = left_hidden(&path).and_then(|left| {
+        for (h, _) in left {
+            show_async(h, SW_SHOWNA);
+            shown += 1;
         }
         std::fs::remove_file(&path)
-    })();
+    });
     if let Err(ex) = done {
         log::write(&ex);
     }

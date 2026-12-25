@@ -534,7 +534,7 @@ pub async fn run(c: &mut Checks, dir: &str) {
     c.check(
         "the failed start, retry delay and cancellation of that queued attempt are traceable",
         report.contains("opened no window; try 2 in 10 s") && report.contains("Roblox UI action=cancelRejoin")
-            && report.contains("cancelled by hand, queued-removed=1 interrupted=false") && app.controller.rejoin_queue.borrow().is_empty(),
+            && report.contains("cancelled by hand, queued-removed=1 rejoin-interrupted=false") && app.controller.rejoin_queue.borrow().is_empty(),
         (),
     );
     rejoin(1);

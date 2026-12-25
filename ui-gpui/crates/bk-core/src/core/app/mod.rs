@@ -14,6 +14,11 @@ use crate::core::{
     models::{Account, VaultData},
 };
 
+/// A sentence l.rs has no entry for: in Vietnamese, or for every other language the English one.
+pub(crate) fn said(english: &str, vietnamese: &str, args: &[&dyn std::fmt::Display]) -> String {
+    l::f(if l::language() == "vi" { vietnamese } else { english }, args)
+}
+
 pub mod controller;
 pub mod accounts;
 pub mod activity;
@@ -65,6 +70,7 @@ pub mod processes;
 pub mod recap;
 pub mod replay;
 pub mod remote_stats;
+pub mod comeback;
 pub mod rejoin;
 pub mod rejoin_place;
 pub mod relaunch;

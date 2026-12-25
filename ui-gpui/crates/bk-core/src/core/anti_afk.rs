@@ -197,17 +197,28 @@ pub fn person_active() -> bool {
 /// Returns the windows reached; gives up on the rest as soon as someone touches the PC. `press`
 /// (tests only) stands in for the key press, so a test never types on the desktop. Blocking: run off the window's thread.
 pub fn nudge(windows: &[isize], keep_going: &dyn Fn() -> bool, press: Option<&dyn Fn(isize)>) -> Vec<isize> {
-    nudge_held(windows, &[], keep_going, press)
+    nudge_held(windows, &[], keep_going, press).reached
+}
+
+/// What became of a round's windows; one in none of the lists was tried and missed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Nudged {
+    pub reached: Vec<isize>,
+    /// The round stopped before their turn: nothing was done to them.
+    pub untried: Vec<isize>,
+    /// Not responding, so left alone.
+    pub hung: Vec<isize>,
 }
 
 /// `nudge`, the windows in `longer` held in front longer before and after their key: ones whose key Roblox didn't take
 /// last time (a window kept to little memory can take a while to come back).
-pub fn nudge_held(windows: &[isize], longer: &[isize], keep_going: &dyn Fn() -> bool, press: Option<&dyn Fn(isize)>) -> Vec<isize> {
+pub fn nudge_held(windows: &[isize], longer: &[isize], keep_going: &dyn Fn() -> bool, press: Option<&dyn Fn(isize)>) -> Nudged {
     let press: &dyn Fn(isize) = match press {
         Some(p) => p,
         None => &press_key,
     };
     let mut reached: Vec<isize> = Vec::new();
+    let (mut untried, mut hung) = (Vec::new(), Vec::new());
     let mut baseline = last_input_tick();
     // Still our last round's input: the person's own is older.
     let person = if baseline == OWN_INPUT.load(Ordering::SeqCst) { PERSON_INPUT.load(Ordering::SeqCst) } else { baseline };
@@ -217,14 +228,18 @@ pub fn nudge_held(windows: &[isize], longer: &[isize], keep_going: &dyn Fn() -> 
     let mut round = window_loan::borrow_round(windows, How::NUDGE);
     // Each window's outcome for error.log, by process id.
     let mut outcomes: Vec<String> = Vec::new();
-    for &h in windows {
+    for (at, &h) in windows.iter().enumerate() {
         if !keep_going() || last_input_tick() != baseline {
             outcomes.push(if keep_going() { "stopped: a person is back".into() } else { "stopped: turned off".into() });
+            untried.extend_from_slice(&windows[at..]);
             break; // turned off, or a person is back: hand the PC over right away
         }
         // Touching a hung window could only make Bloxkeep wait.
         if !is_window(h) || is_hung(h) {
             outcomes.push(format!("{} skipped ({})", pid_of(h), if is_window(h) { "not responding" } else { "gone" }));
+            if is_window(h) {
+                hung.push(h);
+            }
             continue;
         }
         // Unseen and click-through first, so neither its coming to the front nor a click at that moment shows.
@@ -291,7 +306,7 @@ pub fn nudge_held(windows: &[isize], longer: &[isize], keep_going: &dyn Fn() -> 
     if !outcomes.is_empty() {
         log::note(&format!("Anti-AFK: nudged {} of {} Roblox window(s): {}.", reached.len(), windows.len(), outcomes.join("; ")));
     }
-    reached
+    Nudged { reached, untried, hung }
 }
 
 /// Windows may refuse to hand the keyboard back (a click landed meanwhile): made topmost for an instant, your

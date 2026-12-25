@@ -178,19 +178,19 @@ pub async fn run(c: &mut Checks, dir: &str) {
     let own_hold = || Fail::User(crate::core::l::t(UPDATE_HOLD_TEXT));
     let held = |r: &Res<String>| matches!(r, Err(ex) if is_update_hold(ex));
     app.own_builds.asked_at.set(Some(Stamp::utc_now()));
-    let none = app.instead_of_hold(a, own_hold(), &Cancel::new()).await;
+    let none = app.instead_of_hold(a, own_hold(), false, &Cancel::new()).await;
     c.check("held for Roblox's update, Bloxkeep's builds end as they start here: still held", held(&none), &none);
     app.own_build_opened();
     app.own_builds.asked_at.set(Some(Stamp::utc_now()));
-    let instead = app.instead_of_hold(a, own_hold(), &Cancel::new()).await;
+    let instead = app.instead_of_hold(a, own_hold(), false, &Cancel::new()).await;
     c.check("…else opened on Bloxkeep's build, not refused", instead.as_ref().is_ok_and(|p| p.contains(NEXT)), &instead);
     let launcher = Fail::User(crate::core::l::f(
         "{0} would update Roblox as this window opens, and that closes every Roblox window open. Close the other Roblox windows first, or use Close, update, reopen under Settings › Roblox version.",
         &[&"Bloxstrap"],
     ));
-    let launchers = app.instead_of_hold(a, launcher, &Cancel::new()).await;
+    let launchers = app.instead_of_hold(a, launcher, false, &Cancel::new()).await;
     c.check("…a launcher's own Roblox: still the launcher's, held", held(&launchers), &launchers);
-    let other = app.instead_of_hold(a, Fail::User("Another reason.".into()), &Cancel::new()).await;
+    let other = app.instead_of_hold(a, Fail::User("Another reason.".into()), false, &Cancel::new()).await;
     c.check("…and any other reason stays that reason", matches!(&other, Err(Fail::User(m)) if m == "Another reason."), &other);
 
     // What is held at all, by the Roblox the option starts. (The stand-in files read as build 0.0.0.0.)

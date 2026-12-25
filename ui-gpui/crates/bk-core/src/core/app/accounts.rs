@@ -210,9 +210,21 @@ impl App {
                 let app = app.clone();
                 let added = added.clone();
                 Box::pin(async move {
-                    let c = cookie.clone();
-                    let user = rt::blocking(move || roblox_api::get_authenticated_user(&c, realm::GLOBAL, &Cancel::new()))
-                        .await?
+                    // (Asked again when the web fails a moment: the person has just typed this sign-in, and its browser
+                    // goes away with a failure.)
+                    let mut tries_left = 3;
+                    let found = loop {
+                        let c = cookie.clone();
+                        match rt::blocking(move || roblox_api::get_authenticated_user(&c, realm::GLOBAL, &Cancel::new())).await {
+                            Err(ex) if tries_left > 0 && roblox_api::is_expected_error(&ex) => {
+                                tries_left -= 1;
+                                log::note(&format!("Sign-in window: Roblox didn't say whose sign-in it is ({}); asked again.", App::log_kind_of(&ex)));
+                                rt::sleep(Duration::from_secs(3)).await;
+                            }
+                            other => break other,
+                        }
+                    };
+                    let user = found?
                         .ok_or_else(|| Fail::user(l::t("Roblox didn't accept that sign-in. Please try again.")))?;
                     let result = app.add_or_merge(Account {
                         cookie,
@@ -1187,7 +1199,7 @@ impl App {
         })?;
         for id in &set {
             self.controller.running.borrow_mut().shift_remove(id);
-            self.controller.rejoins_in_a_row.borrow_mut().remove(id);
+            self.cancel_comeback(*id);
             self.close_desk.forget_account(*id);
             self.controller.offline_strikes.borrow_mut().remove(id);
             self.end_play(*id, None, Stamp::utc_now()); // its stay ends now, not at the next lock
@@ -1197,7 +1209,6 @@ impl App {
         self.launching.late.borrow_mut().retain(|l| !set.contains(&l.account_id));
         self.launching.handed_over.borrow_mut().retain(|(l, _)| !set.contains(&l.account_id));
         self.controller.close_when_claimed.borrow_mut().retain(|l| !set.contains(&l.0.account_id));
-        self.controller.rejoin_queue.borrow_mut().retain(|r| !set.contains(&r.account_id));
         log::note(&format!("Accounts: {removed} of {} account(s) deleted.", set.len()));
         self.persist();
         self.push_state();

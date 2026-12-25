@@ -301,14 +301,16 @@ impl App {
             "tracking": crate::game_stats::tracking_now(),
         });
         let outcome: Res<()> = async {
-            let (status, text) = rt::blocking(move || post_online(&body)).await?;
-            if !(200..300).contains(&status) {
+            let answered = rt::blocking(move || post_online(&body)).await;
+            if !answered.as_ref().is_ok_and(|(status, _)| (200..300).contains(status)) {
+                // Not taken in (refused, or no network): the drops go with the next one.
                 {
                     let mut waiting = self.online.online_drops.borrow_mut();
                     let room = ONLINE_DROPS_MAX.saturating_sub(waiting.len());
                     let back: Vec<OnlineDrop> = drops.iter().take(room).copied().collect();
                     waiting.splice(0..0, back);
                 }
+                let (status, _) = answered?;
                 if !self.online.online_failing.get() {
                     log::note(&format!("Online count: the bot answered HTTP {status}; tried again sooner, then less and less often."));
                 }
@@ -316,6 +318,7 @@ impl App {
                 self.retry_online();
                 return Ok(());
             }
+            let (_, text) = answered?;
             // Turned off while this was on its way: the goodbye went before it, so it goes again.
             if prefs::lock().online_id.as_deref() != Some(id.as_str()) {
                 let _ = say_offline(id.clone());

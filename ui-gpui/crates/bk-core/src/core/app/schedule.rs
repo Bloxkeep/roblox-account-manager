@@ -686,8 +686,7 @@ impl App {
             .filter(|id| {
                 self.controller.running.borrow().contains_key(*id)
                     || self.controller.pending.borrow().iter().chain(self.launching.late.borrow().iter()).any(|p| p.account_id == **id)
-                    || self.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == **id)
-                    || self.rejoin.rejoin_in_flight.borrow().as_ref().is_some_and(|r| r.account_id == **id)
+                    || self.coming_back(**id)
             })
             .copied()
             .collect();

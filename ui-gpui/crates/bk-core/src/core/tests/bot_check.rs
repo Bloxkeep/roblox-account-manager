@@ -212,13 +212,10 @@ pub async fn run(c: &mut Checks, _dir: &str) {
         app.rejoin.check_waits.borrow_mut().insert(
             id,
             CheckWait {
-                target: GameTarget::new(PLACE, None, None, None),
-                preset_id: None,
-                since: Stamp::utc_now(),
                 asked: Some(JoinCheck { answer: Rc::new(RefCell::new(Some(None))), at: Stamp::utc_now() }),
                 solving,
                 auto_tried: true,
-                told: None,
+                ..CheckWait::new(GameTarget::new(PLACE, None, None, None), None, false, Stamp::utc_now())
             },
         );
     };

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::App;
 use super::accounts::BootProgress;
+use super::rejoin::{CHECK_GIVE_UP, CheckWait};
 use super::controller::{PENDING_TIMEOUT, PendingLaunch, REJOIN_DELAY, RejoinRequest, WAITING_REJOIN_KEPT, error_text};
 use super::launching::LATE_TIMEOUT;
 use super::persist::is_io_error;
@@ -222,13 +223,25 @@ impl App {
         let Some(vault) = self.vault_ref() else { return false };
         let now = Stamp::utc_now();
         let ended_here = self.state.ended_here.borrow().clone();
-        let waiting: Vec<WaitingRejoin> = self
+        // (One being opened now has no window yet: it comes back too.)
+        let under_way = self.rejoin.rejoin_in_flight.borrow().clone();
+        let mut waiting: Vec<WaitingRejoin> = self
             .controller
             .rejoin_queue
             .borrow()
             .iter()
-            .map(|r| WaitingRejoin { account_id: r.account_id, target: Some(r.target.clone()), due: r.due, preset_id: r.preset_id, restart: r.restart })
+            .chain(under_way.as_deref())
+            .map(|r| WaitingRejoin { account_id: r.account_id, target: Some(r.target.clone()), due: r.due, preset_id: r.preset_id, restart: r.restart, check: false })
             .collect();
+        let mut held: Vec<WaitingRejoin> = self
+            .rejoin
+            .check_waits
+            .borrow()
+            .iter()
+            .map(|(id, w)| WaitingRejoin { account_id: *id, target: Some(w.target.clone()), due: w.since, preset_id: w.preset_id, restart: w.restart, check: true })
+            .collect();
+        held.sort_by_key(|w| w.due);
+        waiting.extend(held);
         let running: Vec<OpenSession> = self
             .controller
             .running
@@ -255,7 +268,7 @@ impl App {
         if ended_changed {
             d.ended_sessions = ended;
         }
-        if !d.waiting_rejoins.iter().map(|w| (w.account_id, w.due)).eq(waiting.iter().map(|w| (w.account_id, w.due))) {
+        if !d.waiting_rejoins.iter().map(|w| (w.account_id, w.due, w.check)).eq(waiting.iter().map(|w| (w.account_id, w.due, w.check))) {
             d.waiting_rejoins = waiting;
             ended_changed = true;
         }
@@ -273,23 +286,31 @@ impl App {
     /// Rejoins waiting when Bloxkeep restarted or locked: back on at their time (overdue ones shortly), unless the account
     /// is gone or open again. Not ones from long ago: Bloxkeep opened the next day must not start Roblox by itself.
     pub fn restore_waiting_rejoins(&self, vault: &Arc<Vault>, waiting: &[WaitingRejoin]) {
-        let before = self.controller.rejoin_queue.borrow().len();
+        let mut put_back = 0;
         for w in waiting {
             let Some(target) = &w.target else { continue };
             let now = Stamp::utc_now();
             let known = vault.data().accounts.iter().any(|a| a.id == w.account_id);
             let open = self.controller.running.borrow().contains_key(&w.account_id);
-            let queued = self.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == w.account_id);
-            if now.secs_since(w.due) < WAITING_REJOIN_KEPT.as_secs_f64() && known && !open && !queued {
+            if !known || open || self.coming_back(w.account_id) {
+                continue;
+            }
+            // Still held by Roblox's human check: its join is asked about again, as before.
+            if w.check {
+                if now.secs_since(w.due) < CHECK_GIVE_UP.as_secs_f64() {
+                    self.rejoin.check_waits.borrow_mut().insert(w.account_id, CheckWait::new(target.clone(), w.preset_id, w.restart, w.due));
+                    put_back += 1;
+                }
+            } else if now.secs_since(w.due) < WAITING_REJOIN_KEPT.as_secs_f64() {
                 let due = if w.due > now { w.due } else { now.plus_secs(REJOIN_DELAY.as_secs_f64()) };
                 let mut request = RejoinRequest::new(w.account_id, target.clone(), due);
                 request.preset_id = w.preset_id;
                 request.restart = w.restart;
                 self.controller.rejoin_queue.borrow_mut().push(request);
+                put_back += 1;
             }
         }
         if !waiting.is_empty() {
-            let put_back = self.controller.rejoin_queue.borrow().len() - before;
             log::note(&format!("Unlock: {put_back} of {} waiting rejoin(s) put back (the rest too old, gone or open).", waiting.len()));
         }
     }
@@ -398,7 +419,7 @@ impl App {
         self.controller.presence_reliable.borrow_mut().clear();
         self.controller.presence_loaded.set(false);
         *self.controller.boot.borrow_mut() = None;
-        self.controller.rejoin_queue.borrow_mut().clear();
+        self.cancel_all_comebacks();
         self.close_desk.stop_moving_all(); // their reopening was in that queue
         self.close_desk.held_closed.borrow_mut().clear(); // no launch of the vault's is under way any more
         // Close, update, reopen stops waiting: the windows it asked to close still close (their records stay), and with no

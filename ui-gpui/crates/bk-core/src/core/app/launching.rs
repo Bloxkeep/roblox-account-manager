@@ -370,8 +370,7 @@ impl App {
         if !multi_instance::blocked() || !roblox_processes::get_player_pids().is_empty() {
             return None;
         }
-        let said = l::t(HELD);
-        Some(if said == HELD && l::language() == "vi" { HELD_VI.into() } else { said })
+        Some(super::said(HELD, HELD_VI, &[]))
     }
 
     pub async fn launch(self: &Rc<Self>, ids: Vec<Guid>, app_only: bool, force: bool, place_input: String, job_id: String) -> Res<bk_base::reply::LaunchResult> {
@@ -1813,8 +1812,9 @@ impl App {
     /// kept on, when an old one is chosen to stay on), which has no updater and closes nothing. Still held (`hold`) when
     /// no such build can be had or those end as they start here, and when it is a launcher whose Roblox is too old to
     /// play beside the live one.
-    pub async fn instead_of_hold(self: &Rc<Self>, account_id: Guid, hold: Fail, ct: &Cancel) -> Res<String> {
-        if !is_own_update_hold(&hold) || !crate::core::roblox_builds::applies_to("roblox") {
+    /// `asked`: `own_client` was asked for this launch already and had none, so it isn't waited for a second time.
+    pub async fn instead_of_hold(self: &Rc<Self>, account_id: Guid, hold: Fail, asked: bool, ct: &Cancel) -> Res<String> {
+        if asked || !is_own_update_hold(&hold) || !crate::core::roblox_builds::applies_to("roblox") {
             return Err(hold);
         }
         let Some(client) = self.own_client(account_id, ct).await? else { return Err(hold) };
@@ -1863,7 +1863,8 @@ impl App {
         // Bloxkeep's own build of Roblox (roblox_builds): Roblox's live build for this PC, with no updater beside it. A new
         // Roblox build never closes the windows open, so nothing is held back or updated first: this window opens on the
         // new build, the ones open keep theirs.
-        let mut own_client = if crate::core::roblox_builds::applies_to(launch_via) { self.own_client(account.id, ct).await? } else { None };
+        let asked_own = crate::core::roblox_builds::applies_to(launch_via);
+        let mut own_client = if asked_own { self.own_client(account.id, ct).await? } else { None };
         // Those end as they start on this PC (own_build_quit): Roblox's own install, opened as the website opens it.
         let own_install = own_client.is_none() && crate::core::roblox_builds::meant_for(launch_via) && crate::core::roblox_builds::fails_here();
         let chosen_via = launch_via.to_string();
@@ -1897,7 +1898,7 @@ impl App {
             }
             match held {
                 Err(ex) => {
-                    own_client = Some(self.instead_of_hold(account.id, ex, ct).await?);
+                    own_client = Some(self.instead_of_hold(account.id, ex, asked_own, ct).await?);
                     None
                 }
                 Ok(kept) => kept,
@@ -1912,7 +1913,10 @@ impl App {
         // Roblox holding its joins for the human check: solved in Bloxkeep's window before Roblox opens, which then goes
         // straight in (bot_check.rs check_before_start).
         if let Some(t) = target.as_ref() {
-            self.check_before_start(account, t, ct).await?;
+            let comeback = rejoin.then_some((preset_id, restart));
+            if !self.check_before_start(account, t, comeback, ct).await? {
+                return Ok(()); // it comes back once Roblox lets it in (tend_check_waits)
+            }
         }
         let Some(now_account) = self.find_account(account.id) else { return Err(Fail::user(l::t("Account not found."))) };
         let account = &now_account;
@@ -2208,6 +2212,11 @@ impl App {
         ended
     }
 
+    /// Whether a window opened now would close one that is open: Multi-Roblox off, or not holding Roblox's name.
+    pub fn would_close_open_one(&self, players: &[i32]) -> bool {
+        !multi_instance::armed() && roblox_processes::visible_windows(players).values().any(|w| !w.is_empty())
+    }
+
     /// Multi-Roblox takes Roblox's name when it is on and not holding it yet, and no Roblox runs to hold it instead.
     pub fn arm_multi_if_free(&self, players: &[i32]) {
         let on = vault_now(self).is_some() && self.vault(|d| d.settings.multi_instance).unwrap_or(false);
@@ -2257,13 +2266,9 @@ impl App {
             if matches!(cause, Cause::User | Cause::Stop) {
                 self.close_desk.hold_closed(id);
             }
-            let queued = self.controller.rejoin_queue.borrow().len();
-            self.controller.rejoin_queue.borrow_mut().retain(|r| r.account_id != id);
-            let removed = queued.saturating_sub(self.controller.rejoin_queue.borrow().len());
-            self.controller.rejoins_in_a_row.borrow_mut().remove(&id); // closed by the person: a client opened later counts its drops from one
-            // A rejoin under way (looking for its player, getting its ticket, waiting for Roblox's update): called off.
-            let interrupted = self.cancel_rejoin_under_way(id);
-            if interrupted {
+            // Its comeback, in line, under way (looking for its player, getting its ticket) or waiting on Roblox's check: called off.
+            let called_off = self.cancel_comeback(id);
+            if called_off.under_way || called_off.waiting {
                 closed += 1;
                 self.push_state();
             }
@@ -2273,7 +2278,7 @@ impl App {
             theirs.extend(self.launching.late.borrow().iter().filter(|p| p.account_id == id).cloned());
             let running = run_of(self, id);
             log::note_file(&format!(
-                "Close requested: account {} pid={} force={force} pending={} queued-removed={removed} rejoin-interrupted={interrupted}",
+                "Close requested: account {} pid={} force={force} pending={} {called_off}",
                 short(id), running.as_ref().map(|r| r.0.to_string()).unwrap_or_else(|| "none".into()), theirs.len()
             ));
             for launch in theirs {
@@ -2306,19 +2311,15 @@ impl App {
     #[track_caller]
     pub fn close_all(&self, force: bool) -> Value {
         log::note_file(&format!(
-            "Close all requested: force={force} queued={} launching={} rejoining={}",
-            self.controller.rejoin_queue.borrow().len(), self.controller.launch_cts.borrow().is_some(), self.controller.rejoin_cts.borrow().is_some()
+            "Close all requested: force={force} queued={} waiting-for-check={} launching={} rejoining={}",
+            self.controller.rejoin_queue.borrow().len(), self.rejoin.check_waits.borrow().len(), self.controller.launch_cts.borrow().is_some(), self.controller.rejoin_cts.borrow().is_some()
         ));
         // Also what is still opening: the launch in progress and a rejoin getting its ticket.
-        let (launch, rejoin) = (self.controller.launch_cts.borrow().clone(), self.controller.rejoin_cts.borrow().clone());
+        let launch = self.controller.launch_cts.borrow().clone();
         if let Some(c) = launch {
             c.cancel();
         }
-        if let Some(c) = rejoin {
-            c.cancel();
-        }
-        self.controller.rejoin_queue.borrow_mut().clear();
-        self.controller.rejoins_in_a_row.borrow_mut().clear();
+        self.cancel_all_comebacks();
         self.launching.handed_over.borrow_mut().clear();
         // Clients still opening would show up later, untracked: closed as soon as they appear instead.
         if pending_count(self) > 0 {
@@ -2364,14 +2365,9 @@ impl App {
         let screens = win_kit::all_screens();
         let owner = self.controller.owner.get();
         let owner_in_view = owner != 0 && window_shown(owner);
-        // No monitor picked (after a launch): the one Bloxkeep is on, else, while it's in the tray, the one the mouse is on.
-        let screen = if monitor >= 0 && (monitor as usize) < screens.len() {
-            screens[monitor as usize].clone()
-        } else if at_mouse || !owner_in_view {
-            let (x, y) = cursor_position();
-            win_kit::screen_from_rect(Rect::new(x, y, 1, 1))
-        } else {
-            win_kit::screen_from_handle(owner)
+        let screen = match usize::try_from(monitor).ok().and_then(|m| screens.get(m)) {
+            Some(picked) => picked.clone(),
+            None => self.screen_to_arrange_on(at_mouse),
         };
         // Clicked: the windows come over every other app, the last one taking the keyboard (after a launch they come over
         // too, but the keyboard stays: the person may be typing elsewhere).
@@ -2405,7 +2401,26 @@ impl App {
             laid.note,
             laid.placed
         ));
+        // Clicked with every window hidden (a hidden one takes no tile): "no Roblox windows" would be wrong.
+        if laid.done == 0 && laid.windows > 0 && !auto && !at_mouse {
+            return Err(Fail::User(super::said(
+                "Every Roblox window is hidden. Show them first, then arrange.",
+                "Mọi cửa sổ Roblox đang ẩn. Hãy hiện lại rồi xếp.",
+                &[],
+            )));
+        }
         Ok(json!(laid.done))
+    }
+
+    /// No monitor picked: the one Bloxkeep is on, else, while it's in the tray, the one the mouse is on.
+    fn screen_to_arrange_on(&self, at_mouse: bool) -> win_kit::Screen {
+        let owner = self.controller.owner.get();
+        if at_mouse || owner == 0 || !window_shown(owner) {
+            let (x, y) = cursor_position();
+            win_kit::screen_from_rect(Rect::new(x, y, 1, 1))
+        } else {
+            win_kit::screen_from_handle(owner)
+        }
     }
 
     /// Who takes which tile on `area`, read once the input turn is the Arrange's: the accounts' windows by name, then any
@@ -2477,6 +2492,9 @@ impl App {
                 }
             }
         });
+        // One monitor for the whole launch: picked again for each window, the tiles moved to whichever the mouse was on.
+        let picked = self.screen_to_arrange_on(false);
+        let monitor = win_kit::all_screens().iter().position(|s| *s == picked).map_or(-1, |i| i as i32);
         let mut tiled: HashSet<i32> = HashSet::new();
         let mut deadline: Option<Stamp> = None;
         while !self.controller.disposed.get() && (pending_count(&self) > 0 || self.controller.launch_cts.borrow().is_some()) {
@@ -2491,7 +2509,7 @@ impl App {
             if !mine(&self) && self.controller.tile_plan.borrow().is_some() {
                 return;
             }
-            if mine(&self) && vault_now(&self).is_some() && self.tile_joined(since, &mut tiled).await {
+            if mine(&self) && vault_now(&self).is_some() && self.tile_joined(since, monitor, &mut tiled).await {
                 continue;
             }
             rt::sleep(Duration::from_millis(500)).await;
@@ -2537,7 +2555,7 @@ impl App {
             if self.still_joining(since) { ", some still joining" } else { "" }
         ));
         if tiles >= 2 {
-            crate::core::log::background("arrange windows", self.arrange_windows(-1, true, false).await);
+            crate::core::log::background("arrange windows", self.arrange_windows(monitor, true, false).await);
         }
     }
 
@@ -2566,7 +2584,7 @@ impl App {
     /// Tiles the windows of the launch started at `since` that joined their game `TILE_SETTLE` ago or more and weren't
     /// tiled yet (into `tiled`); every window takes its tile from the plan, so those already in theirs stay. True when
     /// it arranged.
-    async fn tile_joined(self: &Rc<Self>, since: Stamp, tiled: &mut HashSet<i32>) -> bool {
+    async fn tile_joined(self: &Rc<Self>, since: Stamp, monitor: i32, tiled: &mut HashSet<i32>) -> bool {
         let mut skip = self.afk_clients();
         skip.extend(self.main_pids());
         let now = Stamp::utc_now();
@@ -2581,7 +2599,7 @@ impl App {
         }
         tiled.extend(joined.iter().copied());
         log::note(&format!("Arrange as they join: window(s) {} in their game, each to its tile.", joined.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ")));
-        let _ = self.arrange_windows(-1, true, false).await;
+        let _ = self.arrange_windows(monitor, true, false).await;
         true
     }
 
@@ -2649,7 +2667,7 @@ impl App {
             || (target.follow.is_none() && self.game_ban_of(account, Some(target.place_id)).is_some())
             || is_running(self, account.id)
             || self.controller.pending.borrow().iter().any(|p| p.account_id == account.id)
-            || self.controller.rejoin_queue.borrow().iter().any(|r| r.account_id == account.id)
+            || self.rejoin_pending(account.id)
         {
             return false;
         }

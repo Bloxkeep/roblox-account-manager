@@ -168,6 +168,9 @@ fn panel_option(o: &MacroOption) -> bk_base::events::PanelOption {
     }
 }
 
+/// A macro started where every account is busy with another one: nothing was queued.
+pub(super) const BUSY_WITH_ANOTHER: &str = "Another macro is running on these accounts. Stop it first.";
+
 /// A run's reason as the panel says it (the page has its own wording for these).
 fn reason_text(reason: Option<&str>) -> String {
     l::t(match reason {
@@ -195,7 +198,8 @@ fn fail_text(reason: Option<&str>) -> String {
         Some("windowGone") => l::t("the window closed"),
         Some("maxTime") => l::t("it ran its longest time"),
         Some("stuck") => l::t("it got stuck"),
-        _ => reason_text(reason),
+        Some("elevated") => l::t("This Roblox runs as administrator, so Bloxkeep can't record or play into it."),
+        _ => super::said("it ran into an error", "macro gặp lỗi", &[]),
     }
 }
 
@@ -554,7 +558,9 @@ impl App {
             return Ok(());
         }
         self.panels.last_run.borrow_mut().remove(&id);
-        self.queue_macro(&m, &accounts)?;
+        if self.queue_macro(&m, &accounts)? == 0 {
+            self.panel_error(id, None, &l::t(BUSY_WITH_ANOTHER));
+        }
         self.refresh_panel(id);
         Ok(())
     }

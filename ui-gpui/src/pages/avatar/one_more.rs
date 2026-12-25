@@ -33,9 +33,9 @@ pub fn settle(r: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
     r.avatar.add_box = Some(e);
 }
 
-/// What the account owns that can be worn, asked once (a name typed in the box).
+/// What the account owns that can be worn, asked once (a name typed in the box); again at the next key after a failure.
 pub(super) fn want_owned(r: &mut Root, cx: &mut Context<Root>) {
-    if r.avatar.add_owned.is_some() || r.avatar.add_loading {
+    if matches!(r.avatar.add_owned, Some(Ok(_))) || r.avatar.add_loading {
         return;
     }
     let Some((_, user, cookie)) = friends::signed(r).filter(|(_, u, c)| !c.is_empty() && *u == r.avatar.of) else { return };

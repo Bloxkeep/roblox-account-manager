@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use super::{
     App,
-    launching::{require_vault, run_of, same_vault},
+    launching::{require_vault, run_of, same_vault, short},
+    rejoin::{CheckWait, JoinCheck},
 };
 use crate::core::{
     base::{Cancel, Fail, Guid, Res, Stamp},
@@ -298,7 +299,18 @@ impl App {
         if !self.auto_turn(id) {
             return false;
         }
-        log::note("Bot check: a rejoin waiting on it opened it by itself (Auto-solve captcha).");
+        self.open_waiting_check(id, target, "Auto-solve captcha");
+        true
+    }
+
+    /// The check of a rejoin that met it before its window opened, shown once in Bloxkeep's window as it always was,
+    /// while the other rejoins go on; the person is told. (Auto-solve captcha off.)
+    pub fn show_waiting_check(self: &Rc<Self>, id: Guid, target: crate::core::game_target::GameTarget) {
+        self.open_waiting_check(id, target, "met before its window opened, shown for the person");
+    }
+
+    fn open_waiting_check(self: &Rc<Self>, id: Guid, target: crate::core::game_target::GameTarget, why: &str) {
+        log::note(&format!("Bot check: a rejoin waiting on it opened it by itself ({why})."));
         let app = self.clone();
         rt::spawn(async move {
             let passed = match app.answer_waiting_check(id, &target, false).await {
@@ -316,7 +328,6 @@ impl App {
                 }
             }
         });
-        true
     }
 
     /// The "Bot check" of an account whose window is gone while its rejoin waits on the check: shown in Bloxkeep's window
@@ -345,13 +356,22 @@ impl App {
     /// reaches the window held on that page, which then had to be closed and opened again. Solved first in Bloxkeep's
     /// window, Roblox opens and goes straight in (a window opened right after a solve went in unasked, 2026-12-16).
     /// A join that couldn't be asked opens as before. Err: the check's window closed unsolved, or Roblox still refused.
-    pub async fn check_before_start(self: &Rc<Self>, account: &Account, target: &crate::core::game_target::GameTarget, ct: &Cancel) -> Res<()> {
+    /// `comeback`: a rejoin (its preset, and whether it is a restart). It isn't held here for the check, which would
+    /// keep every other account's rejoin waiting for as long as nobody solves it: it goes to `check_waits`, and
+    /// Ok(false) says so.
+    pub async fn check_before_start(
+        self: &Rc<Self>,
+        account: &Account,
+        target: &crate::core::game_target::GameTarget,
+        comeback: Option<(Option<Guid>, bool)>,
+        ct: &Cancel,
+    ) -> Res<bool> {
         // Where Roblox's check page loads, and through which addresses: known before Roblox starts (roblox_launcher.rs
         // gives them to its window), asked now the first time.
         rt::blocking(crate::core::roblox_site::settled).await;
         if target.place_id <= 0 {
             self.steps_checked(account.id, "unasked");
-            return Ok(());
+            return Ok(true);
         }
         self.steps_check_asked(account.id);
         let asked = self.ask_join_once(account, target, ct).await;
@@ -361,19 +381,33 @@ impl App {
             Err(ex) => {
                 log::note(&format!("Roblox start: account's join couldn't be asked ahead ({ex}); its window opens as it is."));
                 self.steps_checked(account.id, "unasked");
-                return Ok(());
+                return Ok(true);
             }
         };
         let Some(challenge) = first.challenge.as_ref() else {
             self.steps_checked(account.id, "none");
-            return Ok(());
+            return Ok(true);
         };
         self.steps_check_says(account.id, "asked");
+        if let Some((preset, restart)) = comeback {
+            log::note(&format!(
+                "Rejoin: account {} met Roblox's human check (type '{}') before its window opened; it waits, the other rejoins go on.",
+                short(account.id),
+                challenge.r#type
+            ));
+            let now = Stamp::utc_now();
+            let mut wait = CheckWait::new(target.clone(), preset, restart, now);
+            wait.asked = Some(JoinCheck { answer: Rc::new(RefCell::new(Some(Some(first)))), at: now });
+            wait.show = true;
+            self.rejoin.check_waits.borrow_mut().insert(account.id, wait);
+            self.steps_checked(account.id, "yours");
+            return Ok(false);
+        }
         let auto = self.vault(|d| d.settings.auto_solve_captcha).unwrap_or(false);
         // (Past the hourly limit of checks opened by themselves: the window opens held, as before, and waits for the person.)
         if auto && !self.auto_turn(account.id) {
             self.steps_checked(account.id, "yours");
-            return Ok(());
+            return Ok(true);
         }
         log::note(&format!(
             "Roblox start: Roblox holds the join for its human check (type '{}'); solved in Bloxkeep's window before Roblox opens.",
@@ -385,7 +419,7 @@ impl App {
         }
         log::note("Roblox start: the check passed; Roblox opens.");
         self.steps_checked(account.id, "solved");
-        Ok(())
+        Ok(true)
     }
 
     async fn answer_waiting_check(self: &Rc<Self>, id: Guid, target: &crate::core::game_target::GameTarget, by_hand: bool) -> Res<bool> {

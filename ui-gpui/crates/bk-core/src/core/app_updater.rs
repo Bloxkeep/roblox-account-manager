@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use velopack::sources::{AutoSource, UpdateSource};
 use velopack::{UpdateCheck, UpdateManager, VelopackAsset};
@@ -681,7 +682,7 @@ impl UpdateSource for GithubSource {
         let Some(address) = address else {
             return Err(velopack::Error::Generic(format!("Could not find asset called '{}' in GitHub Release.", asset.FileName)));
         };
-        velopack::download::download_url_to_file(&address, local_file, move |p| {
+        download(&address, std::path::Path::new(local_file), STALLED, move |p| {
             if let Some(sender) = &progress_sender {
                 let _ = sender.send(p);
             }
@@ -691,6 +692,39 @@ impl UpdateSource for GithubSource {
     fn clone_boxed(&self) -> Box<dyn UpdateSource> {
         Box::new(self.clone())
     }
+}
+
+/// A download that brings nothing for this long has died (the PC slept, the network changed): it fails, and the next check
+/// starts it again. Velopack's own waits for ever, and the update stayed "downloading" until Bloxkeep was restarted.
+const STALLED: Duration = Duration::from_secs(60);
+
+/// `address` into `file`, its progress told in steps of 5 %.
+fn download(address: &str, file: &std::path::Path, stalled: Duration, mut progress: impl FnMut(i16)) -> Result<(), velopack::Error> {
+    use std::io::{Read, Write};
+    let http = crate::net::builder().timeout_connect(Duration::from_secs(30)).timeout_read(stalled).build();
+    let answer = http.get(address).call().map_err(|e| velopack::Error::Generic(e.to_string()))?;
+    let total = answer.header("Content-Length").and_then(|n| n.parse::<u64>().ok()).filter(|n| *n > 0);
+    let mut out = std::fs::File::create(file)?;
+    let mut from = answer.into_reader();
+    let mut buffer = vec![0; 256 * 1024];
+    let (mut done, mut told) = (0u64, 0i16);
+    loop {
+        let read = from.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        out.write_all(&buffer[..read])?;
+        done += read as u64;
+        let now = total.map_or(0, |t| (done as f64 / t as f64 * 20.0).floor().min(20.0) as i16 * 5);
+        if now > told {
+            told = now;
+            progress(told);
+        }
+    }
+    if let Some(total) = total.filter(|t| *t != done) {
+        return Err(velopack::Error::Generic(format!("the download ended at {done} of {total} bytes")));
+    }
+    Ok(())
 }
 
 /// An error's words (lower case) saying Windows refused a file because its antivirus flagged it: ERROR_VIRUS_INFECTED
