@@ -146,6 +146,7 @@ pub(super) fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -
     let one = (ids.len() == 1).then(|| picked.iter().find(|a| !foreign(a)).cloned()).flatten();
     let all_main = !ids.is_empty() && picked.iter().filter(|a| !foreign(a)).all(|a| a.is_main);
     let any_hidden = picked.iter().any(hidden);
+    let any_shown = picked.iter().any(|a| !foreign(a) && is_local(a) && !hidden(a));
     let row = |key: &'static str, icon_name: &'static str, label: String, danger: bool| {
         menu_row(key)
             .gap(px(10.))
@@ -241,17 +242,27 @@ pub(super) fn more(root: &Root, picked: &[AccountDto], cx: &mut Context<Root>) -
         })));
     }
     if !local.is_empty() {
-        let (ids, ids2) = (local.clone(), local.clone());
+        let (ids, ids2, ids3) = (local.clone(), local.clone(), local.clone());
         menu = menu
             .child(line())
-            .child(row("am-hide", if any_hidden { "eye" } else { "eyeOff" }, root.tr(if any_hidden { "m.showWindow" } else { "m.hideWindow" }), false).on_click(cx.listener(move |r, _, _, cx| {
-                r.acc_menu = false;
-                r.send(if any_hidden { Cmd::ShowWindows { ids: ids.clone() } } else { Cmd::HideWindows { ids: ids.clone() } });
-                cx.notify();
-            })))
+            // (Some hidden and some not: each way has its own line.)
+            .when(any_shown, |d| {
+                d.child(row("am-hide", "eyeOff", root.tr("m.hideWindow"), false).on_click(cx.listener(move |r, _, _, cx| {
+                    r.acc_menu = false;
+                    r.send(Cmd::HideWindows { ids: ids.clone() });
+                    cx.notify();
+                })))
+            })
+            .when(any_hidden, |d| {
+                d.child(row("am-show", "eye", root.tr("m.showWindow"), false).on_click(cx.listener(move |r, _, _, cx| {
+                    r.acc_menu = false;
+                    r.send(Cmd::ShowWindows { ids: ids3.clone() });
+                    cx.notify();
+                })))
+            })
             .child(row("am-switch", "shuffle", root.tr("m.switchServer"), false).on_click(cx.listener(move |r, _, _, cx| {
                 r.acc_menu = false;
-                r.send(Cmd::SwitchServer { ids: ids2.iter().map(|x| x.to_string()).collect() });
+                r.ask_typed::<()>(Cmd::SwitchServer { ids: ids2.iter().map(|x| x.to_string()).collect() }, cx, |_, _| {});
                 cx.notify();
             })));
     }

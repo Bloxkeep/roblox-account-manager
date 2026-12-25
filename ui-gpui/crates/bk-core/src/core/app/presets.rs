@@ -520,20 +520,24 @@ impl App {
         Ok(Value::Null)
     }
 
-    /// The page's command: the same run, typed for the dispatcher (the schedule calls `start_preset`).
-    pub async fn run_preset(self: &Rc<Self>, id: Guid, force: bool) -> Res<bk_base::reply::LaunchResult> {
-        let result = self.start_preset(id, force).await?;
-        Ok(result)
+    /// The page's command. `only`: these of its accounts (Try again on one that didn't get in), as the preset opens them;
+    /// none given, all of them.
+    pub async fn run_preset(self: &Rc<Self>, id: Guid, only: &[Guid], force: bool) -> Res<bk_base::reply::LaunchResult> {
+        self.start_preset_for(id, only, force).await
     }
 
     /// Opens the preset's remaining accounts in order through the dock's Play launch (same waits, warnings, Stop, progress).
     pub async fn start_preset(self: &Rc<Self>, id: Guid, force: bool) -> Res<LaunchResult> {
+        self.start_preset_for(id, &[], force).await
+    }
+
+    async fn start_preset_for(self: &Rc<Self>, id: Guid, only: &[Guid], force: bool) -> Res<LaunchResult> {
         let vault = self.held_vault().ok_or_else(|| Fail::user(l::t("Bloxkeep is locked.")))?;
         let (preset, launch_delay) = self.vault(|d| (d.settings.presets.iter().find(|p| p.id == id).cloned(), d.settings.launch_delay_seconds))?;
         let preset = preset.ok_or_else(|| Fail::user(l::t("Preset not found.")))?;
         let mut distinct: Vec<Guid> = Vec::new();
         for a in &preset.account_ids {
-            if !distinct.contains(a) {
+            if !distinct.contains(a) && (only.is_empty() || only.contains(a)) {
                 distinct.push(*a);
             }
         }

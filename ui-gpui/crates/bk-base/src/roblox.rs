@@ -2448,6 +2448,8 @@ pub struct Avatar {
     pub rig: String,
     pub items: Vec<Item>,
     pub outfits: Vec<Outfit>,
+    /// Why the outfits couldn't be read (they aren't none then).
+    pub outfits_failed: Option<String>,
     /// The body: its sizes (SCALES' order), the head's colour (hex), and from Roblox's avatar rules the least and most
     /// each size may be and the skin colours offered.
     pub scales: [f64; 5],
@@ -3047,15 +3049,19 @@ pub fn avatar(user: i64) -> Result<Avatar, String> {
     // The rest doesn't wait for each other: the outfits (then their pictures), the big picture, the wheel (then its
     // pictures; an extra, the avatar shows without it), the pictures of what is worn, and the rules (extras too:
     // without them the body shows, with nothing to pick).
-    let ((outfits, pic), ((emotes, got), rules)) = both(
+    let (((outfits, outfits_failed), pic), ((emotes, got), rules)) = both(
         || {
             both(
                 || {
-                    let mut outfits: Vec<Outfit> = get(&format!("https://avatar.roblox.com/v2/avatar/users/{user}/outfits?page=1&itemsPerPage=50&isEditable=true"), None)
-                        .ok()
-                        .and_then(|d| d.get("data").and_then(Value::as_array).cloned())
-                        .unwrap_or_default()
-                        .iter()
+                    let (answer, failed) = match get(&format!("https://avatar.roblox.com/v2/avatar/users/{user}/outfits?page=1&itemsPerPage=50&isEditable=true"), None) {
+                        Ok(d) => (d, None),
+                        Err(why) => (Value::Null, Some(why)),
+                    };
+                    let mut outfits: Vec<Outfit> = answer
+                        .get("data")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
                         .filter(|v| int(v, "id") > 0)
                         .map(|v| Outfit { id: int(v, "id"), name: text(v, "name"), pic: String::new() })
                         .collect();
@@ -3064,7 +3070,7 @@ pub fn avatar(user: i64) -> Result<Avatar, String> {
                     for o in &mut outfits {
                         o.pic = got.get(&o.id).cloned().unwrap_or_default();
                     }
-                    outfits
+                    (outfits, failed)
                 },
                 // (Asked afresh each time: this is read again after every change to the avatar.)
                 || thumbs_from("users/avatar?size=420x420&userIds=", &[user], false).remove(&user).unwrap_or_default(),
@@ -3112,7 +3118,7 @@ pub fn avatar(user: i64) -> Result<Avatar, String> {
         .collect();
     let (looks, now) = keep_look(user, &model, &pic);
     let fits = fit_rules(&rules);
-    Ok(Avatar { pic, rig: text(&model, "playerAvatarType"), items, outfits, scales, colour, body, ranges, palette, looks, now, emotes, fits })
+    Ok(Avatar { pic, rig: text(&model, "playerAvatarType"), items, outfits, outfits_failed, scales, colour, body, ranges, palette, looks, now, emotes, fits })
 }
 
 /// Roblox's answer to a list of things to wear: refused when it says so, or names any it would not put on.
@@ -5616,6 +5622,8 @@ pub enum NoticeStep {
     Join(i64),
     Content(Value),
     State(String),
+    /// Roblox refused, or couldn't be reached, and the notification has no words of its own for that.
+    Failed(String),
 }
 
 fn notice_actions(v: Option<&Value>) -> Vec<NoticeAction> {
@@ -5750,15 +5758,19 @@ pub fn notice_act(cookie: &str, id: &str, sender: i64, actions: &[NoticeAction])
                         }
                         true
                     }
-                    Err(_) => {
-                        if !a.fallback.is_empty() {
-                            out.push(NoticeStep::State(a.fallback.clone()));
-                        }
+                    Err(why) => {
+                        out.push(if a.fallback.is_empty() { NoticeStep::Failed(why) } else { NoticeStep::State(a.fallback.clone()) });
                         false
                     }
                 }
             }
-            "clientTrigger" if a.path == "TrustedFriendsAcceptModal" && sender > 0 => trusted_act(cookie, sender, "accept-trusted-friend-request").is_ok(),
+            "clientTrigger" if a.path == "TrustedFriendsAcceptModal" && sender > 0 => match trusted_act(cookie, sender, "accept-trusted-friend-request") {
+                Ok(()) => true,
+                Err(why) => {
+                    out.push(NoticeStep::Failed(why));
+                    false
+                }
+            },
             "clientTrigger" => false,
             _ => true,
         };

@@ -432,8 +432,8 @@ pub struct Fly {
     resting: Option<f32>,
     /// Play was pressed and its launch hasn't started yet: when, and what was asked.
     asked: Option<(Instant, Cmd)>,
-    /// What the launch shown was asked with, for Try again.
-    cmd: Option<Cmd>,
+    /// When Play was last pressed.
+    asked_at: Option<Instant>,
     seen: Option<u64>,
     pub(super) pics: launch_form::Pics,
     #[cfg(feature = "shot")]
@@ -459,7 +459,7 @@ impl Default for Fly {
             swap: None,
             resting: None,
             asked: None,
-            cmd: None,
+            asked_at: None,
             seen: None,
             pics: Default::default(),
             #[cfg(feature = "shot")]
@@ -913,6 +913,11 @@ impl Root {
     /// Play was pressed: the launch that starts next is the person's, and its form flies up.
     pub(super) fn launch_asked(&mut self, cmd: &Cmd) {
         self.fly.asked = Some((Instant::now(), cmd.clone()));
+        self.fly.asked_at = Some(Instant::now());
+    }
+
+    pub(super) fn launch_asked_a_while_ago(&self) -> bool {
+        self.fly.asked_at.is_none_or(|t| t.elapsed() > Duration::from_millis(800))
     }
 
     /// It didn't start (a question first, or an error).
@@ -942,13 +947,10 @@ impl Root {
             let retry = shown.is_some();
             let launch = match shown {
                 Some(l) => {
-                    l.borrow_mut().again(steps);
+                    l.borrow_mut().again(steps, &cmd);
                     l
                 }
-                None => {
-                    self.fly.cmd = Some(cmd);
-                    std::rc::Rc::new(std::cell::RefCell::new(Launch::new(steps, self.fly.launch.as_ref())))
-                }
+                None => std::rc::Rc::new(std::cell::RefCell::new(Launch::new(steps, &cmd, self.fly.launch.as_ref()))),
             };
             let view = self.fly.view;
             let f = &mut self.fly;
@@ -1021,17 +1023,12 @@ impl Root {
         self.over_changed(cx);
     }
 
-    /// Try again: these accounts, into the game they were opened for.
+    /// Try again: this account, as it was asked for (the same private server's link, player's server, or preset with its
+    /// own server).
     pub(super) fn launch_retry(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(place) = self.fly.launch.as_ref().and_then(|l| l.borrow().items.iter().find(|i| i.id == id).map(|i| i.place)) else { return };
-        let ids = vec![id.to_string()];
-        let mut cmd = match self.fly.cmd.clone() {
-            // (As it was asked: the same private server's link, the same player's server.)
-            Some(c @ (Cmd::Launch { .. } | Cmd::JoinServer { .. })) => c,
-            _ => Cmd::Launch { ids: Vec::new(), app_only: place.is_none(), force: false, place_input: place.map(|p| p.to_string()).unwrap_or_default(), job_id: String::new() },
-        };
-        if let Cmd::Launch { ids: i, .. } | Cmd::JoinServer { ids: i, .. } = &mut cmd {
-            *i = ids;
+        let Some(mut cmd) = self.fly.launch.as_ref().and_then(|l| l.borrow().items.iter().find(|i| i.id == id).map(|i| i.cmd.clone())) else { return };
+        if let Cmd::Launch { ids, .. } | Cmd::JoinServer { ids, .. } | Cmd::RunPreset { ids, .. } = &mut cmd {
+            *ids = vec![id.to_string()];
         }
         self.launch(cmd, false, cx);
     }

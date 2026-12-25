@@ -356,7 +356,7 @@ pub(crate) fn open(root: &mut Root, id: String, window: &mut Window, cx: &mut Co
                     .tint()
                     .on_click(move |_, w, cx| {
                         w.close_dialog(cx);
-                        let _ = owner.update(cx, |r, _| r.send(Cmd::OpenAppeal { id: key.clone() }));
+                        let _ = owner.update(cx, |r, cx| r.ask_typed::<()>(Cmd::OpenAppeal { id: key.clone() }, cx, |_, _| {}));
                     }),
             );
         }
@@ -607,7 +607,7 @@ fn human_check(a: &AccountDto) -> HumanCheck {
         Ok("good" | "terms" | "banned") => return HumanCheck::InGame,
         _ => {}
     }
-    if held(a) {
+    if held(a) || super::waits_on_check(a) {
         HumanCheck::Required
     } else if !is_local(a) {
         HumanCheck::NoWindow

@@ -899,7 +899,7 @@ fn preset_row(root: &Root, p: &PresetDto, i: usize, group: u8, ids: &[String], b
     } else {
         let pid = id.clone();
         Button::new(("pv-run", i), root.tr("ps.run")).icon("play").small().disabled(accounts.is_empty() || launching).on_click(cx.listener(move |r, _, _, cx| {
-            r.launch(Cmd::RunPreset { force: false, id: pid.to_string() }, false, cx)
+            r.launch(Cmd::RunPreset { force: false, id: pid.to_string(), ids: Vec::new() }, false, cx)
         }))
     };
 

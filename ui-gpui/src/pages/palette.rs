@@ -503,7 +503,7 @@ fn perform(r: &mut Root, run: Run, window: &mut Window, cx: &mut Context<Root>) 
             r.go(Page::Stats);
         }
         Run::Panel(id, up) => r.send(if up { Cmd::HidePanel { id } } else { Cmd::ShowPanel { id } }),
-        Run::Preset(id) => r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx),
+        Run::Preset(id) => r.launch(Cmd::RunPreset { force: false, id: id.to_string(), ids: Vec::new() }, false, cx),
         // A game put in the bar's game box (no server), as the recent games do.
         Run::Person(user) => crate::pages::profile::open_person(r, user, cx),
         Run::Game(place) => {

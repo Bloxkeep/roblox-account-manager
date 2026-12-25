@@ -298,6 +298,10 @@ fn main_lines(root: &Root, a: &AccountDto, ids: &[String], picked: &[&AccountDto
         let me = id.clone();
         out.push(Some(line("cm-bot", Some("shield"), root.tr("m.botCheck"), run(move |r, _, cx| r.ask_typed::<()>(Cmd::SolveBotCheck { id: me.to_string() }, cx, |_, _| {})))));
     }
+    if a.check_wait && !many {
+        let me = id.clone();
+        out.push(Some(line("cm-no-rejoin", Some("x"), root.tr("rj.cancel"), run(move |r, _, cx| r.ask_typed::<()>(Cmd::CancelRejoin { id: me.to_string() }, cx, |_, _| {})))));
+    }
     if root.state.settings.as_ref().map(|x| &x.roblox_config).map(|x| &x.mode).map(|v| v.as_str()) == Some("marked") {
         let go = ids_of();
         let all = picked.iter().all(|x| x.use_roblox_config);

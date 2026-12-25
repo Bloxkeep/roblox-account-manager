@@ -3452,6 +3452,12 @@ impl Root {
         // One at a time, as the web page had it: a double click asked "Open anyway?" twice and ran it twice.
         let busy: &'static str = if matches!(cmd, Cmd::RunPreset { .. }) { "preset" } else { "launch" };
         if !self.in_flight.insert(busy) {
+            // (Said, but not to a double click's second press.)
+            if self.launch_asked_a_while_ago() {
+                self.toast = Some((self.tr("jp.launching"), "warn".into()));
+                self.toast_n += 1;
+                cx.notify();
+            }
             return;
         }
         // A game with its own privacy (beside Play): set on the accounts first (not again for the forced second try).

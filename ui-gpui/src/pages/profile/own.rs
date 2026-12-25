@@ -622,19 +622,14 @@ pub(super) fn ask_club_me(r: &mut Root, cx: &mut Context<Root>) {
 /// Roblox didn't say (offline a moment): asked again after a while if that community is still open for that account, or
 /// Join and Make primary would stay away until it is opened again.
 fn ask_club_me_later(ask: u64, user: i64, cx: &mut Context<Root>) {
-    cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(crate::pages::games::RETRY).await;
-        let _ = this.update(cx, |r, cx| {
-            let Some(club) = r.profile.club.as_mut().filter(|c| c.ask == ask) else { return };
-            // (Not over a click under way, nor twice when both answers failed.)
-            if club.me.as_ref().is_some_and(|m| m.user == user && !m.busy && (m.state.is_empty() || m.primary.is_none())) {
-                club.me = None;
-                ask_club_me(r, cx);
-                cx.notify();
-            }
-        });
-    })
-    .detach();
+    crate::ask::later(crate::pages::games::RETRY, cx, move |r, cx| {
+        let Some(club) = r.profile.club.as_mut().filter(|c| c.ask == ask) else { return };
+        // (Not over a click under way, nor twice when both answers failed.)
+        if club.me.as_ref().is_some_and(|m| m.user == user && !m.busy && (m.state.is_empty() || m.primary.is_none())) {
+            club.me = None;
+            ask_club_me(r, cx);
+        }
+    });
 }
 
 /// Joins the community open with the account looked through (or asks to, where its owner says yes first), as

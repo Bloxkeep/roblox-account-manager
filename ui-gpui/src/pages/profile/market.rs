@@ -243,6 +243,38 @@ fn ask_sale(id: i64, collectible: String, cx: &mut Context<Root>) {
     });
 }
 
+/// The account's Robux and whether it owns the thing open: asked again after a while when Roblox didn't say (Buy stays
+/// off until it does).
+fn ask_buyer(r: &mut Root, user: i64, cookie: String, cx: &mut Context<Root>) {
+    let pf = &mut r.profile;
+    let Some(item) = pf.item.as_mut().filter(|i| i.me == user) else { return };
+    let (id, bundle) = (item.ware.id, item.ware.bundle);
+    let kind = if bundle { "Bundle" } else { "Asset" };
+    let mine_cookie = cookie.clone();
+    let quick = roblox::run(move || (roblox::robux(&mine_cookie, user), roblox::owns(kind, id, user, &mine_cookie)));
+    cx.spawn(async move |this, cx| {
+        // (No answer at all: left unknown, so Buy stays off; taking it as "not owned" could buy a second copy.)
+        let (robux, mine) = quick.await.unwrap_or((None, None));
+        let _ = this.update(cx, |r, cx| {
+            let pf = &mut r.profile;
+            if let Some(i) = pf.item.as_mut().filter(|i| i.ware.id == id && i.me == user) {
+                i.robux = robux.or(i.robux);
+                // Roblox didn't say (and not bought here): left unknown, Buy stays off.
+                i.mine = if pf.bought.contains(&(user, id, bundle)) { Some(true) } else { mine };
+                if i.mine.is_none() {
+                    crate::ask::later(crate::pages::games::RETRY, cx, move |r, cx| {
+                        if r.profile.item.as_ref().is_some_and(|i| i.ware.id == id && i.ware.bundle == bundle && i.me == user && i.mine.is_none()) {
+                            ask_buyer(r, user, cookie, cx);
+                        }
+                    });
+                }
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
 /// For the thing shown and the account whose tab is shown: that account's Robux, and which accounts own the thing.
 pub(super) fn ask_item(r: &mut Root, user: i64, cookie: String, cx: &mut Context<Root>) {
     let users: Vec<i64> = named(r).into_iter().map(|a| a.0).collect();
@@ -251,6 +283,13 @@ pub(super) fn ask_item(r: &mut Root, user: i64, cookie: String, cx: &mut Context
     item.me = user;
     item.robux = None;
     item.mine = None;
+    // Everything of the account before: what it bought or tried on, a copy it was about to buy or sell.
+    item.done = None;
+    item.tried = None;
+    item.trying = false;
+    item.on_me = false;
+    item.armed_copy = None;
+    item.selling = false;
     item.armed = false;
     let (id, bundle) = (item.ware.id, item.ware.bundle);
     // (A purchase of it for this account still under way keeps Buy away until its answer comes.)
@@ -271,22 +310,7 @@ pub(super) fn ask_item(r: &mut Root, user: i64, cookie: String, cx: &mut Context
         });
     }
     // First this account's Robux and whether it owns it (Buy waits for these only), then every account's.
-    let mine_cookie = cookie.clone();
-    let quick = roblox::run(move || (roblox::robux(&mine_cookie, user), roblox::owns(kind, id, user, &mine_cookie)));
-    cx.spawn(async move |this, cx| {
-        // (No answer at all: left unknown, so Buy stays off; taking it as "not owned" could buy a second copy.)
-        let Ok((robux, mine)) = quick.await else { return };
-        let _ = this.update(cx, |r, cx| {
-            let pf = &mut r.profile;
-            if let Some(i) = pf.item.as_mut().filter(|i| i.ware.id == id && i.me == user) {
-                i.robux = robux;
-                // Roblox didn't say (and not bought here): left unknown, Buy stays off.
-                i.mine = if pf.bought.contains(&(user, id, bundle)) { Some(true) } else { mine };
-                cx.notify();
-            }
-        });
-    })
-    .detach();
+    ask_buyer(r, user, cookie.clone(), cx);
     let rx = crate::requests::owners(kind.into(), id, users, Some((user, cookie)));
     cx.spawn(async move |this, cx| {
         let Ok(owners) = rx.await else { return };
@@ -372,7 +396,7 @@ pub(super) fn try_on(r: &mut Root, cx: &mut Context<Root>) {
     item.tried = None;
     let rx = crate::requests::try_on(cookie, id);
     reply(rx, cx, move |r, got, cx| {
-        if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id) {
+        if let Some(i) = r.profile.item.as_mut().filter(|i| i.ware.id == id && i.me == user) {
             i.trying = false;
             i.tried = Some(got);
             cx.notify();

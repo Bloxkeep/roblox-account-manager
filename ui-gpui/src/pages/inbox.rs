@@ -2087,6 +2087,7 @@ fn notice_press(r: &mut Root, id: String, sender: i64, actions: Vec<roblox::Noti
                         roblox::notice_state(n);
                     }
                 }
+                roblox::NoticeStep::Failed(why) => r.say(r.i18n.tv("rs.failed", &[("why", crate::net::why_words(&r.i18n, &why).as_str())]), "bad"),
                 roblox::NoticeStep::State(s) => {
                     if let Some(n) = r.inbox.notices.as_mut().and_then(|l| l.as_mut().ok()).and_then(|l| l.iter_mut().find(|n| n.id == id)) {
                         n.state = s;
@@ -2109,7 +2110,7 @@ fn open_link(r: &mut Root, account: &str, url: &str, cx: &mut Context<Root>) {
     } else if tail.starts_with("/my/messages") {
         r.inbox.tab = 1;
     } else {
-        r.send(Cmd::OpenWebsite { page: url.to_string(), place_id: 0, id: account.to_string() });
+        r.ask_typed::<()>(Cmd::OpenWebsite { page: url.to_string(), place_id: 0, id: account.to_string() }, cx, |_, _| {});
     }
 }
 

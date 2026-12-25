@@ -81,7 +81,12 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
             .unwrap_or_else(|| {
                 // (A block with the tab's mark, like the page's other empty blocks: a lone line under a head stood on the
                 // theme's picture with nothing around it.)
-                let asked = root.games.codes.get(&place).is_some_and(Option::is_some);
+                let codes = root.games.codes.get(&place).and_then(Option::as_ref);
+                let words = match codes {
+                    None => root.tr("gc.finding"),
+                    Some(v) if !v.failed.is_empty() => root.i18n.tv("in.failed", &[("why", v.failed.as_str())]),
+                    Some(_) => root.tr("gc.none"),
+                };
                 surface()
                     .px(px(22.))
                     .py(px(17.))
@@ -89,8 +94,8 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
                     .items_center()
                     .gap(px(12.))
                     .child(icon("gift", 20., c(FACE)))
-                    .when(!asked, |d| d.child(spinner(14., c(MUTED))))
-                    .child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(root.tr(if asked { "gc.none" } else { "gc.finding" })))
+                    .when(codes.is_none(), |d| d.child(spinner(14., c(MUTED))))
+                    .child(div().text_size(px(T_M)).text_color(c(TEXT_2)).child(words))
             })
             .into_any_element(),
     };

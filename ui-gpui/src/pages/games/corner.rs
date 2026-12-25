@@ -241,7 +241,7 @@ pub(super) fn held_bar(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoE
             .when(h.back, |d| {
                 d.child(Button::new("rb-agree", root.tr("rb.agree")).icon("check").primary().small().disabled(busy).on_click(cx.listener(|r, _, _, cx| agree(r, cx))))
             })
-            .when(!h.back, |d| d.child(Button::new("rb-appeal", root.tr("card.appeal")).icon("external").small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: id.to_string() })))))
+            .when(!h.back, |d| d.child(Button::new("rb-appeal", root.tr("card.appeal")).icon("external").small().on_click(cx.listener(move |r, _, _, cx| r.ask_typed::<()>(Cmd::OpenAppeal { id: id.to_string() }, cx, |_, _| {})))))
             .child(Button::new("rb-site", root.tr("rb.onRoblox")).icon("globe").small().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenWebsite { page: String::new(), place_id: 0, id: id2.to_string() })))),
     )
 }

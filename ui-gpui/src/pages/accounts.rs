@@ -642,6 +642,10 @@ fn phase(a: &AccountDto) -> &str {
 fn held(a: &AccountDto) -> bool {
     is_local(a) && phase(a) == "challenged"
 }
+/// Its window is gone and its rejoin waits for Roblox's bot check to be solved.
+fn waits_on_check(a: &AccountDto) -> bool {
+    a.check_wait && !is_local(a) && !launching(a)
+}
 /// Auto-rejoin waiting its turn (longer after several drops in a row), or a preset's restart about to open it again.
 fn rejoin_wait(a: &AccountDto) -> Option<&bk_base::state::RejoinDto> {
     a.rejoin.as_ref().filter(|_| !is_local(a))
@@ -753,6 +757,9 @@ pub fn state_of(root: &Root, a: &AccountDto) -> (String, u32, bool) {
             _ => (root.tr("act.joiningHere"), OK, true),
         };
     }
+    if waits_on_check(a) {
+        return (root.tr("act.botCheck"), WARN, false);
+    }
     if let Some(game) = closing(root, a) {
         let words = if game.is_empty() { root.tr("card.closing") } else { format!("{}, {}", root.tr("card.closing"), crate::pages::home::clean(game)) };
         (words, MUTED, false)
@@ -810,7 +817,7 @@ fn line_of(root: &Root, a: &AccountDto) -> (String, u32) {
             Some(g) => format!("{state}, {g}"),
             None => detail("act.waitWindow"),
         },
-        _ if rejoin_wait(a).is_some() || closing(root, a).is_some() => state,
+        _ if rejoin_wait(a).is_some() || waits_on_check(a) || closing(root, a).is_some() => state,
         _ if is_local(a) && conn(a) == "menu" => detail("act.menuWhere"),
         _ if is_local(a) && conn(a) == "signedout" => detail("act.signedOutWhere"),
         _ if is_local(a) => state,
@@ -918,7 +925,7 @@ fn pid_el(root: &Root, a: &AccountDto, cx: &mut Context<Root>) -> Option<Statefu
     )
 }
 
-/// An account's main button (the web page's card and row button): Verify while Roblox holds it on a bot check,
+/// An account's main button (the web page's card and row button): Verify while Roblox holds it, or its rejoin, on a bot check,
 /// Rejoin when dropped, Close while open, Cancel rejoin while one waits, Appeal when banned, Sign in when signed out,
 /// else Play.
 fn action(root: &Root, a: &AccountDto, at: &str, cx: &mut Context<Root>) -> Option<Button> {
@@ -927,8 +934,8 @@ fn action(root: &Root, a: &AccountDto, at: &str, cx: &mut Context<Root>) -> Opti
     }
     let id = id_of(a);
     let key = SharedString::from(format!("{at}-act-{id}"));
-    let b = if held(a) {
-        Button::new(key, root.tr("card.botCheck")).icon("shield").tint().on_click(cx.listener(move |r, _, _, _| r.send(Cmd::SolveBotCheck { id: id.to_string() })))
+    let b = if held(a) || waits_on_check(a) {
+        Button::new(key, root.tr("card.botCheck")).icon("shield").tint().on_click(cx.listener(move |r, _, _, cx| r.ask_typed::<()>(Cmd::SolveBotCheck { id: id.to_string() }, cx, |_, _| {})))
     } else if is_kicked(a) {
         let me = vec![a.clone()];
         Button::new(key, root.tr("card.rejoinNow")).icon("repeat").tint().tip(root.tr("card.rejoinNowTip")).on_click(cx.listener(move |r, _, _, cx| r.rejoin(&me, cx)))
@@ -939,7 +946,7 @@ fn action(root: &Root, a: &AccountDto, at: &str, cx: &mut Context<Root>) -> Opti
         Button::new(key, root.tr(if at == "row" { "common.cancel" } else { "rj.cancel" })).icon("x").tip(root.tr("rj.cancelTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::CancelRejoin { id: id.to_string() })))
     } else if banned(a) {
         // Play skips it, so its button is Roblox's appeal page, signed in as it.
-        Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, _| r.send(Cmd::OpenAppeal { id: id.to_string() })))
+        Button::new(key, root.tr("card.appeal")).icon("external").tip(root.tr("card.appealTip")).on_click(cx.listener(move |r, _, _, cx| r.ask_typed::<()>(Cmd::OpenAppeal { id: id.to_string() }, cx, |_, _| {})))
     } else if signed_out(a) {
         let vng = a.realm.as_str() == "vng";
         let (name, user) = (label(a), a.username.as_str().to_string());

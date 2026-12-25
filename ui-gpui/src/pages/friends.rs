@@ -479,10 +479,16 @@ fn want_trusted(r: &mut Root, cx: &mut Context<Root>) {
     r.friends.trusted = Some((user, None));
     let rx = crate::roblox::run(move || crate::roblox::trusted(&cookie, user));
     reply(rx, cx, move |r, got, cx| {
-        if let Some(t) = r.friends.trusted.as_mut().filter(|t| t.0 == user) {
-            let (on, asks) = got.unwrap_or_default();
-            t.1 = Some((on.into_iter().collect(), asks.into_iter().collect()));
-            cx.notify();
+        let Some(t) = r.friends.trusted.as_mut().filter(|t| t.0 == user) else { return };
+        match got {
+            Ok((on, asks)) => {
+                t.1 = Some((on.into_iter().collect(), asks.into_iter().collect()));
+                cx.notify();
+            }
+            // (Not known: a friend's menu offers none of its moves, rather than "Add" for one that is on already.)
+            Err(_) => crate::pages::games::ask_later(format!("trusted:{user}"), cx, move |r, _| {
+                r.friends.trusted.take_if(|t| t.0 == user && t.1.is_none());
+            }),
         }
     });
 }

@@ -2289,7 +2289,13 @@ fn filled(root: &Root, a: &Avatar, width: f32, cx: &mut Context<Root>) -> AnyEle
                 }),
         )
         .when(av.swap.is_some(), |d| d.child(swap_panel(root, lists_w, cx)))
-        .map(|d| if outfits.is_empty() { d.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("av.noOutfits"))) } else { d.child(div().flex().flex_wrap().gap(px(TGAP)).children(outfits)) });
+        .map(|d| if outfits.is_empty() {
+            let words = match &a.outfits_failed {
+                Some(why) => root.i18n.tv("in.failed", &[("why", crate::net::why_words(&root.i18n, why).as_str())]),
+                None => root.tr("av.noOutfits"),
+            };
+            d.child(div().text_size(px(T_M)).text_color(c(MUTED)).child(words))
+        } else { d.child(div().flex().flex_wrap().gap(px(TGAP)).children(outfits)) });
 
     // What it wears, with "Adjust accessories" in its head when something worn can be, and (signed in as it) how many
     // accessories and layered clothes of the ten each, and the box that puts one more on by its name or number.

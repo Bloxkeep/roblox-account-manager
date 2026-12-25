@@ -30,6 +30,19 @@ pub fn found<T: 'static>(rx: Receiver<Result<T, String>>, cx: &mut Context<Root>
     answer(rx, cx, |r, got, cx| done(r, got.ok().and_then(Result::ok), cx));
 }
 
+/// `act`, once `after` has gone by: what asks again after Roblox or the network failed a moment. (It looks for itself
+/// whether the page is still on the same thing.)
+pub fn later(after: std::time::Duration, cx: &mut Context<Root>, act: impl FnOnce(&mut Root, &mut Context<Root>) + 'static) {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(after).await;
+        let _ = this.update(cx, |r, cx| {
+            act(r, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 impl Root {
     /// A page's Refresh / Try again: unless it is already loading, a failed answer gives way (so the error makes room
     /// for the wait) and `load` asks anew. `state` picks the page's loading flag and answer.

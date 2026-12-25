@@ -144,7 +144,7 @@ fn menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         } else {
             row.on_click(cx.listener(move |r, _, _, cx| {
                 shut(r, cx);
-                r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx);
+                r.launch(Cmd::RunPreset { force: false, id: id.to_string(), ids: Vec::new() }, false, cx);
                 cx.notify();
             }))
         };

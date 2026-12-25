@@ -116,7 +116,8 @@ pub enum Cmd {
     CancelLaunch,
     SavePreset(PresetForm),
     DeletePreset { id: String },
-    RunPreset { force: bool, id: String },
+    /// `ids`: only these of its accounts (none given: all).
+    RunPreset { force: bool, id: String, ids: Vec<String> },
     ClosePreset { id: String },
     PresetDiscordTest { url: Option<String>, id: String },
     DuplicatePreset { id: String },
@@ -639,7 +640,7 @@ impl Cmd {
             "cancelLaunch" => Cmd::CancelLaunch,
             "savePreset" => Cmd::SavePreset(PresetForm::from_json(a)),
             "deletePreset" => Cmd::DeletePreset { id: text(a, "id") },
-            "runPreset" => Cmd::RunPreset { force: yes(a, "force"), id: text(a, "id") },
+            "runPreset" => Cmd::RunPreset { force: yes(a, "force"), id: text(a, "id"), ids: texts(a, "ids") },
             "closePreset" => Cmd::ClosePreset { id: text(a, "id") },
             "presetDiscordTest" => Cmd::PresetDiscordTest { url: opt_text(a, "url"), id: text(a, "id") },
             "duplicatePreset" => Cmd::DuplicatePreset { id: text(a, "id") },

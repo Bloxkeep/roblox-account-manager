@@ -859,6 +859,8 @@ pub struct GameCodes {
     pub codes: Vec<GameCode>,
     pub sources: Vec<CodeSource>,
     pub case_sensitive: bool,
+    /// No code found and a list couldn't be read: which ("none" isn't known then).
+    pub failed: String,
 }
 
 /// A month with play to look back on ("2026-11"); `done` once it has ended.

@@ -1128,7 +1128,7 @@ impl App {
             Cmd::CancelLaunch => done(self.cancel_launch()),
             Cmd::SavePreset(a) => done(self.save_preset(&a).await),
             Cmd::DeletePreset { id } => done(self.delete_preset(guid(&id))),
-            Cmd::RunPreset { force, id } => done(self.run_preset(guid(&id), force).await),
+            Cmd::RunPreset { force, id, ids } => done(self.run_preset(guid(&id), &guids(&ids), force).await),
             Cmd::ClosePreset { id } => done(self.close_preset_windows(guid(&id))),
             Cmd::PresetDiscordTest { url, id } => done(self.send_preset_discord_test(guid(&id), url).await),
             Cmd::DuplicatePreset { id } => done(self.duplicate_preset(guid(&id))),

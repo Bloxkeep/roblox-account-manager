@@ -418,15 +418,11 @@ fn ask_buyer(place: i64, id: i64, signed: Option<(String, i64, String)>, cx: &mu
                 // Roblox didn't say (and not bought here): left unknown, Buy stays off.
                 r.passes.mine = if me > 0 && r.passes.bought.contains(&(me, id)) { Some(true) } else { mine };
                 if r.passes.mine.is_none() {
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(crate::pages::games::RETRY).await;
-                        let _ = this.update(cx, |r, cx| {
-                            if r.passes.place == place && r.passes.at == Some(id) && r.passes.mine.is_none() {
-                                ask_buyer(place, id, signed, cx);
-                            }
-                        });
-                    })
-                    .detach();
+                    crate::ask::later(crate::pages::games::RETRY, cx, move |r, cx| {
+                        if r.passes.place == place && r.passes.at == Some(id) && r.passes.mine.is_none() {
+                            ask_buyer(place, id, signed, cx);
+                        }
+                    });
                 }
                 cx.notify();
             }

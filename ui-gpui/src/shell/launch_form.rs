@@ -108,8 +108,8 @@ impl Pour {
 
 pub(super) struct Item {
     pub id: String,
-    /// The game it was opened for, as Play was told it (None: Roblox's home screen).
-    pub place: Option<i64>,
+    /// What opened it: Try again sends it once more, for this account alone.
+    pub cmd: Cmd,
     row: LaunchStepDto,
     pour: Pour,
     /// How long each part and the whole took last time this game was opened here.
@@ -149,9 +149,8 @@ fn secs(from: Stamp, to: Stamp) -> f32 {
 }
 
 impl Item {
-    fn new(row: &LaunchStepDto) -> Self {
-        let place = row.game.as_ref().map(|g| g.place_id);
-        Self { id: row.id.clone(), place, before: took(key_of(row)), row: row.clone(), pour: Pour::new(), kept: false }
+    fn new(row: &LaunchStepDto, cmd: &Cmd) -> Self {
+        Self { id: row.id.clone(), cmd: cmd.clone(), before: took(key_of(row)), row: row.clone(), pour: Pour::new(), kept: false }
     }
 
     fn home(&self) -> bool {
@@ -228,7 +227,6 @@ impl Item {
             self.kept = false;
         }
         self.row = row.clone();
-        self.place = row.game.as_ref().map(|g| g.place_id);
         if self.step() == Step::Done && !std::mem::replace(&mut self.kept, true) {
             self.keep_times();
         }
@@ -428,8 +426,8 @@ pub(super) struct Launch {
 }
 
 impl Launch {
-    pub fn new(steps: &LaunchStepsDto, before: Option<&Rc<RefCell<Launch>>>) -> Self {
-        let mut items: Vec<Item> = steps.rows.iter().filter(|r| !r.skipped).map(Item::new).collect();
+    pub fn new(steps: &LaunchStepsDto, cmd: &Cmd, before: Option<&Rc<RefCell<Launch>>>) -> Self {
+        let mut items: Vec<Item> = steps.rows.iter().filter(|r| !r.skipped).map(|r| Item::new(r, cmd)).collect();
         // (Accounts of the launch before still on their way go on in this one's form.)
         if let Some(before) = before {
             for old in std::mem::take(&mut before.borrow_mut().items) {
@@ -447,7 +445,7 @@ impl Launch {
         !steps.rows.is_empty() && steps.rows.iter().all(|r| of(&r.id).is_some()) && steps.rows.iter().any(|r| of(&r.id).is_some_and(|i| i.step() == Step::Bad))
     }
 
-    pub fn again(&mut self, steps: &LaunchStepsDto) {
+    pub fn again(&mut self, steps: &LaunchStepsDto, cmd: &Cmd) {
         self.n = steps.n;
         self.ended = None;
         self.leave_asked = false;
@@ -458,6 +456,7 @@ impl Launch {
             if let Some(it) = self.items.iter_mut().find(|i| i.id == r.id)
                 && it.over()
             {
+                it.cmd = cmd.clone();
                 it.before = took(key_of(r));
                 it.pour = Pour::new();
                 it.row = LaunchStepDto { id: r.id.clone(), game: r.game.clone(), ..Default::default() };

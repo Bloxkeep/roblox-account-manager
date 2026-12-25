@@ -1092,9 +1092,19 @@ fn want_mine(r: &mut Root, universe: i64, cx: &mut Context<Root>) {
     r.games.mine.insert(universe, Mine { of: user, asked: true, ..Default::default() });
     let rx = crate::catalog::mine(id, universe);
     crate::ask::reply(rx, cx, move |r, got, cx| {
-        if let (Ok((fav, vote, can)), Some(m)) = (got, r.games.mine.get_mut(&universe).filter(|m| m.of == user && !m.busy)) {
-            (m.fav, m.vote, m.no_vote) = (fav, vote, can == Some(false));
-            cx.notify();
+        match got {
+            Ok((fav, vote, can)) => {
+                if let Some(m) = r.games.mine.get_mut(&universe).filter(|m| m.of == user && !m.busy) {
+                    (m.fav, m.vote, m.no_vote) = (fav, vote, can == Some(false));
+                    cx.notify();
+                }
+            }
+            Err(_) => ask_later(format!("mine:{user}:{universe}"), cx, move |r, _| {
+                // (Not over what was clicked meanwhile.)
+                if r.games.mine.get(&universe).is_some_and(|m| m.of == user && !m.busy && m.fav.is_none() && m.vote.is_none()) {
+                    r.games.mine.remove(&universe);
+                }
+            }),
         }
     });
 }
@@ -1604,6 +1614,15 @@ fn may_retry(r: &mut Root, key: String) -> bool {
     *n <= RETRIES
 }
 
+/// A failed answer: `forget` drops what says it was asked, after a while, so that it is asked again (twice at most).
+pub(super) fn ask_later(key: String, cx: &mut Context<Root>, forget: impl FnOnce(&mut Root, &mut Context<Root>) + 'static) {
+    crate::ask::later(RETRY, cx, move |r, cx| {
+        if may_retry(r, key) {
+            forget(r, cx);
+        }
+    });
+}
+
 /// How long before a game still missing from the list is asked about again (the bot keeps its list 10 minutes).
 const AGAIN_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
@@ -2073,7 +2092,13 @@ fn want_codes(r: &mut Root, place: i64, universe: i64, name: String, cx: &mut Co
     cx.spawn(async move |this, cx| {
         let got = rx.await;
         let _ = this.update(cx, |r, cx| {
-            r.games.codes.insert(place, Some(got.ok().and_then(Result::ok).unwrap_or_default()));
+            let codes = got.ok().and_then(Result::ok).unwrap_or_else(|| bk_base::reply::GameCodes { failed: "Bloxkeep".into(), ..Default::default() });
+            if !codes.failed.is_empty() {
+                ask_later(format!("codes:{place}"), cx, move |r, _| {
+                    r.games.codes.remove(&place);
+                });
+            }
+            r.games.codes.insert(place, Some(codes));
             cx.notify();
         });
     })
@@ -2963,7 +2988,10 @@ fn want_roblox(r: &mut Root, _link: &crate::link::Link, cx: &mut Context<Root>) 
     if !r.games.asked_filters {
         r.games.asked_filters = true;
         crate::ask::answer(crate::catalog::chart_filters(), cx, |r, got, cx| {
-            r.games.chart_filters = Some(got.ok().and_then(Result::ok).unwrap_or_default());
+            match got {
+                Ok(Ok(filters)) => r.games.chart_filters = Some(filters),
+                _ => ask_later("filters".into(), cx, |r, _| r.games.asked_filters = false),
+            }
             cx.notify();
         });
     }

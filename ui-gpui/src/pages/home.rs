@@ -2096,7 +2096,7 @@ fn presets(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElement 
                 )
                 .child(crate::kit::no_pick(
                     IconButton::new(("run", i), "play").size(H_M).round().filled().disabled(n == 0).tip(root.tr("ui.run")).on_click(cx.listener(
-                        move |r, _, _, cx| r.launch(Cmd::RunPreset { force: false, id: id.to_string() }, false, cx),
+                        move |r, _, _, cx| r.launch(Cmd::RunPreset { force: false, id: id.to_string(), ids: Vec::new() }, false, cx),
                     )),
                 )));
     }

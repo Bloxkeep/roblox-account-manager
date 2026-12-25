@@ -67,6 +67,7 @@ pub fn codes(name: &str, universe: i64, place: i64, ct: &Cancel) -> Res<bk_base:
     let mut list: Vec<Code> = Vec::new();
     let mut sources: Vec<CodeSource> = Vec::new();
     let mut case = false;
+    let mut unread: Vec<&str> = Vec::new();
     match den(name, universe) {
         Ok(Some((page, found, cased))) => {
             sources.push(CodeSource { name: "Roblox Den".into(), page });
@@ -74,7 +75,10 @@ pub fn codes(name: &str, universe: i64, place: i64, ct: &Cancel) -> Res<bk_base:
             list = found;
         }
         Ok(None) => {}
-        Err(why) => log::note(&format!("Game codes: Roblox Den didn't answer ({why}).")),
+        Err(why) => {
+            log::note(&format!("Game codes: Roblox Den didn't answer ({why})."));
+            unread.push("Roblox Den");
+        }
     }
     match wiki(name, place, ct) {
         Ok(Some((site, page, found))) => {
@@ -89,11 +93,16 @@ pub fn codes(name: &str, universe: i64, place: i64, ct: &Cancel) -> Res<bk_base:
             }
         }
         Ok(None) => {}
-        Err(why) => log::note(&format!("Game codes: the wiki didn't answer ({}).", why.message())),
+        Err(why) => {
+            log::note(&format!("Game codes: the wiki didn't answer ({}).", why.message()));
+            unread.push("Wiki");
+        }
     }
     // Working ones first, the newest first in each.
     list.sort_by(|a, b| b.works.cmp(&a.works).then(b.added.cmp(&a.added)));
+    let failed = if list.is_empty() { unread.join(", ") } else { String::new() };
     Ok(GameCodes {
+        failed,
         codes: list.into_iter().map(|c| GameCode { code: c.code, reward: c.reward, works: c.works, added: c.added }).collect(),
         sources,
         case_sensitive: case,
