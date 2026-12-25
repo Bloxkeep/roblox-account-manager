@@ -358,8 +358,17 @@ pub(crate) fn watch(root: &Root, cx: &mut Context<Root>) {
     .detach();
 }
 
-fn tracking_controls(root: &Root, cx: &mut Context<Root>) -> Div {
+/// Nothing to track yet: no account, and tracking off. (On, it reads whatever Roblox is open.)
+pub(crate) fn no_account(root: &Root) -> bool {
+    root.accounts().is_empty() && automatic::status() != automatic::Status::Running
+}
+
+pub(crate) fn tracking_controls(root: &Root, cx: &mut Context<Root>) -> Div {
     use automatic::Status;
+    // (Tracking before there is an account to play with gave nothing, however long one waited.)
+    if no_account(root) {
+        return crate::pages::accounts::start::first_account(root, false, cx).justify_center();
+    }
     let running = automatic::status() == Status::Running;
     let track = if running {
         Button::new("gs-track", root.tr("gs.stopTracking")).icon("stop")
@@ -440,7 +449,16 @@ fn seen_in(root: &Root, store: &game_stats::Store, place: i64) -> Vec<automatic:
 /// A game's page with nothing read from it: why, in place of an empty table.
 fn nothing_read(root: &Root, store: &game_stats::Store, place: i64) -> Div {
     let none_there = place > 0 && seen_in(root, store, place).iter().any(|s| s.error.as_deref().is_some_and(|e| e.starts_with("No readable")));
-    let (title, text) = if none_there { ("gs.noNumbersTitle", "gs.noNumbersText") } else { ("gs.nothingYetTitle", "gs.nothingYetText") };
+    // (Not tracking at all, nothing will come however long one waits: said so; the button that starts it is in the page's head.)
+    let off = automatic::status() != automatic::Status::Running;
+    let (title, text) = if off {
+        ("gs.offTitle", "gs.emptyText")
+    } else if none_there {
+        ("gs.noNumbersTitle", "gs.noNumbersText")
+    } else {
+        ("gs.nothingYetTitle", "gs.nothingYetText")
+    };
+    let none_there = none_there && !off;
     div()
         .pt(px(56.))
         .flex()
@@ -643,7 +661,7 @@ pub fn page(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         } else {
             (None, div().px(px(PAGE_X)).pt(px(18.)).pb(px(32.)).flex().flex_col().gap(px(16.)).children((!alone).then_some(rail)).child(main))
         };
-        let body = crate::scrolled::with_bar("farm-body", &scroll, div().id("farm-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner));
+        let body = crate::scrolled::with_bar("farm-body", &scroll, div().id("farm-body").size_full().pb(px(crate::scrolled::foot())).overflow_y_scroll().track_scroll(&scroll).child(inner));
         let frame = div().id("farm").size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().relative().flex();
         match column {
             Some(column) => frame.child(column).child(div().flex_1().min_w_0().h_full().child(body)).into_any_element(),
@@ -1160,24 +1178,17 @@ fn game_head(root: &Root, g: &Game, place: i64, updated: Option<i64>, now: i64, 
 fn empty(root: &Root, cx: &mut Context<Root>) -> Div {
     let (title, text) = match automatic::status() {
         automatic::Status::Running => ("gs.waitingTitle", "gs.waitingText"),
+        _ if no_account(root) => ("gs.emptyTitle", "gs.needAcc"),
         automatic::Status::Stopped | automatic::Status::Exited => ("gs.emptyTitle", "gs.emptyText"),
     };
-    div()
-        .pt(px(72.))
-        .flex()
-        .justify_center()
-        .child(note_ground(div()
+    // (Stopped by itself: said over the shapes, where the button that starts it again is.)
+    let after = div()
         .flex()
         .flex_col()
-        .items_center()
-        .gap(px(8.))
-        .child(div().mb(px(6.)).child(mark_chip("trendUp", FACE, 48.)))
-        .child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(root.tr(title)))
-        .child(div().max_w(px(460.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).text_center().child(root.tr(text)))
-        .child(div().mt(px(10.)).child(tracking_controls(root, cx)))
-        .when(automatic::status() == automatic::Status::Exited, |d| d.child(
-            div().text_size(px(T_S)).text_color(c(WARN)).child(root.tr("gs.collectorExited"))
-        ))))
+        .gap(px(14.))
+        .when(automatic::status() == automatic::Status::Exited, |d| d.child(div().text_size(px(T_M)).text_color(c(WARN)).child(root.tr("gs.collectorExited"))))
+        .child(crate::pages::ghost::stats());
+    crate::pages::auto::start_sheet(root.tr(title), root.tr(text), Some(tracking_controls(root, cx).into_any_element()), Vec::new(), Some(after.into_any_element()))
 }
 
 /// The row under the head (Umami's Filter … Last 24 hours row): tracking this game and what the collector is doing at

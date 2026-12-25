@@ -142,8 +142,9 @@ mod win {
     use windows::core::RuntimeType;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+        GlobalSystemMediaTransportControlsSessionMediaProperties as Song, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     };
+    use windows::Media::MediaPlaybackType as PlaybackType;
     use windows::Storage::Streams::DataReader;
     use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
     use windows::Win32::Media::Audio::{AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eMultimedia, eRender};
@@ -153,7 +154,20 @@ mod win {
 
     /// The last song's key and its picture's file, so the picture is read once per song, not every few seconds.
     /// The song's picture saved (None: none read yet), when it was last asked for, and when this song was first read.
-    static COVER: Mutex<Option<(String, Option<String>, std::time::Instant, std::time::Instant)>> = Mutex::new(None);
+    static COVER: Mutex<Option<Cover>> = Mutex::new(None);
+    struct Cover {
+        key: String,
+        file: Option<String>,
+        asked: std::time::Instant,
+        since: std::time::Instant,
+        /// `SONG_SAID` when it was read: the music app gives another picture for the same song too (its video's still,
+        /// then its album's).
+        said: u64,
+        /// Not settled: a video's still, the album's own picture being looked for.
+        looking: bool,
+    }
+    /// Times the music app said what it plays changed (Windows' MediaPropertiesChanged).
+    static SONG_SAID: AtomicU64 = AtomicU64::new(0);
     /// A song the music app has given no picture for this long is looked for by its name (song_cover): Spotify's late
     /// picture comes within a second of the song, measured; some songs never get one.
     const COVER_BY_NAME: std::time::Duration = std::time::Duration::from_secs(3);
@@ -201,6 +215,14 @@ mod win {
         })
     }
 
+    fn on_song<S: RuntimeType + 'static, A: RuntimeType + 'static>() -> TypedEventHandler<S, A> {
+        TypedEventHandler::new(|_, _| {
+            SONG_SAID.fetch_add(1, Ordering::SeqCst);
+            CHANGED.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+
     /// Puts the handlers on the music apps' sessions now listed (taken off the ones before).
     fn watch(manager: &Manager) {
         let mut watched = WATCHED.lock().unwrap_or_else(|p| p.into_inner());
@@ -215,7 +237,7 @@ mod win {
             if s.SourceAppUserModelId().ok().and_then(|id| Player::of(&id.to_string().to_lowercase())).is_none() {
                 continue;
             }
-            let tokens = (s.MediaPropertiesChanged(&on_change()), s.PlaybackInfoChanged(&on_state()), s.TimelinePropertiesChanged(&on_change()));
+            let tokens = (s.MediaPropertiesChanged(&on_song()), s.PlaybackInfoChanged(&on_state()), s.TimelinePropertiesChanged(&on_change()));
             if let (Ok(song), Ok(state), Ok(place)) = tokens {
                 watched.push((s, song, state, place));
             }
@@ -298,21 +320,23 @@ mod win {
         Ok(paused)
     }
 
-    fn cover(s: &Session, title: &str, artist: &str, key: &str) -> Option<String> {
-        let since = {
+    fn cover(props: &Song, title: &str, artist: &str, key: &str) -> Option<String> {
+        let album = props.AlbumTitle().map(|a| a.to_string()).unwrap_or_default();
+        let said = SONG_SAID.load(Ordering::SeqCst);
+        let (since, kept) = {
             let c = COVER.lock().unwrap_or_else(|p| p.into_inner());
             match c.as_ref() {
-                Some((k, file, asked, since)) if k == key => {
-                    if file.is_some() || asked.elapsed() < COVER_AGAIN {
-                        return file.clone();
+                Some(c) if c.key == key => {
+                    if c.said == said && if c.file.is_some() && !c.looking { true } else { c.asked.elapsed() < COVER_AGAIN } {
+                        return c.file.clone();
                     }
-                    *since
+                    (c.since, c.file.clone())
                 }
-                _ => std::time::Instant::now(),
+                _ => (std::time::Instant::now(), None),
             }
         };
+        // (Its name and its picture from one reading: read apart, a skip between them gave a song the next one's.)
         let read = || -> windows::core::Result<Option<Vec<u8>>> {
-            let props = s.TryGetMediaPropertiesAsync()?.get()?;
             let Ok(thumb) = props.Thumbnail() else { return Ok(None) };
             let stream = thumb.OpenReadAsync()?.get()?;
             let size = stream.Size()? as u32;
@@ -325,10 +349,11 @@ mod win {
             reader.ReadBytes(&mut bytes)?;
             Ok(Some(bytes))
         };
-        let file = match read() {
-            Ok(Some(bytes)) => {
+        let mut looking = false;
+        let save = |bytes: Vec<u8>| {
+                // (Named by the picture too: another one for the same song is another file, not the first kept in memory.)
                 let mut h: u64 = 0xcbf29ce484222325;
-                for b in key.bytes() {
+                for b in key.bytes().chain(bytes.iter().copied()) {
                     h = (h ^ b as u64).wrapping_mul(0x100000001b3);
                 }
                 let path = std::env::temp_dir().join(format!("bloxkeep-song-{h:016x}.jpg"));
@@ -339,24 +364,49 @@ mod win {
                         None
                     }
                 }
+        };
+        let file = match read() {
+            Ok(Some(bytes)) => {
+                // A song played with its music video comes with a still of the video: the album's is found by its name.
+                let video = props.PlaybackType().and_then(|t| t.Value()).is_ok_and(|t| t == PlaybackType::Video);
+                match crate::song_cover::still_of_video(&bytes).or(video.then_some(None)) {
+                    None => save(bytes),
+                    Some(cut) => {
+                        #[cfg(feature = "core")]
+                        crate::core::log::note_file(&format!("Music app gave a still of the song's video (said to be {}): the album's picture is looked for by its name", if video { "a video" } else { "music" }));
+                        match crate::song_cover::find(title, artist, &album) {
+                            Some(url) => Some(url),
+                            // (Nothing shown for the second or so it takes: not the still first and the cover over it.)
+                            None if crate::song_cover::asking(title, artist, &album) => {
+                                looking = true;
+                                kept
+                            }
+                            None => {
+                                looking = crate::song_cover::unanswered(title, artist, &album);
+                                kept.or_else(|| save(cut.unwrap_or(bytes)))
+                            }
+                        }
+                    }
+                }
             }
-            Ok(None) => None,
+            // (Taken back, as Spotify does with a video's still: what was found stays.)
+            Ok(None) => kept,
             Err(e) => {
                 say("reading the album picture", &e);
-                None
+                kept
             }
         };
         // None from the music app for a while: the picture found by the song's name (an address on the web).
-        let file = file.or_else(|| (since.elapsed() >= COVER_BY_NAME).then(|| crate::song_cover::find(title, artist)).flatten());
+        let file = file.or_else(|| (since.elapsed() >= COVER_BY_NAME).then(|| crate::song_cover::find(title, artist, &album)).flatten());
         let mut c = COVER.lock().unwrap_or_else(|p| p.into_inner());
         // The last song's picture file goes when the song changes (one found by name is the web's, not a file here).
-        if let Some((_, Some(old), _, _)) = c.as_ref()
+        if let Some(old) = c.as_ref().and_then(|c| c.file.as_ref())
             && Some(old) != file.as_ref()
             && !old.starts_with("http")
         {
             let _ = std::fs::remove_file(old);
         }
-        *c = Some((key.to_string(), file.clone(), std::time::Instant::now(), since));
+        *c = Some(Cover { key: key.to_string(), file: file.clone(), asked: std::time::Instant::now(), since, said, looking });
         file
     }
 
@@ -390,7 +440,7 @@ mod win {
             let artist = props.Artist()?.to_string();
             let playing = s.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing;
             let key = format!("{title}\u{1}{artist}");
-            let cover = cover(&s, &title, &artist, &key);
+            let cover = cover(&props, &title, &artist, &key);
             Ok(Some(Playing { player, title, artist, playing, cover, volume: volume_of(player), position: position(&s, playing), read: std::time::Instant::now(), said }))
         })();
         got.unwrap_or_else(|e| {
@@ -607,4 +657,20 @@ pub fn set_volume(to: f32) {
     #[cfg(all(windows, any(feature = "core", feature = "shot")))]
     win::set_volume(to);
     let _ = to;
+}
+
+#[cfg(all(test, windows, feature = "core"))]
+mod tests {
+    /// Reads the music app open on this PC (nothing is pressed in it): the song and the picture it would be shown with.
+    #[test]
+    #[ignore]
+    fn reads_the_song_playing() {
+        for _ in 0..16 {
+            match super::now() {
+                Some(p) => println!("{} | {} | playing {} | cover {:?}", p.title, p.artist, p.playing, p.cover),
+                None => println!("no music app"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
 }

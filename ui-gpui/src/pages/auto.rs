@@ -329,8 +329,8 @@ pub fn auto(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(div().id("auto-body").size_full().overflow_y_scroll().track_scroll(&root.auto.scroll).child(body))
-                .child(scroll_bar("auto-bar", &root.auto.scroll)),
+                .child(div().id("auto-body").size_full().pb(px(crate::scrolled::foot())).overflow_y_scroll().track_scroll(&root.auto.scroll).child(body))
+                .child(scroll_bar("auto-bar", &root.auto.scroll).bottom(px(crate::scrolled::foot()))),
         )
         .into_any_element()
 }
@@ -424,7 +424,7 @@ fn macro_start(root: &Root, width: f32, cx: &mut Context<Root>) -> Div {
 
 /// An empty list's one card, as tall as what it holds: what is missing and a line on it, its button at their right, and
 /// the ways to start (or what it keeps) in a row under them.
-fn start_sheet(title: String, text: String, main: Option<AnyElement>, ways: Vec<Div>, after: Option<AnyElement>) -> Div {
+pub(crate) fn start_sheet(title: String, text: String, main: Option<AnyElement>, ways: Vec<Div>, after: Option<AnyElement>) -> Div {
     block_of(R_L, crate::kit::block_ground())
         .w_full()
         .p(px(24.))
@@ -449,7 +449,7 @@ fn start_sheet(title: String, text: String, main: Option<AnyElement>, ways: Vec<
                 )
                 .children(main),
         )
-        .child(div().flex().flex_wrap().gap(px(12.)).children(ways))
+        .when(!ways.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(12.)).children(ways)))
         .children(after)
 }
 
@@ -687,7 +687,13 @@ fn preset_list(root: &Root, presets: &[PresetDto], narrow: bool, wide: bool, wid
             start_card("gamepad", OK, root.tr("pv.w.game"), root.tr("pv.w.gameSub"), None),
             start_card("clock", WARN, root.tr("pv.w.when"), root.tr("pv.w.whenSub"), None),
         ];
-        return body.child(start_sheet(root.tr("pv.emptyTitle"), root.tr("pv.emptyText"), Some(main.into_any_element()), blocks, None));
+        // (With no account there is nothing to make one of: that comes first.)
+        let (sub, main) = if root.accounts().is_empty() {
+            (root.tr("pv.needAcc"), crate::pages::accounts::start::first_account(root, false, cx).into_any_element())
+        } else {
+            (root.tr("pv.emptyText"), main.into_any_element())
+        };
+        return body.child(start_sheet(root.tr("pv.emptyTitle"), sub, Some(main), blocks, None));
     }
     // The search: over each preset's name and its game (accents don't matter), as PresetsView.tsx's.
     let typed = root.preset_search.read(cx).value().trim().to_string();
@@ -1358,7 +1364,9 @@ fn macro_row(
     let targets = m.targets.as_str();
     let accs = m.account_ids.iter().filter(|x| by_id.contains_key(x.as_str())).count();
     let sel: Vec<String> = root.selected.iter().filter(|x| by_id.contains_key(x.as_str())).cloned().collect();
-    let cant = (targets == "selected" && sel.is_empty() && !can_run) || (targets == "accounts" && accs == 0);
+    // On the selected accounts with none selected, and none the app can tell is meant: asked, among those open.
+    let which = targets == "selected" && sel.is_empty() && !can_run;
+    let nobody = targets == "accounts" && accs == 0;
 
     // One line: each account's run with a dot in its colour, or (none) when it runs and on whom.
     let line = if runs.is_empty() {
@@ -1432,10 +1440,18 @@ fn macro_row(
     } else {
         let mid = id.clone();
         let on = (targets == "selected" && !sel.is_empty()).then(|| sel.clone());
-        Button::new(("mc-run", i), root.tr("macro.run")).icon("play").small().disabled(cant).on_click(cx.listener(move |r, _, _, cx| {
-            r.run_macro(mid.clone(), on.clone(), cx)
+        Button::new(("mc-run", i), root.tr("macro.run")).icon("play").small().on_click(cx.listener(move |r, _, _, cx| {
+            if nobody {
+                r.toast = Some((r.tr("macro.noAccounts"), "warn".into()));
+                cx.notify();
+            } else if which {
+                run_where(r, &mid, cx);
+            } else {
+                r.run_macro(mid.clone(), on.clone(), cx)
+            }
         }))
     };
+    let run = div().relative().child(run).children(run_menu(root, &id, i, cx));
 
     let count = ids.len();
     let held = root.auto.drag.as_ref().is_some_and(|d| d.macros && d.id == id);
@@ -1480,6 +1496,43 @@ fn macro_row(
 }
 
 type MenuAct = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
+
+/// The accounts with a Roblox window open here, as Run's menu lists them.
+fn open_here(root: &Root) -> Vec<(String, String)> {
+    root.accounts().iter().filter(|a| crate::pages::accounts::is_local(a)).map(|a| (a.id.clone(), crate::pages::accounts::label(a))).collect()
+}
+
+/// Run pressed with no account selected: which of the open windows it is for is asked under the button; none open is said.
+fn run_where(r: &mut Root, id: &str, cx: &mut Context<Root>) {
+    let key = format!("run:{id}");
+    let just = r.auto.menu_closed.take().is_some_and(|(k, at)| k == key && at.elapsed().as_millis() < 300);
+    if open_here(r).is_empty() {
+        r.toast = Some((r.tr("macro.queuedNone"), "warn".into()));
+    } else {
+        r.auto.menu = (!just && r.auto.menu.as_deref() != Some(key.as_str())).then_some(key);
+    }
+    cx.notify();
+}
+
+fn run_menu(root: &Root, id: &str, i: usize, cx: &mut Context<Root>) -> Option<Div> {
+    let key = format!("run:{id}");
+    if root.auto.menu.as_deref() != Some(key.as_str()) {
+        return None;
+    }
+    let open = open_here(root);
+    let go = |ids: Vec<String>| -> MenuAct {
+        let id = id.to_string();
+        Box::new(move |r, _, cx| r.run_macro(id.clone(), Some(ids.clone()), cx))
+    };
+    let mut items: Vec<Option<(&'static str, String, bool, bool, MenuAct)>> = Vec::new();
+    if open.len() > 1 {
+        items.push(Some(("users", root.i18n.tn("macro.runAll", open.len() as i64, &[]), false, false, go(open.iter().map(|(id, _)| id.clone()).collect()))));
+        items.push(None);
+    }
+    items.extend(open.into_iter().map(|(id, name)| Some(("user", name, false, false, go(vec![id])))));
+    let list = menu_list(key.clone(), "mc-run-menu", i, items, cx).max_h(px(320.)).overflow_y_scroll();
+    Some(popup(PopAt::BelowRight(36.), SharedString::from(format!("mc-pop-{key}")), true, list))
+}
 
 /// A macro's "…": Fix (its last run stopped: the editor at that step), Edit, Duplicate, Export, pause or resume (one
 /// that runs by itself), its place, Delete (MacrosView.tsx's row menu). A second click on the button, or a click

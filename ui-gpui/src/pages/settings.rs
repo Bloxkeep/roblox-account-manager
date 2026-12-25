@@ -170,10 +170,15 @@ pub struct Data {
 /// `el`, the row named `key`: when it is the row asked for (`Data::spot`), the page is scrolled to put it a little
 /// under the view's top on the first frame it is laid out, and it lights up in the accent colour, fading over 1.6 s.
 pub(crate) fn spotted(root: &Root, key: &str, el: AnyElement) -> AnyElement {
-    let Some((_, at, done)) = root.settings.spot.clone().filter(|s| s.0 == key && s.1.elapsed().as_secs_f32() < 3.) else {
-        return el;
-    };
-    let scroll = root.settings.scroll.clone();
+    match root.settings.spot.clone().filter(|s| s.0 == key && s.1.elapsed().as_secs_f32() < 3.) {
+        Some((_, at, done)) => spot_light(key, at, done, root.settings.scroll.clone(), el),
+        None => el,
+    }
+}
+
+type Spot = (String, std::time::Instant, std::rc::Rc<std::cell::Cell<bool>>, ScrollHandle);
+
+fn spot_light(key: &str, at: std::time::Instant, done: std::rc::Rc<std::cell::Cell<bool>>, scroll: ScrollHandle, el: AnyElement) -> AnyElement {
     let place = canvas(
         move |bounds, window, _| {
             if done.get() {
@@ -292,7 +297,7 @@ fn settings_card(mark: Option<&'static str>, title: Option<String>, now: Option<
     if let Some(t) = &title {
         WORDS.with(|w| {
             if let Some(w) = w.borrow_mut().as_mut() {
-                w.push(with_en(t.clone(), &[t]));
+                w.push((String::new(), with_en(t.clone(), &[t])));
             }
         });
         TITLES.with(|l| {
@@ -325,26 +330,122 @@ fn rows_card(rows: Vec<AnyElement>) -> Div {
 thread_local! {
     /// While Settings is searched: the words (folded), whether the part being built matched by its name, and the rows
     /// that match, kept as they are (their switches still work) to be shown by part.
-    static FIND: std::cell::RefCell<Option<(String, bool, Vec<AnyElement>)>> = const { std::cell::RefCell::new(None) };
-    /// While searched in Vietnamese: each text's English words, so "proxy" or "backup" finds its row too.
+    static FIND: std::cell::RefCell<Option<(Vec<String>, bool, Vec<AnyElement>)>> = const { std::cell::RefCell::new(None) };
+    /// While searched: the other words each text is found by (its English, `ALSO`), so "proxy" or "nền tối" finds its row.
     static EN: std::cell::RefCell<Option<std::rc::Rc<std::collections::HashMap<String, String>>>> = const { std::cell::RefCell::new(None) };
     /// That map, made once (the words don't change while the app runs): the search used to make it again every frame.
     static EN_MADE: std::cell::RefCell<Option<(&'static str, std::rc::Rc<std::collections::HashMap<String, String>>)>> = const { std::cell::RefCell::new(None) };
     /// While searched: the names of the groups the part being built has.
     static TITLES: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
-    /// While the palette reads the parts: every row's words and group's name of the part being built.
-    static WORDS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// While the palette reads the parts: every row's name and words, and the groups' (without a name), of the part being
+    /// built.
+    static WORDS: std::cell::RefCell<Option<Vec<(String, String)>>> = const { std::cell::RefCell::new(None) };
+    /// While a part is built with a row to bring into view: that row (`Data::spot`).
+    static SPOT: std::cell::RefCell<Option<Spot>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Each part's rows and group names, for the palette to find a part by one of its settings (app.js's palette read
-/// every Settings page's row and group titles). Built as the search builds them; nothing is shown.
-pub fn part_words(root: &Root, cx: &mut Context<Root>) -> Vec<(Part, Vec<String>)> {
+/// What people call a setting besides its name, in Vietnamese and English (the languages the other words are in too).
+const ALSO: [(&str, &str); 50] = [
+    ("set.language", "tiếng việt, tiếng anh, english, vietnamese, translate, dịch"),
+    ("set.theme", "nền tối, nền sáng, giao diện tối, giao diện sáng, dark mode, light mode, màu, hình nền, wallpaper, skin"),
+    ("th.sysDark", "nền tối, dark mode, giao diện tối"),
+    ("th.sysLight", "nền sáng, light mode, giao diện sáng"),
+    ("set.logPath", "file lỗi, file log, error.log, console, báo lỗi, bug"),
+    ("fb.title", "báo lỗi, bug, report, liên hệ, contact, support"),
+    ("rc.fps", "khung hình, unlock fps, mở khóa fps, giật, lag, frame rate"),
+    ("rc.graphics", "chất lượng hình, độ nét, lag, quality"),
+    ("rc.volume", "âm thanh, tiếng, loa, sound, mute"),
+    ("rc.noEffects", "giảm lag, bóng, shadow, particles"),
+    ("rcfg.title", "fps, đồ họa, giảm lag, fflag, fast flags, graphics"),
+    ("set.mute", "âm thanh, tiếng, sound, volume, loa"),
+    ("set.ramLimit", "giảm ram, nhẹ máy, lag, memory"),
+    ("set.trim", "giảm ram, nhẹ máy, dọn ram, memory"),
+    ("ram.clean", "giảm ram, giải phóng, memory, free"),
+    ("set.g.memory", "giảm ram, nhẹ máy, lag, memory, hiệu năng"),
+    ("set.cpuLimit", "giảm lag, nhẹ máy, nóng máy"),
+    ("set.cpuTotal", "giảm lag, nhẹ máy, nóng máy"),
+    ("set.cores", "giảm lag, nhẹ máy, priority"),
+    ("set.antiAfk", "treo máy, 20 phút, idle, kick, afk"),
+    ("set.antiAfkEvery", "anti afk, treo máy"),
+    ("set.antiAfkKey", "anti afk, treo máy"),
+    ("set.rejoin", "bị văng, bị kick, mất kết nối, disconnect, reconnect, auto rejoin, crash"),
+    ("set.rejoinWait", "auto rejoin, vào lại"),
+    ("set.rejoinSame", "auto rejoin, vào lại"),
+    ("set.autoSolveCaptcha", "xác minh, người thật, bot check, verify"),
+    ("set.notify", "thông báo, tiếng báo, alert, notification"),
+    ("set.phoneOn", "ntfy, điện thoại, phone, thông báo"),
+    ("set.boot", "khởi động cùng windows, startup, autostart, chạy lúc mở máy"),
+    ("set.tray", "đóng xuống khay, minimize, chạy ngầm, thoát hẳn, tắt hẳn, quit"),
+    ("set.multi", "nhiều cửa sổ, nhiều tài khoản, multi instance, mở nhiều roblox, song song"),
+    ("set.winLayout", "sắp xếp cửa sổ, chia màn hình, lưới, tile, grid, arrange"),
+    ("set.openAs", "sắp xếp cửa sổ, thu nhỏ, ẩn cửa sổ, minimize"),
+    ("set.rename", "tên cửa sổ, tiêu đề, title"),
+    ("set.client", "bloxstrap, fishstrap, voidstrap, trình mở, launcher"),
+    ("set.delay", "thời gian chờ, giãn cách, delay, từng tài khoản"),
+    ("rbx.hold", "phiên bản roblox, hạ bản, downgrade, chặn cập nhật, version"),
+    ("exe.title", "wave, xeno, solara, hack, script, exploit"),
+    ("set.master", "mật khẩu, password, khóa app, pin"),
+    ("set.autoLock", "mật khẩu, khóa app, lock"),
+    ("set.hideNames", "che tên, quay video, stream, ẩn tài khoản"),
+    ("bk.title", "sao lưu, khôi phục, chuyển máy, restore, import, export"),
+    ("iv.setRow", "chuyển máy, khôi phục, restore, nhập file"),
+    ("upd.auto", "cập nhật, phiên bản mới, update"),
+    ("set.effects", "hiệu ứng, chuyển động, animation, motion"),
+    ("read.size", "chữ to, chữ nhỏ, font size, phóng to, zoom"),
+    ("read.font", "kiểu chữ, phông chữ, typeface"),
+    ("set.hotkeys", "bàn phím, tổ hợp phím, shortcut, keyboard"),
+    ("set.pet", "mèo, chó, thú nuôi, cat, dog"),
+    ("dc.on", "webhook, bot, discord, thông báo"),
+];
+
+/// The row that opens to show the row named by a key: a search's way to one of them opens it first.
+const IN_FOLD: [(&str, &[&str]); 8] = [
+    ("on-window", &["set.rename", "set.pictures", "set.taskbar"]),
+    ("launch-more", &["set.ownLinks", "set.closeAfterLeave"]),
+    ("anti-afk", &["set.antiAfkEvery", "set.antiAfkKey"]),
+    ("rejoin", &["set.rejoinWait", "set.rejoinSame", "set.hop", "set.hopInterval"]),
+    ("notify", &["set.notify.drop", "set.notify.schedule", "set.notify.signin", "set.notify.ram", "set.notify.launch"]),
+    ("phone", &["set.phoneTopic"]),
+    ("auto-update", &["upd.beta"]),
+    ("effects", &["set.glassBlocks", "set.popupMotion", "set.motionFps", "set.stillBehind"]),
+];
+/// The same for Readability (its key, and what stands in it).
+const IN_READING: [&str; 7] = ["read.focus", "read.size", "read.bold", "read.panel", "read.cards", "read.rail", "read.gif"];
+/// The rows of Roblox's own set of settings, shown once it is the mode chosen.
+const IN_OWN: [&str; 12] = [
+    "rc.fps", "rc.graphics", "rc.volume", "rc.noEffects", "rc.mode", "set.ramLimit", "set.ramLimitOpen", "set.trim", "set.mute", "set.cores", "set.cpuLimit", "set.cpuTotal",
+];
+
+/// To a setting by its name (the quick search): its part, what it is folded in opened, the row brought into view and lit
+/// up once.
+pub fn show_row(r: &mut Root, part: Part, title: &str, window: &mut Window, cx: &mut Context<Root>) {
+    open_part(r, part, window, cx);
+    let is = |r: &Root, key: &str| r.tr(key) == title;
+    for (fold, keys) in IN_FOLD {
+        if keys.iter().any(|k| is(r, k)) {
+            r.settings.open.insert(fold);
+        }
+    }
+    if IN_READING.iter().any(|k| is(r, k)) {
+        r.settings.open.insert("readability");
+    }
+    if IN_OWN.iter().any(|k| is(r, k)) {
+        r.settings.rc_custom = true;
+    }
+    r.settings.scroll.set_offset(point(px(0.), px(0.)));
+    r.settings.spot = Some((title.to_string(), std::time::Instant::now(), Default::default()));
+    r.go(crate::pages::Page::Settings);
+}
+
+/// Each part's rows (their names, and the words they are found by) and its groups (without a name), for the palette to
+/// find each setting. Built as the search builds them; nothing is shown.
+pub fn part_words(root: &Root, cx: &mut Context<Root>) -> Vec<(Part, Vec<(String, String)>)> {
     EN.with(|m| *m.borrow_mut() = en_of(root));
     let out = Part::ALL
         .into_iter()
         .map(|p| {
             // (A query no row has: every row is read, none is kept.)
-            FIND.with(|f| *f.borrow_mut() = Some(("\u{1}".into(), false, Vec::new())));
+            FIND.with(|f| *f.borrow_mut() = Some((vec!["\u{1}".into()], false, Vec::new())));
             WORDS.with(|w| *w.borrow_mut() = Some(Vec::new()));
             let _ = build_part(root, p, false, 900., cx);
             FIND.with(|f| f.borrow_mut().take());
@@ -421,6 +522,7 @@ fn row(title: impl Into<SharedString>, desc: Option<String>, ctl: impl IntoEleme
 
 /// A row whose name is more than words (a badge beside it, a path under it): `words` is what the search reads.
 fn row_el(words: String, title: impl IntoElement, desc: Option<String>, ctl: impl IntoElement) -> AnyElement {
+    let name = words.clone();
     let words = with_en(format!("{words} {}", desc.as_deref().unwrap_or_default()), &[&words, desc.as_deref().unwrap_or_default()]);
     let el = div()
         .px(px(ROW_X))
@@ -436,7 +538,7 @@ fn row_el(words: String, title: impl IntoElement, desc: Option<String>, ctl: imp
         .child(row_words(title, desc).min_w(px(160.)))
         .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).child(ctl))
         .into_any_element();
-    found(&words, el)
+    found_as(&name, &words, el)
 }
 
 const ROW_X: f32 = 18.;
@@ -458,27 +560,30 @@ fn row_words(title: impl IntoElement, desc: Option<String>) -> Div {
 fn row_wide(title: impl Into<SharedString>, desc: Option<String>, ctl: impl IntoElement) -> AnyElement {
     let title: SharedString = title.into();
     let words = with_en(format!("{title} {}", desc.as_deref().unwrap_or_default()), &[&title, desc.as_deref().unwrap_or_default()]);
-    let el = div().px(px(ROW_X)).pt(px(14.)).pb(px(18.)).flex().flex_col().gap(px(14.)).child(row_words(title, desc)).child(ctl).into_any_element();
-    found(&words, el)
+    let el = div().px(px(ROW_X)).pt(px(14.)).pb(px(18.)).flex().flex_col().gap(px(14.)).child(row_words(title.clone(), desc)).child(ctl).into_any_element();
+    found_as(&title, &words, el)
 }
 
-/// Each text's English (I18n::en_by_own) while the page is in another language, made the first time it is asked (and
-/// again for another language).
+/// The other words each text is found by: its English (I18n::en_by_own) while the page is in another language, and what
+/// people call it (`ALSO`). Made the first time it is asked (and again for another language).
 fn en_of(root: &Root) -> Option<std::rc::Rc<std::collections::HashMap<String, String>>> {
-    if root.i18n.lang == "en" {
-        return None;
-    }
     let lang = root.i18n.lang;
     Some(EN_MADE.with(|m| {
         let mut m = m.borrow_mut();
         if m.as_ref().is_none_or(|(l, _)| *l != lang) {
-            *m = Some((lang, std::rc::Rc::new(root.i18n.en_by_own())));
+            let mut words = if lang == "en" { Default::default() } else { root.i18n.en_by_own() };
+            for (key, also) in ALSO {
+                let w: &mut String = words.entry(root.tr(key)).or_default();
+                w.push(' ');
+                w.push_str(also);
+            }
+            *m = Some((lang, std::rc::Rc::new(words)));
         }
         m.as_ref().map(|(_, words)| words.clone()).unwrap_or_default()
     }))
 }
 
-/// A row's words, and while searched in Vietnamese the English of its name and description too.
+/// A row's words, and while searched the others its name and description are found by.
 fn with_en(words: String, parts: &[&str]) -> String {
     EN.with(|m| match m.borrow().as_ref() {
         Some(m) => {
@@ -492,14 +597,22 @@ fn with_en(words: String, parts: &[&str]) -> String {
 /// A built row as the search sees it: shown as is with no search; with one, kept for the results when its words (or
 /// its part's name) match, and an empty spot in the part's own card either way.
 pub(super) fn found(words: &str, el: AnyElement) -> AnyElement {
+    found_as("", words, el)
+}
+
+/// The same for a row with a name of its own: the quick search lists it by that name, and can bring it into view.
+pub(super) fn found_as(name: &str, words: &str, el: AnyElement) -> AnyElement {
     WORDS.with(|w| {
         if let Some(w) = w.borrow_mut().as_mut() {
-            w.push(words.to_string());
+            w.push((name.to_string(), words.to_string()));
         }
     });
-    let hit = FIND.with(|f| f.borrow().as_ref().map(|(q, all, _)| *all || folded(words).contains(q.as_str())));
+    let hit = FIND.with(|f| f.borrow().as_ref().map(|(q, all, _)| *all || has_words(q, &plain(words))));
     match hit {
-        None => el,
+        None => match SPOT.with(|s| s.borrow().clone()).filter(|s| !name.is_empty() && s.0 == name) {
+            Some((_, at, done, scroll)) => spot_light(name, at, done, scroll, el),
+            None => el,
+        },
         Some(true) => {
             FIND.with(|f| {
                 if let Some((_, _, found)) = f.borrow_mut().as_mut() {
@@ -516,6 +629,7 @@ pub(super) fn found(words: &str, el: AnyElement) -> AnyElement {
 /// if it has one, and a chevron; its rows show under it once opened, a step in. The name or the chevron opens it, so
 /// its switch still only switches. While searched its rows are read too, so the search finds them.
 fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, desc: Option<String>, ctl: Option<AnyElement>, kids: Vec<AnyElement>) -> AnyElement {
+    let row_name = title.clone();
     let open = root.settings.open.contains(key);
     let words = with_en(format!("{title} {}", desc.as_deref().unwrap_or_default()), &[&title, desc.as_deref().unwrap_or_default()]);
     let flip = move |r: &mut Root, cx: &mut Context<Root>| {
@@ -558,7 +672,7 @@ fn fold(root: &Root, cx: &mut Context<Root>, key: &'static str, title: String, d
         )
         .child(div().flex_none().flex().items_center().justify_end().gap(px(8.)).children(ctl))
         .into_any_element();
-    let head = found(&words, head);
+    let head = found_as(&row_name, &words, head);
     if !open && !finding() {
         return head;
     }
@@ -1099,7 +1213,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let build = |p: Part, cx: &mut Context<Root>| build_part(root, p, wide && !finding(), width - nav_w - 3. * PAGE_X, cx);
     // Words in the search box: every part is built, and only its rows that match are shown, under the part's name (a
     // part whose name matches shows all its rows); Open goes to that part.
-    let q = folded(root.set_q.read(cx).value().trim());
+    let q = search_words(&root.set_q.read(cx).value());
     let searching = !q.is_empty();
     // The English words a search set up go once it is cleared: left, every later frame looked each row up in them.
     if !searching {
@@ -1108,9 +1222,17 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let mut hits = 0usize;
     let body: Vec<Div> = if searching {
         let mut out = Vec::new();
+        let mut strict = 0usize;
         EN.with(|m| *m.borrow_mut() = en_of(root));
-        for p in Part::ALL {
-            let all = folded(&root.tr(p.title())).contains(q.as_str()) || folded(&root.i18n.en(p.title())).contains(q.as_str());
+        // (Nothing has every word: once more without the ones said around it, "đổi" in "đổi ngôn ngữ".)
+        for (q, p) in [Some(q.clone()), looser(&q)].into_iter().flatten().enumerate().flat_map(|(n, q)| Part::ALL.map(|p| ((n, q.clone()), p))) {
+            let (again, q) = q;
+            if again == 0 {
+                strict = hits;
+            } else if strict > 0 {
+                break;
+            }
+            let all = has_words(&q, &plain(&format!("{} {}", root.tr(p.title()), root.i18n.en(p.title()))));
             FIND.with(|f| *f.borrow_mut() = Some((q.clone(), all, Vec::new())));
             TITLES.with(|l| *l.borrow_mut() = Some(Vec::new()));
             let _ = build(p, cx);
@@ -1118,7 +1240,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             // A group's name that matches (app.js's set-grp-title, in either language) shows its rows: the part is
             // built again with all its rows.
             let titles = TITLES.with(|l| l.borrow_mut().take()).unwrap_or_default();
-            if !all && titles.iter().any(|t| folded(&with_en(t.clone(), &[t])).contains(q.as_str())) {
+            if !all && titles.iter().any(|t| has_words(&q, &plain(&with_en(t.clone(), &[t])))) {
                 FIND.with(|f| *f.borrow_mut() = Some((q.clone(), true, Vec::new())));
                 let _ = build(p, cx);
                 found = FIND.with(|f| f.borrow_mut().take()).map(|(_, _, v)| v).unwrap_or_default();
@@ -1150,7 +1272,10 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         }
         out
     } else {
-        build(part, cx)
+        SPOT.with(|s| *s.borrow_mut() = root.settings.spot.clone().filter(|s| s.1.elapsed().as_secs_f32() < 3.).map(|(name, at, done)| (name, at, done, root.settings.scroll.clone())));
+        let body = build(part, cx);
+        SPOT.with(|s| s.borrow_mut().take());
+        body
     };
     // BLOXKEEP_SHOT_SCROLL=<px>: a shot of the page further down, once its content has been laid out.
     #[cfg(feature = "shot")]
@@ -1209,6 +1334,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     // The list of parts: the panel's left column, its own ground to the panel's foot. With glass on the blocks only it
     // is a block of its own, as tall as its list and no more, a gap round it: the whole column as one pane of glass
     // ran on empty to the panel's foot.
+    let foot = crate::scrolled::foot();
     let nav_col = if crate::theme::glass_blocks() {
         div()
             .h_full()
@@ -1218,7 +1344,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
             // (Its block's edge on the page's margin, under the title, as every page's blocks are.)
             .pl(px(PAGE_X))
             .pt(px(12.))
-            .pb(px(16.))
+            .pb(px(16. + foot))
             .child(crate::kit::block_of(R_L, ca(GROUND, 0.34)).min_h_0().flex().flex_col().overflow_hidden().child(div().id("set-nav").min_h_0().overflow_y_scroll().child(nav)))
             .into_any_element()
     } else {
@@ -1238,16 +1364,17 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
         .child(
             div().flex_1().min_h_0().flex().child(nav_col).child(
                 // (The list stops a little above the panel's foot, so a row cut there reads as going on under the
-                // edge, not as touching the status bar: the shots had "Wait between accounts" cut flush at the foot.)
+                // edge, not as touching the status bar: the shots had "Wait between accounts" cut flush at the foot.
+                // With no panel it goes on under the bar's pills.)
                 div()
                     .flex_1()
                     .min_w_0()
                     .relative()
                     .flex()
                     .flex_col()
-                    .pb(px(16.))
+                    .pb(px(if foot > 0. { 0. } else { 16. }))
                     .child(
-                        div().id("set-body").flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(&root.settings.scroll).child(
+                        div().id("set-body").flex_1().min_h_0().w_full().pb(px(foot)).overflow_y_scroll().track_scroll(&root.settings.scroll).child(
                             div()
                                 // (The page's margin on both sides, as every page has: capped at 1180 and centred, its
                                 // right edge sat 75 px in from the search box over it.)
@@ -1263,7 +1390,7 @@ pub fn settings(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
                         ),
                     )
                     // A scroll bar while the page is longer than the window, so a row cut at the foot reads as "more below".
-                    .child(crate::pages::auto::scroll_bar("set-bar", &root.settings.scroll).bottom(px(16.))),
+                    .child(crate::pages::auto::scroll_bar("set-bar", &root.settings.scroll).bottom(px(foot.max(16.)))),
             ),
         )
         .into_any_element()
@@ -1579,12 +1706,29 @@ fn perf(root: &Root, wide: bool, cx: &mut Context<Root>) -> Vec<Div> {
     let on_n = accounts.iter().filter(|a| a.auto_rejoin).count();
     let all_on = total > 0 && on_n == total;
     let ids: Vec<String> = accounts.iter().map(|a| a.id.as_str().to_string()).collect();
-    let rejoin = switch("s-rejoin", all_on, cx, move |r, on, cx| {
-        r.ask_typed::<i64>(Cmd::SetAutoRejoin { enabled: on, ids: ids.clone().iter().map(|x| x.to_string()).collect() }, cx, move |r, n| {
+    let set_rejoin = move |r: &mut Root, on: bool, ids: &[String], cx: &mut Context<Root>| {
+        r.ask_typed::<i64>(Cmd::SetAutoRejoin { enabled: on, ids: ids.to_vec() }, cx, move |r, n| {
             let text = r.i18n.tn(if on { "t.rejoinOn" } else { "t.rejoinOff" }, n, &[]);
             r.ok(text);
         })
-    })
+    };
+    let rejoin = {
+        let this = cx.entity().downgrade();
+        Switch::new("s-rejoin", all_on).on_toggle(move |on, window, cx| {
+            let (on, ids) = (*on, ids.clone());
+            let _ = this.update(cx, |r, cx| {
+                // On for some only: each was chosen, and one press would write over them all.
+                if on_n > 0 && !all_on {
+                    let count = [("n", on_n.to_string()), ("total", total.to_string())];
+                    let words: Vec<(&str, &str)> = count.iter().map(|(k, v)| (*k, v.as_str())).collect();
+                    let (title, text, ok) = (r.tr("set.rejoin"), r.i18n.tv("set.rejoinAsk", &words), r.i18n.tv("set.rejoinAll", &words));
+                    r.confirm(title, text, ok, false, None, window, cx, move |r, cx| set_rejoin(r, true, &ids, cx));
+                } else {
+                    set_rejoin(r, on, &ids, cx);
+                }
+            });
+        })
+    }
     .disabled(total == 0);
     let rejoin_ctl = div()
         .flex()

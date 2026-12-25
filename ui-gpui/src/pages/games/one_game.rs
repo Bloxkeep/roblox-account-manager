@@ -1,4 +1,5 @@
 // ───────────────────────── one game ─────────────────────────
+use crate::icon_play::Move;
 use super::*;
 
 pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut Context<Root>) -> impl IntoElement {
@@ -108,7 +109,7 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
     {
         root.games.page_scroll.set_offset(point(px(0.), px(-y)));
     }
-    crate::scrolled::with_bar("game-page", &root.games.page_scroll, div().id("game-page").size_full().overflow_y_scroll().track_scroll(&root.games.page_scroll).child(
+    crate::scrolled::with_bar("game-page", &root.games.page_scroll, div().id("game-page").size_full().pb(px(crate::scrolled::foot())).overflow_y_scroll().track_scroll(&root.games.page_scroll).child(
         div()
             .flex()
             .flex_col()
@@ -125,7 +126,7 @@ pub(super) fn page(root: &Root, all: &[Game], open: Open, width: f32, cx: &mut C
             .children(details.and_then(|d| community_panel(root, d.creator_group_id.unwrap_or(0), cx))
                 .map(|panel| div().px(px(PAGE_X)).child(panel)))
             .when_some(root.games.picking.as_ref().filter(|(g, _)| *g == open.id).map(|(_, p)| p.clone()), |d, ticked| {
-                d.child(div().px(px(PAGE_X)).child(join(root, place, ticked, inner, cx)))
+                d.child(div().relative().px(px(PAGE_X)).child(join(root, place, ticked, inner, cx)).child(brought_into_view(root)))
             })
             .when(!only_overview || game.is_some_and(|g| g.added), |d| d.child(tabs))
             .child(div().px(px(PAGE_X)).child(content)),
@@ -265,12 +266,68 @@ pub(super) fn preselected_join_accounts(root: &Root) -> HashSet<String> {
         .collect()
 }
 
+/// Play pressed before there was any account: the first one added is ticked in the row that waited for it.
+pub fn tick_first(r: &mut Root) {
+    let none = r.accounts().is_empty();
+    if none || !r.games.pick_first {
+        r.games.pick_first = none && r.games.picking.is_some();
+        return;
+    }
+    let came: Vec<String> = r.accounts().iter().filter(|a| crate::pages::accounts::can_join_game(a)).map(|a| a.id.clone()).collect();
+    if came.is_empty() {
+        return;
+    }
+    r.games.pick_first = false;
+    if let Some((_, ticked)) = r.games.picking.as_mut() {
+        ticked.extend(came);
+    }
+}
+
+/// Over the row Play opens: just opened, the page moves as little as shows it whole (its top first, in a window lower
+/// than it), clear of the pills at the foot.
+fn brought_into_view(root: &Root) -> impl IntoElement {
+    let (scroll, show) = (root.games.page_scroll.clone(), root.games.pick_show.clone());
+    // (Read here: it is the page's only while the page is being made.)
+    let foot = px(crate::scrolled::foot());
+    canvas(
+        move |bounds, window, _| {
+            if !show.get() {
+                return;
+            }
+            let view = scroll.bounds();
+            if view.size.height <= px(1.) {
+                window.refresh();
+                return;
+            }
+            show.set(false);
+            const ROOM: Pixels = px(14.);
+            let (top, bottom) = (bounds.top() - view.top(), bounds.bottom() - view.top());
+            let end = view.size.height - foot - ROOM;
+            let by = if top < ROOM || bottom - top > end - ROOM {
+                ROOM - top
+            } else if bottom > end {
+                end - bottom
+            } else {
+                return;
+            };
+            let off = scroll.offset();
+            scroll.set_offset(point(off.x, (off.y + by).min(px(0.)).max(-scroll.max_offset().y)));
+            window.refresh();
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// A server picked in the Servers tab: open Play's account picker for that server.
 pub fn pick_for_server(r: &mut Root, job: String) {
     let Some(open) = r.games.open.as_ref().map(|o| o.id.clone()) else { return };
     if !r.games.picking.as_ref().is_some_and(|(g, _)| *g == open) {
         r.games.picking = Some((open, preselected_join_accounts(r)));
     }
+    // (The row stands over the tabs: from down the list of servers it opened out of sight.)
+    r.games.pick_show.set(true);
     r.games.pick_job = Some(job);
     r.games.pick_place = None;
     // (A link pasted before would send the server's Job ID to that link's place.)
@@ -556,10 +613,16 @@ pub(super) fn join(root: &Root, place: i64, ticked: HashSet<String>, width: f32,
         .unwrap_or_default();
     let eligible: Vec<&AccountDto> = root.accounts().iter().filter(|a| can_join_game(a) && !banned.contains(a.id.as_str())).collect();
     let ids: Vec<String> = eligible.iter().filter_map(|a| Some(a.id.as_str())).map(str::to_string).collect();
+    // The others stay in sight after them with what keeps them out, those one sign-in away first: left out, they
+    // looked lost.
+    let mut kept_out: Vec<(&AccountDto, Out)> = root.accounts().iter().filter_map(|a| kept_out(a, &banned).map(|why| (a, why))).collect();
+    kept_out.sort_by_key(|(_, why)| *why as u8);
+    let everyone = ids.len() + kept_out.len();
     let n = ids.iter().filter(|i| ticked.contains(*i)).count();
     let query = root.games.join_search.as_ref().map(|search| search.read(cx).value().trim().to_string()).unwrap_or_default();
     let rows: Vec<_> = eligible.into_iter().filter(|account| crate::pages::accounts::found(account, &query)).collect();
     let visible: Vec<String> = rows.iter().map(|account| account.id.as_str().to_string()).collect();
+    let out: Vec<(AccountDto, Out)> = kept_out.into_iter().filter(|(a, _)| crate::pages::accounts::found(a, &query)).map(|(a, why)| (a.clone(), why)).collect();
     let all_on = !visible.is_empty() && visible.iter().all(|id| ticked.contains(id));
     let head = div()
         .flex()
@@ -634,23 +697,31 @@ pub(super) fn join(root: &Root, place: i64, ticked: HashSet<String>, width: f32,
                 },
             )))
         });
-    let body = if !ids.is_empty() && visible.is_empty() {
+    let body = if everyone > 0 && visible.is_empty() && out.is_empty() {
         div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gp.pickNoMatch")).into_any_element()
-    } else if !ids.is_empty() {
+    } else if everyone > 0 {
         let this = cx.weak_entity();
         let rows: Vec<_> = rows.into_iter().cloned().collect();
         let space = (width - 52.).max(0.);
         let columns = grid_fit(space, 220., 8.).0.min(4);
         let tile = ((space - (columns - 1) as f32 * 8.) / columns as f32).floor();
-        let count = rows.len().div_ceil(columns);
+        let whole = rows.len() + out.len();
+        let count = whole.div_ceil(columns);
         let max_rows = ((root.window_h.get() * 0.31) / 56.).floor().clamp(2., 4.) as usize;
         let height = (count.min(max_rows) * 56) as f32;
+        let out_words = OutWords {
+            why: [root.tr("card.expired"), root.tr("act.opening"), root.tr("act.bannedByGame"), root.tr("card.banned")],
+            sign_in: root.tr("card.relogin"),
+        };
         let list = uniform_list("gm-pick-accounts", count, move |range, _, cx| {
             range.map(|row| {
                 let first = row * columns;
                 div().h(px(56.)).w_full().flex().gap(px(8.)).children(
-                    (first..(first + columns).min(rows.len())).map(|i| {
-                        div().w(px(tile)).flex_none().child(join_account(i, &rows[i], &ticked, this.clone(), cx))
+                    (first..(first + columns).min(whole)).map(|i| {
+                        div().w(px(tile)).flex_none().child(match rows.get(i) {
+                            Some(account) => join_account(i, account, &ticked, this.clone(), cx),
+                            None => out_account(i, &out[i - rows.len()], &out_words, this.clone(), cx),
+                        })
                     }),
                 )
             }).collect::<Vec<_>>()
@@ -667,23 +738,76 @@ pub(super) fn join(root: &Root, place: i64, ticked: HashSet<String>, width: f32,
     } else if root.accounts().is_empty() {
         div()
             .flex()
-            .items_center()
-            .gap(px(12.))
-            .text_size(px(T_M))
-            .text_color(c(MUTED))
-            .child(root.tr("gp.noAccounts"))
-            .child(Button::new("gm-add", root.tr("gp.addAccount")).icon("plus").small().on_click(cx.listener(|r, _, _, cx| r.add_account(cx))))
+            .flex_col()
+            .gap(px(14.))
+            .child(div().text_size(px(T_M)).line_height(px(19.)).text_color(c(TEXT_2)).child(root.tr("gp.needAcc")))
+            .child(crate::pages::accounts::start::first_account(root, false, cx))
             .into_any_element()
     } else {
         div().text_size(px(T_M)).text_color(c(MUTED)).child(root.tr("gp.noneCanJoin")).into_any_element()
     };
     surface().p(px(18.)).flex().flex_col().gap(px(12.)).child(head)
-        .when(ids.len() > 8 || !query.is_empty(), |d| {
+        .when(everyone > 8 || !query.is_empty(), |d| {
             d.children(root.games.join_search.as_ref().map(|search| {
                 div().max_w(px(320.)).w_full().child(field(search, Some("search")))
             }))
         })
         .child(body)
+}
+
+/// What keeps an account out of the game being chosen for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Out {
+    /// Its sign-in is gone: one sign-in away.
+    SignedOut,
+    Opening,
+    BannedByGame,
+    Banned,
+}
+
+/// Why `a` can't be ticked for a game that has banned `banned`; None when it can.
+pub(super) fn kept_out(a: &AccountDto, banned: &HashSet<String>) -> Option<Out> {
+    if a.banned {
+        Some(Out::Banned)
+    } else if a.cookie_valid == Some(false) {
+        Some(Out::SignedOut)
+    } else if a.state == "launching" {
+        Some(Out::Opening)
+    } else if banned.contains(a.id.as_str()) {
+        Some(Out::BannedByGame)
+    } else {
+        None
+    }
+}
+
+pub(super) struct OutWords {
+    why: [String; 4],
+    sign_in: String,
+}
+
+/// An account that can't be ticked: faint, with why under its name; one signed out opens its sign-in.
+fn out_account(i: usize, (account, why): &(AccountDto, Out), words: &OutWords, root: WeakEntity<Root>, cx: &mut App) -> Hot {
+    use crate::pages::accounts::{avatar, label};
+    let id = account.id.as_str().to_string();
+    let name = label(account);
+    let signs = *why == Out::SignedOut;
+    let tooltip: SharedString = format!("{name}, @{}", account.username.as_str()).into();
+    hot(("gm-pick", i))
+        .h(px(48.)).w_full().px(px(8.)).rounded(px(R_M)).flex().items_center().gap(px(8.))
+        .border_1().border_color(c(LINE))
+        .tones(ca(WHITE, 0.), if signs { c(RAISED_2) } else { ca(WHITE, 0.) })
+        .child(div().flex_none().opacity(0.5).child(avatar(account, 28., RAISED, cx)))
+        .child(div().min_w_0().flex_1().flex().flex_col()
+            .child(div().truncate().text_size(px(T_M)).font_weight(FontWeight::MEDIUM).text_color(c(if signs { TEXT_2 } else { MUTED })).child(name))
+            .child(div().truncate().text_size(px(T_S)).text_color(c(if signs { BAD } else { MUTED })).child(words.why[*why as usize].clone())))
+        .tooltip(move |_, cx| cx.new(|_| Tip(tooltip.clone())).into())
+        .when(signs, |d| {
+            d.cursor_pointer()
+                .child(div().flex_none().text_size(px(T_S)).font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT)).child(words.sign_in.clone()))
+                .on_click(move |_, window, cx| {
+                    let _ = root.update(cx, |r, cx| crate::pages::quick::open_for(r, &id, window, cx));
+                })
+        })
 }
 
 pub(super) fn join_account(i: usize, account: &AccountDto, ticked: &HashSet<String>, root: WeakEntity<Root>, cx: &mut App) -> Hot {
@@ -992,7 +1116,7 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
             .font_weight(FontWeight::SEMIBOLD)
             .font_features(tnum())
             .text_color(if on { lit } else { ca(WHITE, 1.) })
-            .child(icon(if on { "starFill" } else { "star" }, 15., if on { lit } else { ca(WHITE, 1.) }))
+            .child(if on { crate::icon_play::icon(format!("fav-{universe}"), Move::StarFill, 15., lit, lit).into_any_element() } else { icon("star", 15., ca(WHITE, 1.)).into_any_element() })
             .child(big(root, n as f64))
             .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
             .on_click(cx.listener(move |r, _, _, cx| set_mine(r, place, universe, None, cx)))
@@ -1087,6 +1211,7 @@ pub(super) fn hero(root: &Root, all: &[Game], game: Option<&Game>, details: Opti
         let (id, picking) = (open.id.clone(), root.games.picking.as_ref().is_some_and(|(g, _)| *g == open.id));
         acts = acts.child(div().w(px(150.)).flex().child(Button::new("gm-play", root.tr("gp.play")).icon("play").primary().big().wide().on_click(cx.listener(move |r, _, _, cx| {
             r.games.picking = if picking { None } else { Some((id.clone(), preselected_join_accounts(r))) };
+            r.games.pick_show.set(!picking);
             r.games.pick_job = None;
             r.games.pick_link = None;
             r.games.pick_place = None;
@@ -1179,7 +1304,7 @@ pub(super) fn act_tiles(root: &Root, details: Option<&GameDetails>, place: i64, 
         "gm-join-friends",
         lead,
         root.tr("gp.joinFriends"),
-        if n > 0 { root.i18n.tv("gp.friendsHere", &[("n", &n.to_string())]) } else { root.tr("gp.noFriends") },
+        if n > 0 { root.i18n.tv("gp.friendsHere", &[("n", &n.to_string())]) } else { root.tr(if root.accounts().is_empty() { "gp.noAccounts" } else { "gp.noFriends" }) },
         "chevronRight",
         n > 0,
     )
@@ -1253,8 +1378,12 @@ pub(super) fn page_keys(root: &Root, game: Option<&Game>, open: &Open, name: &st
     if place > 0 && news.is_some() {
         let follow_on = news.as_ref().is_some_and(|n| n.followed);
         let game_id = open.id.clone();
+        let ink = c(if follow_on { FACE } else { TEXT_2 });
         let words = root.tr(if follow_on { "news.following" } else { "news.follow" });
-        keys = keys.child(act_key("gm-follow", "bell", None, follow_on, words.into()).on_click(cx.listener(move |r, _, _, _| {
+        keys = keys.child(act_key_with("gm-follow", crate::icon_play::icon("follow", Move::Bell, 17., ink, ink), None, follow_on, words.into()).on_click(cx.listener(move |r, _, _, _| {
+            if !follow_on {
+                crate::icon_play::again("follow");
+            }
             r.send(Cmd::FeedFollow { game: game_id.clone().to_string(), on: !follow_on })
         })));
     }
@@ -1457,8 +1586,9 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
     let liked = d.liked();
     if up.is_some() || down.is_some() || liked.is_some() {
         // Like and Dislike are the account's own, pressed here; greyed until it has played (Roblox's own rule).
-        let press = |id: &'static str, mark: &'static str, n: Option<i64>, vote: bool, tone: u32, cx: &mut Context<Root>| {
+        let press = |id: &'static str, m: Move, n: Option<i64>, vote: bool, tone: u32, cx: &mut Context<Root>| {
             let on = mine.vote == Some(vote);
+            let thumb = || crate::icon_play::icon(format!("vote-{vote}-{universe}"), m, 17., c(tone), c(tone));
             let tip: SharedString = if no_vote {
                 root.tr(mine.no_vote_words())
             } else {
@@ -1484,14 +1614,14 @@ pub(super) fn stat_tiles(root: &Root, details: Option<&GameDetails>, place: i64,
                 .text_size(px(if compact { T_S } else { T_M }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .font_features(tnum())
-                .when(vote, |d| d.child(icon(mark, 17., c(tone))))
+                .when(vote, |d| d.child(thumb()))
                 .children(n.map(|n| short_count(n)))
-                .when(!vote, |d| d.child(icon(mark, 17., c(tone))))
+                .when(!vote, |d| d.child(thumb()))
                 .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
                 .on_click(cx.listener(move |r, _, _, cx| set_mine(r, place, universe, Some(vote), cx)))
         };
-        let like = press("gp-like", "like", up, true, OK, cx);
-        let dislike = press("gp-dislike", "dislike", down, false, BAD, cx);
+        let like = press("gp-like", Move::Like, up, true, OK, cx);
+        let dislike = press("gp-dislike", Move::Dislike, down, false, BAD, cx);
         let pct = liked.unwrap_or(0.).clamp(0., 100.) as f32 / 100.;
         let label = match liked {
             Some(p) => root.i18n.tv("gp.likedPct", &[("n", &format!("{p:.0}"))]),
@@ -1538,6 +1668,11 @@ pub(super) const ACT_H: f32 = H_XL;
 /// A key of the row beside Play (Roblox's page has its acts so): an icon in a hairline square, with a number when it
 /// has one, its words in a tip; in the face colour when on.
 pub(super) fn act_key(id: &'static str, mark: &'static str, count: Option<String>, lit: bool, tip: SharedString) -> Stateful<Div> {
+    act_key_with(id, icon(mark, 17., c(if lit { FACE } else { TEXT_2 })), count, lit, tip)
+}
+
+/// The same with an icon made elsewhere (one that moves: icon_play.rs).
+fn act_key_with(id: &'static str, mark: impl IntoElement, count: Option<String>, lit: bool, tip: SharedString) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(ACT_H))
@@ -1557,7 +1692,7 @@ pub(super) fn act_key(id: &'static str, mark: &'static str, count: Option<String
         .text_color(c(TEXT))
         .cursor_pointer()
         .hover(|d| d.bg(c(RAISED_2)))
-        .child(icon(mark, 17., c(if lit { FACE } else { TEXT_2 })))
+        .child(mark)
         .children(count)
         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
 }
@@ -2117,3 +2252,28 @@ pub(super) fn quiet(root: &Root, h: &[Option<f64>]) -> impl IntoElement {
         })
 }
 
+
+#[cfg(test)]
+mod kept_out_tests {
+    use super::{HashSet, Out, kept_out};
+    use crate::pages::accounts::can_join_game;
+    use crate::shell::AccountDto;
+
+    #[test]
+    fn every_account_is_either_ticked_or_says_why_not() {
+        let mut signed_out = AccountDto { id: "a".into(), cookie_valid: Some(false), ..Default::default() };
+        let opening = AccountDto { id: "b".into(), state: "launching".into(), ..Default::default() };
+        let fine = AccountDto { id: "c".into(), ..Default::default() };
+        let banned: HashSet<String> = ["c".to_string()].into();
+        assert_eq!(kept_out(&signed_out, &banned), Some(Out::SignedOut));
+        assert_eq!(kept_out(&opening, &banned), Some(Out::Opening));
+        assert_eq!(kept_out(&fine, &banned), Some(Out::BannedByGame));
+        assert_eq!(kept_out(&fine, &HashSet::new()), None);
+        for a in [&signed_out, &opening, &fine] {
+            assert_eq!(can_join_game(a) && !banned.contains(&a.id), kept_out(a, &banned).is_none(), "{}", a.id);
+        }
+        // (Banned by Roblox: signing in again would not help.)
+        signed_out.banned = true;
+        assert_eq!(kept_out(&signed_out, &HashSet::new()), Some(Out::Banned));
+    }
+}

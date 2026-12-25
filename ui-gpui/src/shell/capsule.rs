@@ -97,6 +97,8 @@ pub(super) struct Show {
     pub inset: (f32, f32),
     pub small: (f32, f32),
     pub scale: f32,
+    /// Its upper corners are straight: it hangs on the window's top edge.
+    pub flat: bool,
 }
 
 impl Show {
@@ -290,7 +292,7 @@ impl Root {
             Some("chevronDown"),
             "",
             if dark { super::launch_form::Look::Picture } else { super::launch_form::Look::Plain },
-            Some(self.tr("pill.tuck")),
+            Some(self.tr(if self.fly.hangs(p) { "mon.fold" } else { "pill.tuck" })),
             cx.listener(move |r, _, _, cx| r.pill_home(p, cx)),
         )))
     }
@@ -636,7 +638,7 @@ impl Root {
     }
 
     /// While a song plays, where it is moves on: the forms' part is drawn again each second.
-    fn song_ticks(&self, s: &crate::media::Playing, cx: &mut Context<Self>) {
+    pub(super) fn song_ticks(&self, s: &crate::media::Playing, cx: &mut Context<Self>) {
         // While it plays, where it is moves on: drawn again as the song's next second starts, while the form is open.
         // (Once a second from whenever it was drawn, the count turned over anywhere in the second, so one second showed
         // for longer and the next for less.) A little after the turn, so the count it reads is past it even with
@@ -654,7 +656,7 @@ impl Root {
     }
 
     /// Where the song is, `inner` wide, to be pressed and dragged.
-    fn song_bar(&self, (pos, len): (u64, u64), inner: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn song_bar(&self, (pos, len): (u64, u64), inner: f32, cx: &mut Context<Self>) -> Div {
         let white = |a: f32| hsla(0., 0., 1., a);
         let mmss = |ms: u64| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60);
         use crate::pages::profile_media::{held, music_zones};
@@ -680,7 +682,7 @@ impl Root {
             .child(div().flex().justify_between().text_size(px(11.5)).line_height(px(14.)).text_color(white(0.62)).child(mmss(pos)).child(format!("-{}", mmss(len.saturating_sub(pos)))))
     }
 
-    fn song_keys(&self, s: &crate::media::Playing, cx: &mut Context<Self>) -> Div {
+    pub(super) fn song_keys(&self, s: &crate::media::Playing, cx: &mut Context<Self>) -> Div {
         let white = |a: f32| hsla(0., 0., 1., a);
         use crate::media::Act;
         let key = |id: &'static str, name: &'static str, tip: &str, act: Act, cx: &mut Context<Self>| {
@@ -777,18 +779,58 @@ impl Root {
         Some((content.into_any_element(), picture, ground))
     }
 
+    /// Multi-Roblox's tile or key: on (asked first: Roblox's rules), off, or where what is wrong with it is told.
+    pub(super) fn multi_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (multi, to_updates, _) = multi_now(&self.state_in(cx));
+        if to_updates {
+            self.version_pressed(cx);
+        } else if !multi {
+            self.confirm(self.tr("set.multiConfirmTitle"), self.tr("set.multiConfirm"), self.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
+                r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
+            });
+        } else {
+            self.multi_off();
+        }
+        cx.notify();
+    }
+
+    /// Multi-Roblox turned off at the bar: at once, and what that means from now on is said (turning it on asks first).
+    pub(super) fn multi_off(&mut self) {
+        self.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() }));
+        self.toast = Some((self.tr("mh.off"), "info".into()));
+    }
+
+    pub(super) fn version_pressed(&mut self, cx: &mut Context<Self>) {
+        self.pill_led_away(Pill::Right, cx);
+        self.settings.part = pages::settings::Part::Roblox;
+        self.go(Page::Settings);
+        cx.notify();
+    }
+
+    pub(super) fn widgets_pressed(&mut self, cx: &mut Context<Self>) {
+        crate::widgets::toggle(self, cx);
+        self.over_changed(cx);
+    }
+
+    /// Bloxkeep's own: what is new, or the update that waits (it restarts the app, asked first).
+    pub(super) fn app_pressed(&mut self, cx: &mut Context<Self>) {
+        let st = self.state_in(cx);
+        let ready = st.update.status.as_str() == "ready" && !st.update.quiet;
+        self.pill_led_away(Pill::Right, cx);
+        if ready {
+            self.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {});
+        } else {
+            crate::pages::extras::ask_whats_new(self, cx);
+        }
+        cx.notify();
+    }
+
     // ── The versions ──────────────────────────────────────────────────────────────────────────────────────────────
     /// Roblox's version, Multi-Roblox, the mini window and the widgets as tiles (the three that turn on are yellow while
     /// on, as Control Center's), and Bloxkeep's own version along the foot. The small card: four tiles, no widgets.
     pub(super) fn right_form(&self, show: &Show, form: (f32, f32), card: bool, cx: &mut Context<Self>) -> AnyElement {
         let st = self.state_in(cx);
-        let multi = st.multi.enabled;
-        let armed = st.multi.armed;
-        let closed = multi && st.roblox_updates.closed.is_some();
-        let check = st.roblox_updates.watch.check.as_deref().unwrap_or_default();
-        let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !st.roblox_updates.watch.worked;
-        let to_updates = closed || watched;
-        let multi_warn = to_updates || (multi && !armed);
+        let (multi, _, multi_warn) = multi_now(&st);
         let mini_open = st.mini_open;
         let widgets = crate::widgets::on();
         let version = st.update.current.as_str().to_string();
@@ -811,7 +853,8 @@ impl Root {
                 .hover(move |d| d.bg(if lit { c(FACE_HI) } else { ca(WHITE, 0.1) }))
                 .text_color(if lit { c(INK) } else { c(TEXT) })
         };
-        let mark = |name: &'static str, lit: bool| div().size(px(30.)).flex_none().rounded_full().bg(if lit { hsla(0., 0., 0., 0.12) } else { ca(WHITE, 0.1) }).flex().items_center().justify_center().child(icon(name, 16., if lit { c(INK) } else { c(TEXT) }));
+        let disc = |lit: bool| div().size(px(30.)).flex_none().rounded_full().bg(if lit { hsla(0., 0., 0., 0.12) } else { ca(WHITE, 0.1) }).flex().items_center().justify_center();
+        let mark = |name: &'static str, lit: bool| disc(lit).child(icon(name, 16., if lit { c(INK) } else { c(TEXT) }));
         let name = |s: String| div().mt_auto().text_size(px(15.5)).line_height(px(19.)).font_weight(FontWeight::BOLD).truncate().child(s);
         let sub = |s: String, lit: bool, warn: bool| div().mt(px(1.)).text_size(px(12.)).line_height(px(16.)).truncate().text_color(if warn { c(WARN) } else if lit { ca(INK, 0.72) } else { super::fly::quiet() }).child(s);
 
@@ -829,33 +872,17 @@ impl Root {
             )
             .child(name(words).when(old, |d| d.text_color(c(WARN))))
             .child(sub(self.tr("pill.rbxInUse"), false, false))
-            .on_click(cx.listener(|r, _, _, cx| {
-                r.pill_led_away(Pill::Right, cx);
-                r.settings.part = pages::settings::Part::Roblox;
-                r.go(Page::Settings);
-                cx.notify();
-            }));
+            .on_click(cx.listener(|r, _, _, cx| r.version_pressed(cx)));
         // Multi-Roblox: on, off, or needing a look (orange; then it leads to Settings › Roblox updates).
         let lit = multi && !multi_warn;
         let multi_tile = tile("pill-multi", lit)
-            .child(mark("layers", lit))
+            .child({
+                let ink = if lit { c(INK) } else { c(TEXT) };
+                disc(lit).child(crate::icon_play::icon("multi", crate::icon_play::Move::Sheets, 16., ink, ink))
+            })
             .child(name(self.tr("multi.title")))
             .child(sub(self.tr(if multi_warn { "pill.check" } else if multi { "pill.on" } else { "pill.off" }), lit, multi_warn))
-            .on_click(cx.listener(move |r, _, window, cx| {
-                if to_updates {
-                    r.pill_led_away(Pill::Right, cx);
-                    r.settings.part = pages::settings::Part::Roblox;
-                    r.go(Page::Settings);
-                } else if !multi {
-                    // Turning it on asks first (Roblox's rules), as the bar's switch does.
-                    r.confirm(r.tr("set.multiConfirmTitle"), r.tr("set.multiConfirm"), r.tr("set.multiOk"), false, Some("multi"), window, cx, |r, _| {
-                        r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(true), ..Default::default() }))
-                    });
-                } else {
-                    r.send(Cmd::SetSettings(SettingsPatch { multi_instance: Some(false), ..Default::default() }));
-                }
-                cx.notify();
-            }));
+            .on_click(cx.listener(|r, _, window, cx| r.multi_pressed(window, cx)));
         let mini = tile("pill-mini", mini_open)
             .child(mark("screens", mini_open))
             .child(name(self.tr("sys.mini")))
@@ -865,10 +892,7 @@ impl Root {
             .child(mark("grid", widgets))
             .child(name(self.tr("pill.widgets")))
             .child(sub(self.tr(if widgets { "pill.on" } else { "pill.off" }), widgets, false))
-            .on_click(cx.listener(|r, _, _, cx| {
-                crate::widgets::toggle(r, cx);
-                r.over_changed(cx);
-            }));
+            .on_click(cx.listener(|r, _, _, cx| r.widgets_pressed(cx)));
         // Bloxkeep's version: What's new; an update in and waiting, Update (it restarts the app, asked first).
         let news = sub(self.tr(if ready { "bar.update" } else { "pill.news" }), false, false).when(ready, |d| d.text_color(c(FACE)));
         let app = if card {
@@ -896,15 +920,7 @@ impl Root {
             )
             .child(icon("chevronRight", 16., ca(TEXT, 0.6)))
         }
-        .on_click(cx.listener(move |r, _, _, cx| {
-                r.pill_led_away(Pill::Right, cx);
-                if ready {
-                    r.ask_typed::<()>(Cmd::ApplyUpdate, cx, |_, _| {});
-                } else {
-                    crate::pages::extras::ask_whats_new(r, cx);
-                }
-                cx.notify();
-            }));
+        .on_click(cx.listener(|r, _, _, cx| r.app_pressed(cx)));
         if card {
             let row = |i: usize, a: Stateful<Div>, b: Stateful<Div>| div().flex().gap(px(10.)).child(show.on(i, div()).child(no_pick(a))).child(show.on(i + 1, div()).child(no_pick(b)));
             return div().size_full().p(px(16.)).flex().flex_col().gap(px(10.)).font_features(tnum()).child(row(0, roblox, multi_tile)).child(row(2, mini, app)).into_any_element();
@@ -929,8 +945,18 @@ impl Root {
     }
 }
 
+/// Multi-Roblox: whether it is on, whether something of Roblox's own update is behind what is wrong with it, and whether
+/// anything is.
+pub(super) fn multi_now(st: &CoreState) -> (bool, bool, bool) {
+    let (multi, armed) = (st.multi.enabled, st.multi.armed);
+    let closed = multi && st.roblox_updates.closed.is_some();
+    let check = st.roblox_updates.watch.check.as_deref().unwrap_or_default();
+    let watched = multi && armed && !closed && ["changed", "renamed", "gone"].contains(&check) && !st.roblox_updates.watch.worked;
+    (multi, closed || watched, closed || watched || (multi && !armed))
+}
+
 /// The song's ground: its cover's own colour, dark.
-fn song_ground(tone: Option<u32>) -> Hsla {
+pub(super) fn song_ground(tone: Option<u32>) -> Hsla {
     tone.map_or(hsla(0., 0., 0.13, 1.), |t| {
         let h = c(t);
         hsla(h.h, h.s.min(0.45), 0.16, 1.)
@@ -938,7 +964,7 @@ fn song_ground(tone: Option<u32>) -> Hsla {
 }
 
 /// A colour light enough to read on it.
-fn lift(h: Hsla) -> Hsla {
+pub(super) fn lift(h: Hsla) -> Hsla {
     hsla(h.h, h.s.max(0.55), h.l.max(0.62), 1.)
 }
 

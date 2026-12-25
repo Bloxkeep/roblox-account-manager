@@ -691,16 +691,19 @@ fn checks_card(r: &Root, a: &AccountDto, s: &Snapshot, inline: bool) -> Div {
                 .text_color(c(if tone == MUTED { TEXT_2 } else { tone }))
                 .child(r.tr(title)),
         )
-        .child(
-            div()
-                .flex_none()
-                .font_features(tnum())
-                .text_size(px(T_S))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(TEXT_2))
-                .child(format!("{passed}/{total}")),
-        )
-        .child(meter);
+        // (Banned: how many of the other checks passed says nothing any more.)
+        .when(!a.banned, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .font_features(tnum())
+                    .text_size(px(T_S))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c(TEXT_2))
+                    .child(format!("{passed}/{total}")),
+            )
+            .child(meter)
+        });
 
     let pending = || if checking { "…".to_owned() } else { r.tr("es.unknown") };
     let session = match checks[0] {

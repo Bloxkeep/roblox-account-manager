@@ -783,7 +783,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
     let head = div().flex().flex_col().child(bar).child(foot).into_any_element();
     let mut rows: Vec<AnyElement> = vec![found(&words, head)];
 
-    if shown == "own" {
+    if shown == "own" || finding() {
         // In game: what Roblox draws and plays.
         rows.push(sub_head(root.tr("rc.g.game")));
         let keep = root.tr("rc.keep");
@@ -867,7 +867,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
         let pick_link = (mode == "marked" && !picking).then(|| {
             link_text("rc-pick", root.tr("rc.pick"), cx, |r, _, cx| {
                 if r.accounts().is_empty() {
-                    r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
+                    r.account_first(cx);
                 } else {
                     r.settings.rc_pick = Some(r.accounts().iter().filter(|a| a.use_roblox_config).map(|a| a.id.as_str().to_string()).collect());
                 }
@@ -904,7 +904,7 @@ pub(super) fn config(root: &Root, cx: &mut Context<Root>) -> Div {
             .when(!picking, |d| {
                 d.child(Button::new("s-main-pick", root.tr("main.choose")).icon("star").small().on_click(cx.listener(|r, _, _, cx| {
                     if r.accounts().is_empty() {
-                        r.toast = Some((r.tr("rc.noAccounts"), "info".into()));
+                        r.account_first(cx);
                     } else {
                         r.settings.main_pick = Some(r.accounts().iter().filter(|a| a.is_main).map(|a| a.id.as_str().to_string()).collect());
                     }

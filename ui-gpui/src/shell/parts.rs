@@ -131,6 +131,8 @@ pub struct Frame {
     pub main_w: f32,
     /// The top bar has its glass (scene::top_glass): it keeps a gap under it.
     pub top_glass: bool,
+    /// The page runs on under the status bar to the window's foot, its pills glass over it (`scrolled::foot`).
+    pub under: bool,
 }
 
 /// The part that what is laid out or painted now belongs to: the one between its marks, or the one a menu or a

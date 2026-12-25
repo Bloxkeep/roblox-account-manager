@@ -1124,7 +1124,7 @@ pub fn inbox(root: &Root, width: f32, cx: &mut Context<Root>) -> impl IntoElemen
                 .flex_1()
                 .min_h_0()
                 .px(px(PAGE_X))
-                .pb(px(18.))
+                .pb(px(18. + crate::scrolled::foot()))
                 .flex()
                 .gap(px(14.))
                 .child(div().w(px(340.)).flex_none().overflow_hidden().child(waiting_rows(9, 340., 46., 6.)))
@@ -1326,7 +1326,7 @@ fn chat(root: &Root, talks: &[Talk], width: f32, cx: &mut Context<Root>) -> impl
                                 .h_full()
                                 .flex()
                                 .flex_col()
-                                .child(crate::scrolled::body("in-lines", div().px(px(18.)).py(px(14.)).flex().flex_col().children(bubbles)))
+                                .child(crate::scrolled::boxed("in-lines", div().px(px(18.)).py(px(14.)).flex().flex_col().children(bubbles)))
                                 .child(
                                     div()
                                         .flex_none()
@@ -1343,7 +1343,7 @@ fn chat(root: &Root, talks: &[Talk], width: f32, cx: &mut Context<Root>) -> impl
                 .into_any_element()
         }
     };
-    div().flex_1().min_h_0().px(px(PAGE_X)).pb(px(18.)).flex().gap(px(14.)).child(list).child(surface().flex_1().min_w_0().h_full().overflow_hidden().flex().flex_col().child(pane))
+    div().flex_1().min_h_0().px(px(PAGE_X)).pb(px(18. + crate::scrolled::foot())).flex().gap(px(14.)).child(list).child(surface().flex_1().min_w_0().h_full().overflow_hidden().flex().flex_col().child(pane))
 }
 
 /// The open chat's party: Start party when the account is in none of this chat's, else how many are in it, Invite (the
@@ -1417,7 +1417,7 @@ fn composer(root: &Root, open: Option<&Talk>, cx: &mut Context<Root>) -> impl In
             if rows.is_empty() {
                 empty_note(root.tr("in.noFriends")).into_any_element()
             } else {
-                crate::scrolled::body("in-picks", div().px(px(8.)).py(px(6.)).flex().flex_col().gap(px(2.)).children(rows)).into_any_element()
+                crate::scrolled::boxed("in-picks", div().px(px(8.)).py(px(6.)).flex().flex_col().gap(px(2.)).children(rows)).into_any_element()
             }
         }
     };
@@ -1549,7 +1549,7 @@ fn members(root: &Root, t: &Talk, alone: bool, cx: &mut Context<Root>) -> impl I
                 .child(Button::new("in-add-people", root.tr("in.addPeople")).icon("userPlus").small().on_click(cx.listener(move |r, _, window, cx| start_making(r, Some(id.clone()), window, cx))))
                 .child(div().flex().items_center().gap(px(6.)).text_size(px(T_S)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(c(TEXT_2)).child(root.tr("in.members"))).child(div().text_color(c(MUTED)).font_features(tnum()).child(t.people.len().to_string()))),
         )
-        .child(crate::scrolled::body("in-members-list", div().px(px(14.)).pb(px(12.)).flex().flex_col().children(rows)))
+        .child(crate::scrolled::boxed("in-members-list", div().px(px(14.)).pb(px(12.)).flex().flex_col().children(rows)))
 }
 
 /// Trades: the four lists Roblox keeps, and under them the list shown; a trade opens in its row.
@@ -1565,7 +1565,15 @@ fn trades(root: &Root, width: f32, cx: &mut Context<Root>) -> AnyElement {
     let body: AnyElement = match &ib.trades {
         None => div().px(px(PAGE_X)).pt(px(4.)).overflow_hidden().child(waiting_rows(6, width - 2. * PAGE_X, 68., GRID_GAP)).into_any_element(),
         Some(Err(why)) => failed(root, "in-trades-retry", why, again, cx),
-        Some(Ok(l)) if l.is_empty() => friends::blank("repeat", root.tr("in.noTrades"), None).into_any_element(),
+        Some(Ok(l)) if l.is_empty() => friends::blank(
+            "repeat",
+            format!("{} {}", root.tr("in.noTrades"), root.i18n.tv("in.noTradesHow", &[("b", &root.tr("trd.open"))])),
+            Some(Button::new("in-trade-who", root.tr("in.tradeWho")).icon("users").primary().on_click(cx.listener(|r, _, _, cx| {
+                r.games.view = crate::pages::games::View::Friends;
+                cx.notify();
+            }))),
+        )
+        .into_any_element(),
         Some(Ok(l)) => {
             let rows: Vec<AnyElement> = l.iter().enumerate().map(|(i, t)| trade(root, i, t, list, cx).into_any_element()).collect();
             crate::scrolled::body("in-trades-body", div().px(px(PAGE_X)).pt(px(4.)).pb(px(24.)).flex().flex_col().gap(px(GRID_GAP)).children(rows))
@@ -1853,11 +1861,11 @@ fn letters(root: &Root, list: &[Letter], cx: &mut Context<Root>) -> impl IntoEle
                                 .child(div().text_size(px(T_M)).text_color(c(MUTED)).truncate().child(format!("{}, {}", m.from, day(&m.when)))),
                         ),
                 )
-                .child(crate::scrolled::body("in-letter-body", div().px(px(22.)).py(px(18.)).max_w(px(760.)).text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(22.)).children(m.body.lines().enumerate().map(|(k, l)| body_line(k, l, cx)))))
+                .child(crate::scrolled::boxed("in-letter-body", div().px(px(22.)).py(px(18.)).max_w(px(760.)).text_size(px(T_M)).text_color(c(TEXT_2)).line_height(px(22.)).children(m.body.lines().enumerate().map(|(k, l)| body_line(k, l, cx)))))
                 .into_any_element()
         }
     };
-    div().flex_1().min_h_0().px(px(PAGE_X)).pb(px(18.)).flex().gap(px(14.)).child(rows).child(surface().flex_1().min_w_0().h_full().overflow_hidden().child(pane))
+    div().flex_1().min_h_0().px(px(PAGE_X)).pb(px(18. + crate::scrolled::foot())).flex().gap(px(14.)).child(rows).child(surface().flex_1().min_w_0().h_full().overflow_hidden().child(pane))
 }
 
 /// A line of a message: its words, and each web address in it as a button that opens it (an address in the words

@@ -46,6 +46,7 @@ mod askers_test;
 #[cfg(all(test, feature = "shot"))]
 mod live_paint_test;
 mod images;
+mod icon_play;
 mod kit;
 mod link;
 mod media;

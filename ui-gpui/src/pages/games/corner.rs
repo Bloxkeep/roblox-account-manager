@@ -91,11 +91,19 @@ pub fn want_corner(r: &mut Root, cx: &mut Context<Root>) {
                 return;
             }
             k.busy = false;
+            // (Only against a count known before: the first one read is not news.)
+            let was = k.robux.is_some().then_some(k.unread);
             k.robux = robux.or(k.robux);
             if let Some(n) = k.found.take() {
                 k.unfound = (unread.1 - n).max(0);
             }
             k.unread = (unread.0, (unread.1 - k.unfound).max(0));
+            if was.is_some_and(|w| k.unread.0 > w.0) {
+                crate::icon_play::start("roblox-bell");
+            }
+            if was.is_some_and(|w| k.unread.0 > w.0 || k.unread.1 > w.1) {
+                crate::icon_play::start("nav-games");
+            }
             // (A read that failed keeps what was known.)
             if let Ok(h) = held {
                 k.held = h;
@@ -169,7 +177,7 @@ pub(super) fn corner(root: &Root, cx: &mut Context<Root>) -> Option<impl IntoEle
     let bell = div()
         .relative()
         .flex_none()
-        .child(IconButton::new("rbx-bell", "bell").size(H_M).tip(root.tr("rb.bellTip")).on_click(cx.listener(move |r, _, _, cx| {
+        .child(IconButton::new("rbx-bell", "bell").plays("roblox-bell", crate::icon_play::Move::Bell).size(H_M).tip(root.tr("rb.bellTip")).on_click(cx.listener(move |r, _, _, cx| {
             to_inbox(r, 2);
             cx.notify();
         })))

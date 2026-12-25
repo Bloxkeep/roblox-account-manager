@@ -344,6 +344,20 @@ static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(|| {
     Mutex::new(kept)
 });
 
+/// How many reports brought an account a kind of thing it did not carry in the list before (`brings`).
+static FRESH: AtomicU64 = AtomicU64::new(0);
+
+pub fn fresh() -> u64 {
+    FRESH.load(Ordering::Acquire)
+}
+
+/// Whether `things` has a kind that `was`, the list just before in the same session, has not: not the first list of
+/// a session, and not after an empty one (a game still loading its bag).
+fn brings(was: &Bag, things: &[Thing], now: i64) -> bool {
+    let had: std::collections::HashSet<&str> = was.things.iter().map(|t| t.kind()).collect();
+    !had.is_empty() && now >= was.at && now - was.at <= SESSION_GAP && things.iter().any(|t| !had.contains(t.kind()))
+}
+
 /// Takes one report. The list replaces the account's last one; pictures are added to what the game is known to show.
 pub fn take(v: &Value, now: i64) -> Result<(), String> {
     let user = v.get("userId").and_then(Value::as_i64).filter(|u| *u > 0).ok_or("userId missing")?;
@@ -366,6 +380,9 @@ pub fn take(v: &Value, now: i64) -> Result<(), String> {
             }
         }
         let bags = kept.bags.entry(key).or_default();
+        if bags.get(&user).is_some_and(|was| brings(was, &things, now)) {
+            FRESH.fetch_add(1, Ordering::AcqRel);
+        }
         let bag = Bag::carry(bags.get(&user), things, now);
         bags.insert(user, bag);
         serde_json::to_string(&*kept).map_err(|e| e.to_string())?

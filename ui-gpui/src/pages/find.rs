@@ -320,7 +320,8 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
         .flex_col()
         .gap(px(2.))
         .child(div().text_size(px(T_TITLE)).line_height(px(38.)).font_weight(FontWeight::BOLD).child(root.tr("find.title")))
-        .child(div().text_size(px(T_S)).text_color(c(MUTED)).child(sub));
+        // (Not "0 accounts in 0 games": the card under it says there is nothing yet.)
+        .when(!all.is_empty(), |d| d.child(div().text_size(px(T_S)).text_color(c(MUTED)).child(sub)));
     let this = cx.entity().downgrade();
     let current = match root.find.view {
         View::List => "l",
@@ -347,19 +348,8 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
     let head = div().flex().items_center().gap(px(12.)).child(words).when(!all.is_empty(), |d| d.child(switch));
 
     let body: AnyElement = if all.is_empty() {
-        div()
-            .pt(px(72.))
-            .flex()
-            .justify_center()
-            .child(note_ground(div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(8.))
-            .child(div().mb(px(6.)).child(mark_chip("search", FACE, 48.)))
-            .child(div().text_size(px(T_SEC)).font_weight(FontWeight::SEMIBOLD).child(root.tr("find.emptyTitle")))
-            .child(div().max_w(px(460.)).text_size(px(T_M)).line_height(px(19.)).text_color(c(MUTED)).text_center().child(root.tr("find.emptyText")))))
-            .into_any_element()
+        let text = root.tr(if crate::pages::farm::no_account(root) { "find.needAcc" } else { "find.emptyText" });
+        crate::pages::auto::start_sheet(root.tr("find.emptyTitle"), text, Some(crate::pages::farm::tracking_controls(root, cx).into_any_element()), Vec::new(), Some(crate::pages::ghost::found().into_any_element())).into_any_element()
     } else {
         let q = root.find.q.as_ref().map(|e| input_text(e, cx).trim().to_lowercase()).unwrap_or_default();
         let picked = root.find.picked.clone().and_then(|(g, kind)| filtered(root, &all, "", now).into_iter().find(|h| h.game == g && h.kind == kind));
@@ -375,7 +365,7 @@ pub fn page(root: &Root, w: f32, cx: &mut Context<Root>) -> Div {
 
     let scroll = root.find.scroll.clone();
     let inner = div().px(px(PAGE_X)).pt(px(22.)).pb(px(32.)).flex().flex_col().gap(px(16.)).child(head).child(body);
-    div().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(crate::scrolled::with_bar("find-body", &scroll, div().id("find-body").size_full().overflow_y_scroll().track_scroll(&scroll).child(inner)))
+    div().size_full().rounded(px(R_PANEL)).bg(c(PANEL)).overflow_hidden().flex().flex_col().child(crate::scrolled::with_bar("find-body", &scroll, div().id("find-body").size_full().pb(px(crate::scrolled::foot())).overflow_y_scroll().track_scroll(&scroll).child(inner)))
 }
 
 /// The search box, the game, fresh bags only, and clearing them.
