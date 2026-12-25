@@ -384,7 +384,7 @@ pub(super) fn logo(key: &str, t: f32, slot: Bounds<Pixels>) -> (f32, Bounds<f32>
     // It bobs by itself, but not while a scene plays with it.
     let bobs = if key == "midautumn" { 0. } else { 1. - scene::plays(t) };
     let y = l.y - 3.2 * (TAU * t / 3.2).sin() * bobs;
-    let (wide, tall) = (side * l.wide, side * l.tall);
+    let (wide, tall) = (side * l.grow, side * l.grow);
     (l.turn, Bounds::new(point((side - wide) / 2. + l.x * k, side - tall + y * k), size(wide, tall)))
 }
 

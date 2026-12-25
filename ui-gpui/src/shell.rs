@@ -1517,7 +1517,7 @@ impl Root {
         // (start_veil); the parts come in once the core's state is in and the logo is whole and has hopped, and from
         // there the logo goes on as the lock screen's.
         // (Not in a hidden shot: its window gets no frames to play it on, so the parts never came in.)
-        if self.link.is_some() && self.opening_from.is_none() && !cfg!(feature = "shot") {
+        if self.link.is_some() && self.opening_from.is_none() && (!cfg!(feature = "shot") || std::env::var_os("BLOXKEEP_SHOT_OPENING").is_some()) {
             self.opening_from = Some(std::time::Instant::now());
         }
         if self.picture_at.is_none() && crate::scene::first_ready(cx) {

@@ -27,26 +27,18 @@ const FLOOR: f32 = 138.;
 /// A pose's picture, where it is held and by what of it, its scale, and whether it looks the other way.
 type Stand = (&'static str, (f32, f32), (f32, f32), f32, bool);
 
-/// How the logo stands: turned, moved, and drawn out across and up (its foot stays where it is).
+/// How the logo stands: turned, moved, and grown about its foot, the same each way: its shape is never pressed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) struct Logo {
     pub turn: f32,
     pub x: f32,
     pub y: f32,
-    pub wide: f32,
-    pub tall: f32,
+    pub grow: f32,
 }
 
 impl Default for Logo {
     fn default() -> Self {
-        Logo { turn: 0., x: 0., y: 0., wide: 1., tall: 1. }
-    }
-}
-
-impl Logo {
-    /// Pressed down by `k` (its foot stays): as much wider as it is lower.
-    fn pressed(k: f32) -> Logo {
-        Logo { wide: 1. + 0.6 * k, tall: 1. - k, ..Logo::default() }
+        Logo { turn: 0., x: 0., y: 0., grow: 1. }
     }
 }
 
@@ -97,7 +89,19 @@ fn arc(a: (f32, f32), b: (f32, f32), high: f32, k: f32) -> (f32, f32) {
     (x, y - high * 4. * k * (1. - k))
 }
 
-/// Something struck at `at`: 1 there, swinging to and fro as it dies away.
+/// Something struck at `at` gives way and comes back, once: up to 1 and down to nothing, with no swing in it.
+fn blow(u: f32, at: f32, dies: f32) -> f32 {
+    let q = (u - at) * dies * 2.;
+    if q < 0. { 0. } else { q * (1. - q).exp() }
+}
+
+/// From 1 at `at` to nothing, slow at both ends (nothing before it).
+fn settle(u: f32, at: f32, dies: f32) -> f32 {
+    let q = (u - at) * dies * 1.5;
+    if q < 0. { 0. } else { (1. + q) * (-q).exp() }
+}
+
+/// What hangs, struck at `at`: 1 there, swinging to and fro as it dies away.
 fn ring(u: f32, at: f32, fast: f32, dies: f32) -> f32 {
     let q = u - at;
     if q < 0. { 0. } else { (-dies * q).exp() * (fast * q).cos() }
@@ -301,9 +305,9 @@ fn cat_logo(u: f32) -> Logo {
     if !(0. ..1.).contains(&k) {
         return Logo::default();
     }
-    // Slapped down on its right side: round once, fast at first, a little past upright and back.
-    let round = 1. - (1. - k).powi(3) * (1. + 1.1 * k * (TAU * 0.75 * k).cos());
-    Logo { turn: TAU * round, x: -7. * (-5. * k).exp() * (k * 14.).cos(), ..Logo::default() }
+    // Slapped down on its right side: round once, fast at first and slower and slower.
+    let round = 1. - (1. - k).powi(3);
+    Logo { turn: TAU * round, x: -7. * blow(k, 0., 3.), ..Logo::default() }
 }
 
 impl Card<'_> {
@@ -382,11 +386,10 @@ const DEER_LEG: (f32, f32) = (0.505, 0.156);
 const LID_ON_BOX: (f32, f32) = (0.5, 0.39);
 
 fn present_logo(u: f32) -> Logo {
-    let knock = 0.24 * ring(u, KNOCKS, 15., 5.).max(-0.08);
     // It hops for joy when the lid flies.
     let q = part(u, OPENS + 0.15, OPENS + 1.25);
-    let hop = if q > 0. && q < 1. { (q * TAU).sin().abs() } else { 0. };
-    Logo { y: -11. * hop, turn: 0., ..Logo::pressed(knock) }
+    let hop = if q > 0. && q < 1. { (q * TAU).sin().powi(2) } else { 0. };
+    Logo { y: -11. * hop, ..Logo::default() }
 }
 
 impl Card<'_> {
@@ -493,12 +496,11 @@ fn flipper(u: f32, t: f32) -> f32 {
 }
 
 fn snow_logo(u: f32) -> Logo {
-    let knock = 7. * ring(u, SPLATS, 17., 6.);
-    // It shivers under the snow, then shakes it off hard.
-    let cold = if (SPLATS + 0.35..SHAKES).contains(&u) { 1.1 * (u * 74.).sin() } else { 0. };
+    let knock = blow(u, SPLATS, 6.);
+    // It throws the snow off: over to one side and to the other, once.
     let q = part(u, SHAKES, CLEAN + 0.2);
-    let hard = if q > 0. && q < 1. { (q * PI).sin() * (u * 46.).sin() } else { 0. };
-    Logo { x: -knock + cold + 3.5 * hard, turn: 0.16 * hard - 0.05 * ring(u, SPLATS, 17., 6.), ..Logo::default() }
+    let over = (q * PI).sin() * (q * TAU).sin();
+    Logo { x: -7. * knock + 3.5 * over, turn: 0.16 * over - 0.05 * knock, ..Logo::default() }
 }
 
 impl Card<'_> {
@@ -522,7 +524,7 @@ impl Card<'_> {
             // The snow on the logo's head: it sits there until it is shaken off.
             if (SPLATS..CLEAN).contains(&u) {
                 let l = logo("winter", self.t, 0.);
-                let pop = 1. + 0.18 * ring(u, SPLATS, 20., 9.);
+                let pop = 0.6 + 0.4 * smooth(part(u, SPLATS, SPLATS + 0.14));
                 let off = part(u, SHAKES, CLEAN);
                 self.act("snow-cap", (MID.0 + l.x - 46. * off, MID.1 - HALF + l.y + 70. * off * off), (0.5, 0.526), 0.37 * pop * (1. - part(off, 0.6, 1.)), l.turn - 0.7 * off, false);
             }
@@ -570,32 +572,14 @@ fn clears(y: f32) -> f32 {
 }
 
 fn rocket_logo(u: f32, high: f32) -> Logo {
-    match u {
-        u if u < LIFTS => {
-            let q = part(u, 0., LIFTS);
-            let press = 0.2 * smooth(part(u, 0.25, LIFTS - 0.12)) - 0.3 * part(u, LIFTS - 0.12, LIFTS);
-            Logo { x: 1.8 * q * (u * 80.).sin(), ..Logo::pressed(press) }
-        }
-        u if u < GONE => Logo { y: -high * part(u, LIFTS, GONE).powi(2), ..Logo::pressed(-0.12) },
-        u if u < FALLS => Logo { y: -high * 4., ..Logo::default() },
-        u if u < DOWN => Logo { y: -high * (1. - part(u, FALLS, DOWN).powi(2)), ..Logo::pressed(-0.08) },
-        // Down it bounces, lower each time, pressed flat as it lands.
-        u => {
-            let mut q = u - DOWN;
-            let (mut high, mut long) = (34., 0.44);
-            for _ in 0..3 {
-                if q < long {
-                    let k = q / long;
-                    let flat = 0.26 * (high / 34.) * (1. - (k * 7.).min(1.));
-                    return Logo { y: -high * 4. * k * (1. - k), ..Logo::pressed(flat) };
-                }
-                q -= long;
-                high *= 0.36;
-                long *= 0.62;
-            }
-            Logo::pressed(0.06 * (-9. * q).exp() * (q * 30.).cos())
-        }
-    }
+    let y = match u {
+        u if u < LIFTS => 0.,
+        u if u < GONE => -high * part(u, LIFTS, GONE).powi(2),
+        u if u < FALLS => -high * 4.,
+        // Down again, slower and slower, till it stands.
+        u => -high * (1. - part(u, FALLS, DOWN + 0.5)).powi(3),
+    };
+    Logo { y, ..Logo::default() }
 }
 
 impl Card<'_> {
@@ -674,10 +658,9 @@ const LION_LEGS: [((f32, f32), f32); 4] = [((0.643, 0.703), 0.), ((0.269, 0.703)
 const LION_LEG: (f32, f32) = (0.599, 0.186);
 
 fn lion_logo(u: f32) -> Logo {
-    // It bobs with the drum, ducks, and throws.
-    let drum = if u < PASSED { 1.8 * (u * 6.4).sin().abs() } else { 0. };
-    let press = 0.16 * smooth(part(u, TOSSES - 0.3, TOSSES - 0.06)) * (1. - part(u, TOSSES - 0.06, TOSSES + 0.04)) - 0.1 * ring(u, TOSSES, 16., 7.);
-    Logo { y: -drum * (1. - part(u, TROTS, PASSED)), ..Logo::pressed(press) }
+    // It bobs with the drum.
+    let drum = if u < PASSED { 1.8 * (u * 6.4).sin().powi(2) } else { 0. };
+    Logo { y: -drum * (1. - part(u, TROTS, PASSED)), ..Logo::default() }
 }
 
 /// How far the envelope is on its way when it passes the lion's lips: from there it is behind the upper jaw.
@@ -768,7 +751,7 @@ fn cupid_logo(u: f32) -> Logo {
     let beat = |at: f32| (-(q - at - 0.1).powi(2) * 160.).exp();
     let k = 0.17 * (0..3).map(|i| beat(0.35 + i as f32 * 0.72) + 0.7 * beat(0.57 + i as f32 * 0.72)).sum::<f32>();
     let swoon = 0.09 * (q * 5.).sin() * part(q, 0.3, 0.7) * (1. - part(q, 1.9, 2.5));
-    Logo { x: -8. * ring(q, 0., 15., 5.), turn: swoon, wide: 1. + k, tall: 1. + k, y: HALF * k }
+    Logo { x: -8. * blow(q, 0., 5.), turn: swoon, grow: 1. + k, y: HALF * k }
 }
 
 impl Card<'_> {
@@ -792,7 +775,7 @@ impl Card<'_> {
             u if u < FLIES => (post, 0.),
             u => (arc(post, (-150., -150.), 30., part(u, FLIES, AWAY).powf(1.5)), 0.25 * part(u, FLIES, AWAY)),
         };
-        let kick = 5. * ring(u, DRAWN, 12., 6.);
+        let kick = 5. * blow(u, DRAWN, 6.);
         let at = (at.0 + kick, at.1 + 5. * (u * 3.6).sin());
         let flap = (u * 21.).sin();
         let root = self.spot("cupid", at, CUPID_BODY, k, lean, false, WING_ON);
@@ -803,7 +786,7 @@ impl Card<'_> {
         let tips = BOW_TIPS.map(|p| self.spot("cupid", at, CUPID_BODY, k, lean, false, p));
         let hand = self.spot("cupid", at, CUPID_BODY, k, lean, false, BOW_HAND);
         let rest = mix(tips[0], tips[1], 0.5);
-        let pull = if u < DRAWN { smooth(part(u, HOVERS, DRAWN - 0.2)) } else { 0.12 * ring(u, DRAWN, 60., 12.) };
+        let pull = if u < DRAWN { smooth(part(u, HOVERS, DRAWN - 0.2)) } else { 0. };
         let nock = mix(rest, hand, pull);
         self.p.line(&[tips[0], nock, tips[1]], 1.1 * near, 0xfff3e0, 1.);
         let mark = (MID.0 + HALF - 8., MID.1 - 2.);
@@ -812,16 +795,15 @@ impl Card<'_> {
             let aim = (mark.1 - nock.1).atan2(mark.0 - nock.0) - PI;
             self.act("arrow", nock, (1., 0.5), long * part(u, HOVERS, HOVERS + 0.2), aim, false);
         } else if (DRAWN..FLIES).contains(&u) {
-            // It flies, sticks in, quivers, and goes with the last beat.
+            // It flies, sticks in, and goes with the last beat.
             let from = (post.0 - 20., post.1 + 2.);
             let aim = (mark.1 - from.1).atan2(mark.0 - from.0) - PI;
             let l = cupid_logo(u);
             let q = part(u, DRAWN, STRUCK);
             let stuck = (mark.0 + 40. * self.room().max(0.8) + l.x, mark.1 - 40. * self.room().max(0.8) * aim.tan().abs().min(0.4));
             let tail = mix(from, stuck, q);
-            let quiver = 0.16 * ring(u, STRUCK, 58., 7.);
             let gone = smooth(part(u, STRUCK + 1.8, STRUCK + 2.3));
-            self.faded(1. - gone, |c| c.act("arrow", tail, (1., 0.5), long * (1. - 0.3 * gone), aim + quiver, false));
+            self.faded(1. - gone, |c| c.act("arrow", tail, (1., 0.5), long * (1. - 0.3 * gone), aim, false));
         }
     }
 }
@@ -850,11 +832,11 @@ fn bird_logo(u: f32) -> Logo {
     }
     if u < TAKES_OFF {
         // It leans under the bird, wherever that stands.
-        let settles = 1. - ring(u, PERCHES, 13., 4.5);
-        let turn = 0.0062 * perch(u) * settles + 0.05 * ring(u, HOPS + 0.24, 15., 5.);
+        let settles = 1. - settle(u, PERCHES, 4.5);
+        let turn = 0.0062 * perch(u) * settles + 0.05 * blow(u, HOPS + 0.24, 5.);
         return Logo { turn, y: 3. * settles, ..Logo::default() };
     }
-    Logo { turn: -0.11 * ring(u, TAKES_OFF, 11., 3.4), y: 3. * ring(u, TAKES_OFF, 14., 5.), ..Logo::default() }
+    Logo { turn: -0.11 * settle(u, TAKES_OFF, 3.4), y: 3. * settle(u, TAKES_OFF, 5.), ..Logo::default() }
 }
 
 impl Card<'_> {
@@ -954,18 +936,17 @@ pub(super) fn crab_aside(t: f32) -> f32 {
 }
 
 fn ball_logo(u: f32) -> Logo {
-    // It ducks before each header and jumps into it.
+    // It jumps into each header.
     let mut l = Logo::default();
     for i in 0..4 {
         let at = HEADS + i as f32 * EACH;
-        let duck = 0.15 * smooth(part(u, at - 0.24, at - 0.1)) * (1. - part(u, at - 0.1, at));
-        let push = (part(u, at - 0.1, at + 0.2) * PI).sin();
-        if duck > 0. || push > 0.001 {
-            l = Logo { y: -9. * push, turn: 0.05 * push * if i % 2 == 0 { 1. } else { -1. }, ..Logo::pressed(duck) };
+        let push = (part(u, at - 0.1, at + 0.2) * PI).sin().powi(2);
+        if push > 0.001 {
+            l = Logo { y: -9. * push, turn: 0.05 * push * if i % 2 == 0 { 1. } else { -1. }, ..Logo::default() };
         }
     }
     if u > BALL {
-        l.y = -8. * ((part(u, BALL, BALL + 0.5) * TAU).sin().abs());
+        l.y = -8. * ((part(u, BALL, BALL + 0.5) * TAU).sin().powi(2));
     }
     l
 }
@@ -1026,7 +1007,7 @@ const DIZZY: f32 = SEAT + 2.3;
 fn hedgehog_pose(u: f32, t: f32) -> (&'static str, f32, f32) {
     match u {
         u if (0. ..SNEEZES - 0.06).contains(&u) => ("hedgehog", 0.5, 0.1 * smooth(part(u, 0.1, SNEEZES - 0.06))),
-        u if (0. ..SNEEZES + 0.4).contains(&u) => ("hedgehog-sneeze", 0.5, -0.09 + 0.05 * ring(u, SNEEZES, 26., 6.)),
+        u if (0. ..SNEEZES + 0.4).contains(&u) => ("hedgehog-sneeze", 0.5, -0.09 + 0.05 * blow(u, SNEEZES, 6.)),
         u if (0. ..TUCKS).contains(&u) => ("hedgehog", 0.5, 0.),
         u if (0. ..ROLLS).contains(&u) => ("hedgehog-tuck", 0.54, -0.06),
         u if (0. ..SEAT).contains(&u) => ("hedgehog-ball", 0.5, 0.),
@@ -1039,8 +1020,7 @@ fn hedgehog_logo(u: f32) -> Logo {
     if !(BUMPS..DIZZY).contains(&u) {
         return Logo::default();
     }
-    let press = 0.3 * (1. - part(u, BUMPS, BUMPS + 0.12)) - 0.13 * ring(u, BUMPS + 0.12, 17., 5.);
-    Logo { turn: 0.07 * ring(u, BUMPS + 0.1, 13., 4.), ..Logo::pressed(press) }
+    Logo { turn: 0.07 * blow(u, BUMPS, 4.), ..Logo::default() }
 }
 
 impl Card<'_> {

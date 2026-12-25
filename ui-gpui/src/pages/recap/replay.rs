@@ -1151,7 +1151,7 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
         div().absolute().left(px(mid - 384. * k)).top(px(at - LIGHT * 432. * k)).w(px(768. * k)).h(px(432. * k)).opacity(lit).child(img(p).size_full().object_fit(ObjectFit::Fill))
     });
     // The platform gives under the landing and comes back.
-    let give = if since > 0. { (since * 16.).sin() * (-since * 6.).exp() * 9. * u } else { 0. };
+    let give = (part(since, 0., 0.5) * std::f32::consts::PI).sin().powi(2) * 6. * u;
     let pw = 400. * u;
     let platform = match pic(st.stage.platform, cx) {
         // (768×345, its top's middle a quarter down.)
@@ -1223,9 +1223,8 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
             )
         })
         .collect();
-    // The avatar: down out of the dark, faster and faster; it squashes as it lands and springs back.
+    // The avatar: down out of the dark, faster and faster, and it stands where it lands.
     let fall = part(t, land - 0.42, 0.42);
-    let squash = if since > 0. { 1. - (since * 15.).cos() * (-since * 7.).exp() * 0.11 } else { 1.04 };
     let above = (1. - fall * fall) * (floor + tall * 0.3);
     if fall > 0. || s.solid.frame.borrow().is_none() {
         // (Turning as it falls; it faces you as it lands, throws its arms up, then looks to one side and the other,
@@ -1253,8 +1252,7 @@ fn style(r: &Root, x: &Recap, s: &State, a: &ReplayAccount, t: f32, w: f32, h: f
     let side = tall / (feet - head).max(0.4);
     let foot = floor + 10. * u + give - above;
     let figure = picture.filter(|_| fall > 0.).map(|p| {
-        let (fw, fh) = (side * (2. - squash), side * squash);
-        div().absolute().left(px(mid - fw / 2.)).top(px(foot - feet * fh)).w(px(fw)).h(px(fh)).child(img(p).size_full().object_fit(ObjectFit::Fill))
+        div().absolute().left(px(mid - side / 2.)).top(px(foot - feet * side)).size(px(side)).child(img(p).size_full().object_fit(ObjectFit::Fill))
     });
     // Its shadow on the platform, gathering as it comes down.
     let shade = (fall > 0.).then(|| {

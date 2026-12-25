@@ -32,6 +32,8 @@ impl Pill {
 /// The song's small round picture in its pill: its size, and how far in it stands (inside the ring).
 const SONG_IN: f32 = BAR_RING - 4.;
 const SONG_AT: f32 = BAR_RING_IN + 2.;
+/// How far inside the card's edge its large cover lies: the width of the glass's bright rim.
+const SONG_RIM: f32 = 2.;
 
 /// Each form's size (the windows' own grows with its windows, `left_form_size`).
 const LEFT_W: f32 = 560.;
@@ -608,12 +610,39 @@ impl Root {
         // (With the words under it, its foot is straight too.)
         let (round, straight) = (mix(SONG_IN / 2., r, sm(0., 0.35, k)), mix(SONG_IN / 2., 0., sm(0.1, 0.6, k)));
         let foot = mix(round, straight, sm(0., r, h - side));
+        // (It lies inside the glass's bright rim, which goes round it as round the rest of the card.)
+        let rim = show.px(SONG_RIM);
+        let across = h.min(side) - rim;
         let picture = div()
             .absolute()
-            .left(px(mix(show.small.0 + SONG_AT, 0., k)))
-            .top(px(mix(show.small.1 + SONG_AT, 0., k)))
-            .size(px(mix(SONG_IN, h.min(side), k)))
+            .left(px(mix(show.small.0 + SONG_AT, rim, k)))
+            .top(px(mix(show.small.1 + SONG_AT, rim, k)))
+            .w(px(mix(SONG_IN, across, k)))
+            .h(px(mix(SONG_IN, across - rim * (1. - sm(0., rim, h - side)), k)))
             .map(|d| match cover {
+                // (Open, it is cut as the card itself is, whatever its foot is doing: longer or shorter, no corner of
+                // it shows past the card's, and it never changes size.)
+                Some(p) if k >= 1. => {
+                    let d = div().absolute().left(px(rim)).top(px(rim)).w(px((w - 2. * rim).max(0.))).h(px((h - 2. * rim).max(0.))).overflow_hidden().rounded(px((r - rim).max(0.)));
+                    d.child(
+                        canvas(
+                            move |_, window, cx| p.use_render_image(window, cx),
+                            move |b, p, window, _| {
+                                let Some(p) = p else { return };
+                                let own = p.size(0);
+                                let (pw, ph) = (own.width.0 as f32, own.height.0 as f32);
+                                let k = across / pw.min(ph).max(1.);
+                                let (pw, ph) = (pw * k, ph * k);
+                                let whole = Bounds::new(point(b.origin.x - px((pw - across) / 2.), b.origin.y - px((ph - across) / 2.)), size(px(pw), px(ph)));
+                                window.with_content_mask(Some(ContentMask { bounds: Bounds::new(b.origin, size(px(across), b.size.height)) }), |window| {
+                                    // (By no angle that shows: a turned picture is cut to its box pixel by pixel.)
+                                    window.paint_turned_image(whole, 1e-6, p, 0).ok();
+                                });
+                            },
+                        )
+                        .size_full(),
+                    )
+                }
                 Some(p) => d.child(img(p).size_full().rounded_tl(px(round)).rounded_bl(px(foot)).rounded_tr(px(straight)).rounded_br(px(straight)).object_fit(ObjectFit::Cover)),
                 None => d.bg(white(0.08 * k)).rounded_tl(px(round)).rounded_bl(px(foot)).flex().items_center().justify_center().child(icon(s.player.icon(), mix(12., 56., k), c(s.player.colour()))),
             })

@@ -199,11 +199,11 @@ fn edge_bricks(w: f32, h: f32) -> Vec<(f32, f32, f32, u32)> {
 fn opening(layer: Div, lang: Option<Div>, lines: Vec<AnyElement>, sign: Div, ms: f32, window: &Window) -> AnyElement {
     const W: f32 = 456.;
     let h = CARD_H.with(|c| c.get());
-    // The logo: up to its place (a little past it, then back) and back to its own size, from .12 s for .7 s.
-    let fly = out_back(((ms - 120.) / 700.).clamp(0., 1.));
-    let size = BIG + (1. - BIG) * fly.clamp(0., 1.);
+    // The logo: up to its place, slowing as it gets there, and back to its own size, from .12 s for .7 s.
+    let fly = out_cubic(((ms - 120.) / 700.).clamp(0., 1.));
+    let size = BIG + (1. - BIG) * fly;
     // (Its slot's middle is 76 px under the card's top; the card's middle is where the window's opening left it.)
-    let away = (h / 2. - 76.) * (1. - fly.min(1.05));
+    let away = (h / 2. - 76.) * (1. - fly);
     let lw = 72. * size;
     let logo = div().size(px(72.)).flex_none().relative().when(h > 0., |d| {
         // (In its place: the season's scene may begin with it.)

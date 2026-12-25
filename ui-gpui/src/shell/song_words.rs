@@ -342,7 +342,7 @@ impl Root {
                 }
                 let lit = words.lit.x / WHOLE;
                 let lines = lines.clone();
-                let mut list = div().id("song-words").w(px(w)).h(px(whole)).overflow_y_scroll().track_scroll(&words.scroll).scroll_fade(px(30.)).pt(px(ty.at)).pb(px((whole - ty.at - ty.row - ty.gap).max(0.)));
+                let mut list = div().id("song-words").w(px(w)).h(px((more - over - under).clamp(1., whole.max(1.)))).overflow_y_scroll().track_scroll(&words.scroll).scroll_fade(px(30.)).pt(px(ty.at)).pb(px((whole - ty.at - ty.row - ty.gap).max(0.)));
                 for (i, l) in lines.iter().enumerate() {
                     let far = (i as f32 - lit).abs();
                     let a = if far < 1. { mix(1., 0.5, sm(0., 1., far)) } else { mix(0.5, 0.3, sm(1., 2., far)) };
