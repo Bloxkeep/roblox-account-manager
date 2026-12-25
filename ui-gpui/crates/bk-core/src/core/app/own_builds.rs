@@ -109,7 +109,7 @@ impl App {
         kept.get_or_insert_with(roblox_hold::load).clone()
     }
 
-    fn set_roblox_hold(&self, hold: Option<Hold>) {
+    pub(super) fn set_roblox_hold(&self, hold: Option<Hold>) {
         roblox_hold::save(hold.as_ref());
         *self.own_builds.hold.borrow_mut() = Some(hold);
         self.note_held();

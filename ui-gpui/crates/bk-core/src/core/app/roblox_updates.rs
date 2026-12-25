@@ -837,6 +837,7 @@ impl App {
             && now.secs_since(self.controller.installs_read_at.get()) >= secs(INSTALL_CACHE_LIFETIME) - secs(INSTALL_READ_AHEAD)
         {
             let (via, custom) = self.launch_option();
+            self.note_held();
             let read_before = self.controller.installs_read_at.get();
             let (tx, rx) = std::sync::mpsc::channel::<InstallsRead>();
             crate::threads::run(move || {

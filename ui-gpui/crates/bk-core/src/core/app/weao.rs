@@ -135,8 +135,28 @@ impl App {
 
     /// Whether the executor picked is updated for the hold's new build, with "Move on once … is updated" on.
     pub fn executor_ready(&self, h: &Hold) -> bool {
-        let (_, waits) = self.executor_picked();
-        waits && self.picked_entry().is_some_and(|e| e.ready_for(&h.new_folder, &self.weao_live()))
+        let (name, waits) = self.executor_picked();
+        if !waits || name.is_empty() {
+            return false;
+        }
+        // Not read yet since the start: as it was when last read.
+        if self.weao.read.borrow().is_none() {
+            return h.executor.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(&name));
+        }
+        self.picked_entry().is_some_and(|e| e.ready_for(&h.new_folder, &self.weao_live()))
+    }
+
+    /// Keeps with the hold whether the executor picked is updated for its new build, for the next start.
+    fn keep_executor_ready(&self) {
+        // (Locked, no executor is known; before the first read, nothing about it.)
+        if self.executor_picked().0.is_empty() || self.weao.read.borrow().is_none() {
+            return;
+        }
+        let Some(h) = self.roblox_hold() else { return };
+        let ready = self.picked_entry().filter(|e| e.ready_for(&h.new_folder, &self.weao_live())).map(|e| e.name);
+        if h.executor != ready {
+            self.set_roblox_hold(Some(Hold { executor: ready, ..h }));
+        }
     }
 
     /// The hold's hours for this hold: none once the executor waited for is updated for its new build.
@@ -196,6 +216,7 @@ impl App {
     /// Every process tick: asks the bot when due, and says a hold that ended by its time while the executor waited for
     /// still isn't updated.
     pub fn tick_weao(self: &Rc<Self>, now: Stamp) {
+        self.keep_executor_ready();
         self.notice_hold_end();
         let supported = self.updates.updater.borrow().supported();
         if self.weao.looking.get() || self.weao.next_look.get().is_some_and(|at| now < at) || !(supported || weao_test_url().is_some()) {

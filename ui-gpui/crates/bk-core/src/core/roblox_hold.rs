@@ -33,6 +33,10 @@ pub struct Hold {
     /// The person's own pick: Some(true) the old build, Some(false) the new one; None as the hold setting says.
     #[serde(default)]
     pub pick: Option<bool>,
+    /// The executor last seen updated for the new build. Kept so a start knows it before WEAO's word is read again:
+    /// without it, new windows went to the old build at every start until the bot answered.
+    #[serde(default)]
+    pub executor: Option<String>,
 }
 
 impl Hold {
@@ -109,7 +113,7 @@ pub fn on_live(kept: Option<Hold>, live: (&str, &str), before: Option<(&str, &st
             return None;
         }
         // Yet another build within the two days: the old one stays the one held, the time still runs from the first.
-        return Some(Hold { new_folder: folder.to_string(), new_version: version.to_string(), ..h });
+        return Some(Hold { new_folder: folder.to_string(), new_version: version.to_string(), executor: None, ..h });
     }
     let (old_folder, old_version) = before?;
     if old_folder.eq_ignore_ascii_case(folder) || old_version.is_empty() || !newer(version, old_version) {
@@ -123,6 +127,7 @@ pub fn on_live(kept: Option<Hold>, live: (&str, &str), before: Option<(&str, &st
         seen_at: now,
         channel: channel.map(str::to_string),
         pick: None,
+        executor: None,
     })
 }
 
@@ -144,6 +149,7 @@ pub fn from_history(history: &[(String, String, i64)], live: (&str, &str), now: 
         seen_at,
         channel: None,
         pick: None,
+        executor: None,
     })
 }
 

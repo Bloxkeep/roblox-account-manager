@@ -16,6 +16,8 @@ pub struct InstallsState {
     pub installs: RefCell<Option<InstallsInfo>>,
     /// The launcher that can update the client the launch option starts (RobloxInstalls.UpdaterFor).
     pub updater_exe: RefCell<Option<String>>,
+    /// The client last read with the vault open: what a new one is told against (take_installs).
+    pub said_client: RefCell<Option<ClientVersion>>,
 }
 
 /// Which Roblox clients and launchers exist, and the version of the client the chosen option starts.
@@ -138,6 +140,7 @@ impl App {
             return cached;
         }
         let (via, custom) = self.launch_option();
+        self.note_held(); // the build a hold keeps windows on: known before the client is read, not a tick later
         let (installs, updater) = read_installs(&via, &custom);
         self.take_installs(installs, updater, Stamp::utc_now())
     }
@@ -156,10 +159,13 @@ impl App {
     /// A read of what is installed kept, and a new Roblox build since the last one said.
     pub fn take_installs(&self, installs: InstallsInfo, updater: Option<String>, read_at: Stamp) -> InstallsInfo {
         self.controller.installs_read_at.set(read_at);
-        let (before, before_version) = {
-            let old = self.installs.installs.borrow();
-            let client = old.as_ref().and_then(|i| i.client.as_ref());
-            (client.map(|c| c.folder.clone()), client.map(|c| c.version.clone()))
+        // Compared with the last client read with the vault open. Until it opens, neither the launch option nor a hold is
+        // known, and what they change as it does is no update.
+        let (before, before_version) = if self.controller.vault.borrow().is_some() {
+            let old = self.installs.said_client.replace(installs.client.clone());
+            (old.as_ref().map(|c| c.folder.clone()), old.map(|c| c.version))
+        } else {
+            (None, None)
         };
         *self.installs.installs.borrow_mut() = Some(installs.clone());
         *self.installs.updater_exe.borrow_mut() = updater;

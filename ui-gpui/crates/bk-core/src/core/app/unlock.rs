@@ -138,6 +138,7 @@ impl App {
 
     pub fn on_unlocked(self: &Rc<Self>, vault: Arc<Vault>) {
         *self.controller.vault.borrow_mut() = Some(vault.clone());
+        self.controller.installs_read_at.set(crate::core::models::stamp_min()); // the launch option and a hold are known only now
         self.relaunch.update_at_lock.set(None); // in the app now: an update waits for a quiet moment
         // A backup made somewhere else: its launcher and Discord links go before anything below can use them.
         let foreign = prefs::lock().foreign_restore.as_deref() == Some(vault.id().as_str());
