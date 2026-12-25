@@ -120,7 +120,10 @@ impl Room {
         };
         let (mut sprites, mut names) = (Vec::new(), Vec::new());
         let (mut parts, mut swimmers) = (Vec::new(), Vec::new());
+        // How many parts are kept of those the file names before each: some are drawn by others.
+        let mut kept = Vec::new();
         for v in json.get("parts")?.as_array()? {
+            kept.push(parts.len());
             let name = v.get("file")?.as_str()?;
             // (Worked out by the graphics card instead: living.rs.)
             if crate::living::instead(of, name) {
@@ -178,7 +181,8 @@ impl Room {
         for (p, on) in parts.iter_mut().zip(on) {
             p.on = on;
         }
-        let hung = hung::Hung::read(&json, parts.len(), |name| file(name).map(<[u8]>::to_vec));
+        // (Its place is written among the parts the file names.)
+        let hung = hung::Hung::read(&json, |after| kept.get(after).copied().unwrap_or(parts.len()), |name| file(name).map(<[u8]>::to_vec));
         let quickest = if parts.iter().any(|p| p.scroll != 0. || p.climb.is_some() || p.next.is_some() || sprites[p.sprite].frames.len() > 1) { 60. } else { 1. };
         Some(Room { w: num(&json, "w")?.max(2.), h: num(&json, "h")?.max(2.), back, sprites, parts, swimmers, hung, step: Duration::from_secs_f32(1. / quickest) })
     }

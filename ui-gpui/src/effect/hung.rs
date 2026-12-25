@@ -69,7 +69,8 @@ impl Joint {
 }
 
 impl Hung {
-    pub(super) fn read(json: &Value, parts: usize, file: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Hung> {
+    /// `place`: which of the parts kept is next at a place among those the file names (past them all: their number).
+    pub(super) fn read(json: &Value, place: impl Fn(usize) -> usize, file: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Hung> {
         let v = json.get("hung")?;
         let mut sheet = image::load_from_memory(&file(v.get("file")?.as_str()?)?).ok()?.to_rgba8();
         for p in sheet.pixels_mut() {
@@ -98,7 +99,7 @@ impl Hung {
         }
         let sheet = RenderImage::new(vec![image::Frame::new(sheet)]).discard_after_upload();
         gpui_kit::label_picture(sheet.id, "painting's boughs");
-        Some(Hung { sheet: Arc::new(sheet), pieces, after: v.get("after").and_then(|a| a.as_u64()).map_or(parts, |a| a as usize) })
+        Some(Hung { sheet: Arc::new(sheet), pieces, after: place(v.get("after").and_then(|a| a.as_u64()).map_or(usize::MAX, |a| a as usize)) })
     }
 
     pub(super) fn holds(&self, lost: &[ImageId]) -> bool {
