@@ -695,11 +695,17 @@ try {
   await minute();
   check('the build goes live: posted once', posts('c1').length === before.c1 + 1 && headingOf(posts('c1').at(-1)) === 'Roblox 0.745 is live'
     && textsOf(posts('c1').at(-1)).some(t => /^-# `0\.745\.0\.7451000` · `h745` · live <t:\d+:R>$/.test(t)), JSON.stringify(textsOf(posts('c1').at(-1))));
-  // A fix within the same release that changes nothing for Multi-Roblox: the board shows it, nobody is told.
+  // A fix within the same release goes live, changing nothing for Multi-Roblox: posted too, as a fix, once.
   watch = { ...watch, builds: [...watch.builds, build('0.745.0.7451005', 'h7455', 'same')], live: { version: '0.745.0.7451005', hash: 'h7455' }, beta: { version: '0.745.0.7451005', hash: 'h7455' } };
   before = base();
   await minute();
-  check('a fix build with no change for Multi-Roblox: no post, the board edited', posts('c1').length === before.c1 && patches().length === before.patches + 1, `${posts('c1').length - before.c1} ${patches().length - before.patches}`);
+  const fixed = posts('c1').at(-1);
+  check('a fix build with no change for Multi-Roblox: posted as a fix, the role pinged, the board edited', posts('c1').length === before.c1 + 1 && patches().length === before.patches + 1
+    && headingOf(fixed) === 'Roblox 0.745 was updated' && textsOf(fixed)[0] === '<@&r1>' && textsOf(fixed).some(t => /^-# `0\.745\.0\.7451005` · `h7455` · live <t:\d+:R>$/.test(t))
+    && textsOf(fixed).includes("### What's new\n-# A small update within the same release."), JSON.stringify(textsOf(fixed)));
+  before = base();
+  await minute();
+  check('…once only', posts('c1').length === before.c1, posts('c1').length - before.c1);
 
   // Roblox posts its notes for 0.745: each 0.745 post (coming and live, in both servers) is edited to show them.
   check("no notes yet: no post edited", noteEdits().length === 0, noteEdits().length);
