@@ -1,6 +1,6 @@
 // News: the sources read every minute, each change posted once, the boards and the online count channel kept up.
 use super::commands::board_shown;
-use super::{G, COUNT_EVERY, COUNT_LOOK, NOTES_EVERY, NOTES_FOR, OUTAGE_LOOKS, RELEASE_EVERY, RELEASE_TRIES, REPOST_DEFAULT};
+use super::{G, COUNT_EVERY, COUNT_LOOK, NOTES_EVERY, NOTES_FOR, MISSED_BUILD, OUTAGE_LOOKS, RELEASE_EVERY, RELEASE_TRIES, REPOST_DEFAULT};
 use crate::discord::api;
 use crate::js::{self, obj, R};
 use crate::sources::{newer, read_latest_tag, read_notes, read_release, read_status, read_watch, release};
@@ -71,6 +71,7 @@ impl G {
         );
         let tag = tag.filter(|t| !t.is_empty());
         let mut posts: Vec<Post> = Vec::new();
+        let mut missed: Option<Value> = None;
         let mut changed = false;
         let differs = |key: &str, now: &Value| prev.get(key).map(js::stringify) != Some(js::stringify(now));
         if js::truthy(&watch) {
@@ -115,6 +116,11 @@ impl G {
                     posts.push(update(if fix { "fix" } else { "live" }, wl.clone()).await);
                 }
                 snap["announced"]["live"] = lv;
+            } else if had && lv.as_str() == Some(MISSED_BUILD.0) && js::get(&snap, "madeUp").as_str() != Some(MISSED_BUILD.0) {
+                // The build that went live unposted, while it is still the one out: once, in Bloxkeep's own server only (old
+                // news elsewhere).
+                snap["madeUp"] = MISSED_BUILD.0.into();
+                missed = Some(wl);
             }
         }
         if js::truthy(&status) {
@@ -193,7 +199,10 @@ impl G {
         }
         self.kv().put("snap", &snap).await?;
         for p in &posts {
-            self.broadcast(p.kind, &*p.make, p.waiting.as_ref()).await?;
+            self.broadcast(p.kind, &*p.make, p.waiting.as_ref(), None).await?;
+        }
+        if let (Some(b), Some(home)) = (&missed, self.var("COMMUNITY_GUILD").filter(|g| !g.is_empty())) {
+            self.broadcast("roblox", &|l| build_message(l, "fix", b, &Value::Null, MISSED_BUILD.1), None, Some(&home)).await?;
         }
         self.add_notes(now).await?;
         self.update_boards(&snap).await?;
@@ -249,14 +258,17 @@ impl G {
 
     /**
      * One post to every server that wants this kind of news, in its language, pinging its role if it chose one. A Roblox
-     * update still `waiting` for Roblox's notes is kept, to edit them in once they're out.
+     * update still `waiting` for Roblox's notes is kept, to edit them in once they're out. `only`: that server alone.
      */
-    pub async fn broadcast(&self, kind: &str, make: &dyn Fn(&str) -> Value, waiting: Option<&Value>) -> R<()> {
+    pub async fn broadcast(&self, kind: &str, make: &dyn Fn(&str) -> Value, waiting: Option<&Value>, only: Option<&str>) -> R<()> {
         if self.token().is_none() {
             return Ok(());
         }
         let sql = self.sql();
         for s in sql.exec(&format!("SELECT * FROM subs WHERE {kind} = 1"), &[])? {
+            if only.is_some_and(|g| js::string(js::get(&s, "guild")) != g) {
+                continue;
+            }
             let locale = js::get(&s, "locale").as_str().map(String::from);
             let role = js::get(&s, "role").as_str().map(String::from);
             let channel = js::string(js::get(&s, "channel"));

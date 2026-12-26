@@ -62,6 +62,8 @@ pub const RELEASE_EVERY: f64 = 2.0 * 60_000.0;
 pub const RELEASE_TRIES: f64 = 6.0;
 /** A release to post once more (its first post went out wrong); the tests set their own with REPOST_RELEASE. */
 pub const REPOST_DEFAULT: &str = "v1.0.20";
+/** A Roblox build that went live without its post (small ones weren't posted then), and when it did (ms): posted once. */
+pub const MISSED_BUILD: (&str, f64) = ("0.751.0.7511605", 1_798_154_268_000.0);
 // An outage counts once two looks in a row say so, and is over after two that say all is well (no posts for a blip).
 pub const OUTAGE_LOOKS: f64 = 2.0;
 // A Roblox update posted before Roblox's notes were out: they're looked for this often, for this long, and edited in.
