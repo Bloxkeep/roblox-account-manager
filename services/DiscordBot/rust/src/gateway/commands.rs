@@ -4,7 +4,7 @@ use crate::captcha::{captcha, CODE_LENGTH};
 use crate::discord::{api, invite_url};
 use crate::errors::error_message;
 use crate::js::{self, err, obj, R};
-use crate::online::{dashboard_key, online_message};
+use crate::online::{dashboard_key, online_message, DAYS_SHOWN};
 use crate::texts::{captcha_message, code_form, download_message, help_message, lang, multi_embed, replies, status_embed, verify_panel};
 use serde_json::{json, Map, Value};
 use std::rc::Rc;
@@ -143,12 +143,12 @@ impl G {
                 // anyone, in the channel; Bloxkeep's developers get it all, seen only by them
                 let who = or(js::get(js::get(js::get(i, "member"), "user"), "id"), js::get(js::get(i, "user"), "id").clone());
                 if !self.is_developer(&who).await? {
-                    return Ok(reply(&online_message(&self.online_now()?, None, &Value::Null, false, &[], &[]), false));
+                    return Ok(reply(&online_message(&self.online_now(DAYS_SHOWN)?, None, &Value::Null, false, &[], &[]), false));
                 }
                 let key = dashboard_key(self.var("DISCORD_TOKEN").as_deref());
                 let base = self.var("PUBLIC_URL").filter(|b| !b.is_empty()).unwrap_or_else(|| PUBLIC_URL.into());
                 let link = key.map(|k| format!("{base}/online?key={k}"));
-                let o = self.online_now()?;
+                let o = self.online_now(DAYS_SHOWN)?;
                 let reach = self.bot_reach().await?;
                 let gaps = self.gaps_now(js::now()).await?;
                 // (A store that can't be reached leaves the line out, never the card.)

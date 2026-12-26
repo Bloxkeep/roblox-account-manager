@@ -7,7 +7,7 @@ use crate::errors::error_choices;
 use crate::gateway::{DOWNLOADS_EVERY, OBJECT, PLACE};
 use crate::itempics::{asset_pictures, pictures_status, want_pictures, work_pictures};
 use crate::js::{self, obj, R};
-use crate::online::{dashboard_key, dashboard_page, read_beat};
+use crate::online::{dashboard_key, dashboard_page, read_beat, DAYS_SHOWN};
 use crate::prices::PRICE_SOURCES;
 use crate::statpicks::{dump_shapes, picks_status, say_picks, say_shapes};
 use crate::texts::lang;
@@ -378,7 +378,9 @@ async fn fetch(mut request: Request, env: Env, ctx: Context) -> R<Response> {
             }
             return Ok(Response::ok(dashboard_page())?.with_headers(h));
         }
-        let now = ask(&env, "onlineNow", json!([])).await.map_err(thrown)?;
+        // ?days=: further back than the days shown, a year at most (every day is kept)
+        let back = url.query_pairs().find(|(k, _)| k == "days").and_then(|(_, v)| v.parse::<usize>().ok()).unwrap_or(DAYS_SHOWN).clamp(1, 366);
+        let now = ask(&env, "onlineNow", json!([back])).await.map_err(thrown)?;
         return json_with(&now, 200, &no_store);
     }
     if path == "/feeds/raw.json" {

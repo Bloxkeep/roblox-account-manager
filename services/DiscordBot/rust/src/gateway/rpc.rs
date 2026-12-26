@@ -25,7 +25,7 @@ impl G {
             "priceImage" => self.price_image(&a(0)).await.map(Value::Bool),
             "wikiGame" => self.wiki_game(&js::string(&a(0))).await,
             "wikiIndex" => self.wiki_index().await,
-            "onlineNow" => self.online_now(),
+            "onlineNow" => self.online_now((js::number(&a(0)) as usize).max(1)),
             "feedRaw" => self.feed_raw(&js::string(&a(0))).map(Value::Array),
             "startSetup" => {
                 self.start_setup(&a(0));

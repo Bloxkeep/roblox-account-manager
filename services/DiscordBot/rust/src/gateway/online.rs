@@ -1,7 +1,7 @@
 // Online now (online.rs): the apps' beats, the day's people and peaks, what they play, and /online's numbers.
 use super::G;
 use crate::js::{self, err, obj, R};
-use crate::online::{beat_every, community_of, day_of, safe_integer, scramble, DAYS_SHOWN, GRACE, GRACE_SLACK_SECONDS, RADAR_MINUTES};
+use crate::online::{beat_every, community_of, day_of, safe_integer, scramble, GRACE, GRACE_SLACK_SECONDS, RADAR_MINUTES};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
@@ -287,8 +287,8 @@ impl G {
         Ok(())
     }
 
-    /** What /online and the dashboard show: online now, by version and language, today's peak and the last days' peaks. */
-    pub fn online_now(&self) -> R<Value> {
+    /** What /online and the dashboard show: online now, by version and language, today's peak and the last `back` days' peaks. */
+    pub fn online_now(&self, back: usize) -> R<Value> {
         let now = js::now();
         let count = self.count_here(now);
         let tally = |key: &str| -> Value {
@@ -307,7 +307,7 @@ impl G {
             });
             Value::Array(counts.into_iter().map(|(name, n)| obj(vec![("name", name), ("n", js::n(n))])).collect())
         };
-        let days: Vec<String> = (0..DAYS_SHOWN).rev().map(|n| day_of(now - n as f64 * 86_400_000.0)).collect();
+        let days: Vec<String> = (0..back).rev().map(|n| day_of(now - n as f64 * 86_400_000.0)).collect();
         let sql = self.sql();
         let first: Value = days[0].clone().into();
         let by_day = |table: &str| -> R<Map<String, Value>> {

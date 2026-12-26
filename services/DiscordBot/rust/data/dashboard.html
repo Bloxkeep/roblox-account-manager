@@ -60,6 +60,8 @@ tr:first-child td { border-top: 0; }
 .empty { color: var(--muted); }
 details { margin-top: 12px; color: var(--text-2); font-size: 13px; }
 details table { margin-top: 8px; max-width: 320px; }
+button { margin-top: 12px; padding: 6px 12px; font: inherit; font-size: 13px; color: var(--text); background: var(--page); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
 footer { color: var(--muted); font-size: 12px; margin-top: 16px; }
 .error { color: var(--text-2); }
 </style>
@@ -83,6 +85,7 @@ footer { color: var(--muted); font-size: 12px; margin-top: 16px; }
     <div class="xaxis"><span id="from"></span><span id="to"></span></div>
     <div class="key"><span><i class="most"></i><span data-t="most">Most at once</span></span><span><i></i><span data-t="peopleDay">People that day</span></span></div>
     <details><summary data-t="table">As a table</summary><table id="dayTable"></table></details>
+    <button id="save" data-t="save">Save every day kept</button>
   </div>
   <div class="lists">
     <div class="card"><h2 data-t="byApp">Online now, by version</h2><table id="apps"></table></div>
@@ -93,14 +96,14 @@ footer { color: var(--muted); font-size: 12px; margin-top: 16px; }
 <script>
 const vi = (navigator.language || '').toLowerCase().startsWith('vi');
 const T = vi ? {
-  now: 'Đang online', peak: 'Cao nhất hôm nay', people: 'Người dùng hôm nay', peopleSub: 'Số máy khác nhau đã mở Bloxkeep', most: 'Cao nhất cùng lúc', peopleDay: 'Người dùng trong ngày', days: 'Số người online mỗi ngày', table: 'Xem dạng bảng', byApp: 'Đang online, theo phiên bản',
+  now: 'Đang online', peak: 'Cao nhất hôm nay', people: 'Người dùng hôm nay', peopleSub: 'Số máy khác nhau đã mở Bloxkeep', most: 'Cao nhất cùng lúc', peopleDay: 'Người dùng trong ngày', days: 'Số người online mỗi ngày', table: 'Xem dạng bảng', save: 'Lưu mọi ngày ra file', saveFailed: 'Không lưu được, bấm lại', byApp: 'Đang online, theo phiên bản',
   installs: 'Cài mới hôm nay', installsSub: 'Máy mở Bloxkeep lần đầu', ages: 'Hôm nay, đã dùng', agesSub: '1 ngày / 1 tuần / lâu hơn', removed: 'Gỡ hôm nay',
   why: { broken: 'không dùng được', signin: 'không đăng nhập được', launch: 'Roblox không mở', antivirus: 'bị diệt virus chặn', unneeded: 'không cần nữa', hard: 'khó dùng', other: 'lý do khác', none: 'không nói' }, installsDay: 'Cài mới', removedDay: 'Gỡ',
   byLang: 'Đang online, theo ngôn ngữ', nobody: 'Chưa có ai', at: t => 'lúc ' + t, none: 'Chưa có ai trong hôm nay', day: 'Ngày',
   foot: m => 'Tính các app Bloxkeep đã báo đang mở trong ' + m + ' phút qua. Tự cập nhật mỗi 30 giây.', error: 'Không tải được số liệu. Thử lại sau ít phút.',
   langs: { ...{"en":"English","vi":"Tiếng Việt","es":"Español","pt":"Português (Brasil)","id":"Bahasa Indonesia","fr":"Français","de":"Deutsch","ru":"Русский","ja":"日本語","ko":"한국어","tr":"Türkçe","pl":"Polski","th":"ไทย","lo":"ລາວ","fil":"Filipino","ms":"Bahasa Melayu"}, vi: 'Tiếng Việt', en: 'Tiếng Anh' }, updated: t => 'Cập nhật lúc ' + t,
 } : {
-  now: 'Online now', peak: 'Peak today', people: 'People today', peopleSub: 'Different PCs that opened Bloxkeep', most: 'Most at once', peopleDay: 'People that day', days: 'Online, day by day', table: 'As a table', byApp: 'Online now, by version',
+  now: 'Online now', peak: 'Peak today', people: 'People today', peopleSub: 'Different PCs that opened Bloxkeep', most: 'Most at once', peopleDay: 'People that day', days: 'Online, day by day', table: 'As a table', save: 'Save every day kept', saveFailed: "Couldn't save. Try again", byApp: 'Online now, by version',
   installs: 'New installs today', installsSub: 'PCs that opened Bloxkeep for the first time', ages: "Today, they've had it", agesSub: 'a day / a week / longer', removed: 'Removed today',
   why: { broken: "didn't work", signin: "couldn't sign in", launch: "Roblox didn't open", antivirus: 'antivirus', unneeded: 'not needed', hard: 'too hard', other: 'other', none: 'no reason' }, installsDay: 'New installs', removedDay: 'Removed',
   byLang: 'Online now, by language', nobody: 'Nobody', at: t => 'at ' + t, none: 'Nobody today yet', day: 'Day',
@@ -155,6 +158,23 @@ async function load() {
     $('foot').innerHTML = '<span class="error">' + T.error + '</span>';
   }
 }
+// Every day the bot kept (a year at most), as a file: the page itself shows the last 30.
+$('save').onclick = async () => {
+  $('save').disabled = true;
+  try {
+    const res = await fetch('online.json' + location.search + '&days=366', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = 'bloxkeep-online.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    $('save').textContent = T.save;
+  } catch {
+    $('save').textContent = T.saveFailed;
+  }
+  $('save').disabled = false;
+};
 load();
 setInterval(load, 30000);
 </script>
