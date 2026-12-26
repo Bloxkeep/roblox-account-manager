@@ -1,5 +1,79 @@
 [
   {
+    "version": "1.1.13",
+    "date": "2026-12-26",
+    "new": {
+      "en": [
+        "Play shows how each account is doing: a form opens from the status bar with every step (sign-in, Roblox, server, game) and how long it took. An account that fails says why and has Try again.",
+        "Desktop widgets: who is playing, games to go back into, this PC's RAM and an account's avatar, right on your desktop. Off until you turn them on from the right pill of the status bar.",
+        "Executor (Settings › Roblox version): pick yours and Bloxkeep tells you when it is updated for a new Roblox build. While the old build is held, new windows can move to the new one as soon as it is ready. States come from WEAO.",
+        "Roblox Replay: your year on Roblox, for each account and for all of them together, in Recap.",
+        "Nine new themes, among them Galaxy, Black hole, Volcano night, Night train and Lighthouse in a storm.",
+        "Closet has ten painted rooms, many new profile effects and effects that move with your music.",
+        "Three kittens that live in the app: stroke them, feed them, play with yarn or a laser. Off until you turn them on in Settings › Appearance.",
+        "Song lyrics that follow the music, in the song's card. Off until you ask for them."
+      ],
+      "vi": [
+        "Bấm Chơi là thấy từng tài khoản tới đâu: một khung mở ra từ thanh trạng thái, hiện từng bước (đăng nhập, Roblox, server, game) và mất bao lâu. Tài khoản nào lỗi thì ghi rõ lý do, có nút Thử lại.",
+        "Widget trên màn hình nền: ai đang chơi, game để vào lại, RAM của máy và avatar của một tài khoản, ngay trên desktop. Mặc định tắt, bật ở ô bên phải thanh trạng thái.",
+        "Executor (Cài đặt › Phiên bản Roblox): chọn executor bạn dùng, Bloxkeep báo khi nó đã cập nhật cho bản Roblox mới. Khi đang giữ bản cũ, cửa sổ mới có thể chuyển sang bản mới ngay lúc executor sẵn sàng. Trạng thái lấy từ WEAO.",
+        "Roblox Replay: một năm chơi Roblox của từng tài khoản và của cả dàn, nằm trong Recap.",
+        "Chín theme mới, trong đó có Thiên hà, Hố đen, Núi lửa đêm, Tàu đêm và Hải đăng trong bão.",
+        "Tủ đồ có thêm mười căn phòng vẽ, nhiều hiệu ứng hồ sơ mới và hiệu ứng chạy theo nhạc.",
+        "Ba bé mèo sống trong app: vuốt ve, cho ăn, chơi cuộn len hoặc laser. Mặc định tắt, bật ở Cài đặt › Giao diện.",
+        "Lời bài hát chạy theo nhạc, ngay trong thẻ bài hát. Mặc định tắt, bấm nút lời bài hát để hiện."
+      ]
+    },
+    "improved": {
+      "en": [
+        "A new look for the whole app: glass menus and notices, softer Light and Dark, one style on every page, and six fonts to choose from.",
+        "The painted themes were redrawn, with water, wind and plants that move.",
+        "The mini window is one glass bar with your accounts' faces; click it to see each account's name and game.",
+        "Motion frame rate (Settings › Appearance): 30, 60 or 120 frames a second for animated themes and effects.",
+        "Statistics › Console is in colour, so errors stand out.",
+        "Account status, in an account's menu: its sign-in, Roblox's human check, friend requests and unread messages at a glance.",
+        "Activity says in one line which accounts a launch left out, with each one's reason under it."
+      ],
+      "vi": [
+        "Cả app được làm lại giao diện: menu và thông báo kiểu kính, nền Sáng và Tối dịu hơn, mọi trang cùng một kiểu, và sáu font chữ để chọn.",
+        "Các theme tranh vẽ được vẽ lại, có nước, gió và cây cối chuyển động.",
+        "Cửa sổ nhỏ giờ là một thanh kính có mặt các tài khoản; bấm vào để xem tên và game của từng tài khoản.",
+        "Tốc độ khung hình (Cài đặt › Giao diện): chọn 30, 60 hoặc 120 hình mỗi giây cho theme động và hiệu ứng.",
+        "Thống kê › Console có màu, nhìn là thấy ngay dòng lỗi.",
+        "Tình trạng tài khoản, trong menu của từng tài khoản: xem nhanh đăng nhập, bot check của Roblox, lời mời kết bạn và tin nhắn chưa đọc.",
+        "Hoạt động gom một dòng cho lần mở có tài khoản bị bỏ lại, bên dưới là lý do của từng tài khoản."
+      ]
+    },
+    "fixed": {
+      "en": [
+        "Launches no longer wait for a Roblox update that Roblox hasn't given this PC yet.",
+        "When Roblox closes as soon as it opens, Bloxkeep notices in seconds instead of two minutes, and uses Roblox's own install if its copy won't start.",
+        "Multi-Roblox no longer asks you to close Roblox windows when another program is the one holding it.",
+        "Arrange now moves main windows too.",
+        "An account waiting to rejoin is no longer lost when Bloxkeep locks or updates. One held by Roblox's human check shows Verify on its card.",
+        "Try again opens the same server or private server link you picked.",
+        "Bloxkeep's window no longer stands still for a moment about a minute after it starts.",
+        "Bloxkeep starts on older versions of Windows 10, and on PCs without the Visual C++ Redistributable.",
+        "Activity no longer says Roblox went back a version and updated again each time you open Bloxkeep.",
+        "The Discord status message, switched off and on again, is posted as a new one at the bottom of the channel.",
+        "Names no longer go missing in the Roblox tab when Roblox limits requests."
+      ],
+      "vi": [
+        "Không còn bắt chờ cập nhật Roblox khi Roblox chưa phát bản đó cho máy bạn.",
+        "Roblox vừa mở đã tắt thì Bloxkeep nhận ra sau vài giây thay vì hai phút, và dùng bản Roblox cài sẵn trên máy nếu bản của Bloxkeep không chạy được.",
+        "Multi-Roblox không còn bảo bạn đóng cửa sổ Roblox khi thật ra một phần mềm khác đang giữ.",
+        "Xếp cửa sổ giờ xếp cả cửa sổ chính.",
+        "Tài khoản đang chờ vào lại không còn bị bỏ quên khi Bloxkeep khoá hoặc cập nhật. Tài khoản kẹt bot check có nút Xác minh ngay trên thẻ.",
+        "Thử lại mở đúng server hoặc link server riêng bạn đã chọn.",
+        "Cửa sổ Bloxkeep không còn đứng hình một lúc sau khi mở khoảng một phút.",
+        "Bloxkeep chạy được trên các bản Windows 10 cũ hơn và trên máy chưa cài Visual C++ Redistributable.",
+        "Hoạt động không còn báo Roblox lùi rồi lên phiên bản mỗi lần bạn mở Bloxkeep.",
+        "Tin nhắn trạng thái trên Discord khi tắt rồi bật lại sẽ được gửi mới ở cuối kênh.",
+        "Tab Roblox không còn thiếu tên khi Roblox giới hạn số lần hỏi."
+      ]
+    }
+  },
+  {
     "version": "1.1.12",
     "date": "2026-12-18",
     "new": {
