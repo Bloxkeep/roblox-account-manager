@@ -226,6 +226,8 @@ pub struct Mem {
     pub book_text: Option<String>,
     /** The asks looked at, oldest first (a Set kept in order). */
     pub asks_seen: Option<Vec<String>>,
+    /// The private help threads (asks.rs "Ask in private"), read once from storage: (thread, whose).
+    pub private: Option<Vec<(String, String)>>,
     pub pointed_at: HashMap<String, f64>,
     pub asked_at: HashMap<String, f64>,
     pub said: HashMap<String, Vec<Value>>,

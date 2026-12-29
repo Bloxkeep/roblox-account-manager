@@ -270,7 +270,10 @@ impl G {
      * role, when right). Everything is seen only by that person; worker.rs sends Discord the answer, with the picture
      * (here as base64, the object's answer being JSON).
      */
-    pub async fn component(&self, i: &Value) -> R<Value> {
+    pub async fn component(self: &Rc<Self>, i: &Value) -> R<Value> {
+        if let Some(done) = self.help_pressed(i).await? {
+            return Ok(json!({ "reply": done }));
+        }
         let l = lang(locale_of(i).as_deref());
         let r = replies(l);
         let id = js::get(js::get(i, "data"), "custom_id").as_str().unwrap_or("").to_string();

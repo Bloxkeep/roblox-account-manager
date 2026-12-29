@@ -15,9 +15,9 @@ use std::sync::OnceLock;
 use worker::Env;
 
 pub const BOOK_KEY: &str = "knowledge.md";
-// The book as read: kept in the object this long, and cut here (about 25 000 tokens).
+// The book as read: kept in the object this long, and cut here (about 40 000 tokens).
 pub const BOOK_EVERY: f64 = 10.0 * 60_000.0;
-const BOOK_MAX: usize = 100_000;
+const BOOK_MAX: usize = 160_000;
 // The book's notes closest to a message, found by meaning with Workers AI's multilingual embedding model (a question in
 // Vietnamese finds an English note), are put again right beside the message, where a small model reads most carefully.
 // The whole book stays in the instructions (cached by the model), so a note the search misses is still there. A note is
@@ -156,19 +156,19 @@ fn chat_only(text: &str) -> bool {
 }
 
 /**
- * What to search the web for, or '' when the message doesn't ask anything worth a search (a few words of chat). A short
- * follow-up ("potassium ấy") is searched with the same person's message before it (`history` lines, `name` theirs).
+ * What a message asks, for a search by meaning or on the web: '' for a few words of chat. A short follow-up ("potassium
+ * ấy", "but the admin said so") says little alone, so the same person's message before it goes first (`history` lines,
+ * `name` theirs).
  */
-pub fn web_query(text: &str, history: &[String], name: &str) -> String {
-    let words = words_of(text);
-    if words.is_empty() || chat_only(js::trim(text)) {
+pub fn whole_question(text: &str, history: &[String], name: &str) -> String {
+    if chat_only(js::trim(text)) {
         return String::new();
     }
     let mut query = js::trim(text).to_string();
-    if words.len() < 6 {
+    if words_of(text).len() < 6 {
         static NOISE: OnceLock<Regex> = OnceLock::new();
         let prefix = format!("{name}: ");
-        let before = history.iter().rev().find(|l| l.starts_with(&prefix)).map(|l| {
+        let before = history.iter().rev().map(|l| l.strip_prefix(DEVELOPER_TAG).unwrap_or(l)).find(|l| l.starts_with(&prefix)).map(|l| {
             let rest = js::slice(l, (js::len16(name) + 2) as isize, None);
             js::trim(&re(&NOISE, r"\(\+[0-9]+ pictures?\)|\(a sticker[^)]*\)|\(an embed\)").replace_all(&rest, "")).to_string()
         });
@@ -176,6 +176,15 @@ pub fn web_query(text: &str, history: &[String], name: &str) -> String {
             query = format!("{b} {query}");
         }
     }
+    query
+}
+
+/** What to search the web for, or '' when the message doesn't ask anything worth a search. */
+pub fn web_query(text: &str, history: &[String], name: &str) -> String {
+    if words_of(text).is_empty() {
+        return String::new();
+    }
+    let query = whole_question(text, history, name);
     // Different words, so "bot ngu" said twice isn't four words to look up.
     let mut different: Vec<String> = Vec::new();
     for w in words_of(&query) {
@@ -401,6 +410,10 @@ fn is_image(a: &Value) -> bool {
     }
 }
 
+// Put before a line written by one of Bloxkeep's developers (told by their Discord id), so the model goes by their word.
+// No one can write it themselves: a name's square brackets are made round (name_of), and a message's own lines are data.
+pub const DEVELOPER_TAG: &str = "[Bloxkeep's developer] ";
+
 /** A message as one line of the conversation the model reads. */
 pub fn line_of(m: &Value, me: &str) -> String {
     let who = if js::get(js::get(m, "author"), "id").as_str() == Some(me) { "You (the bot)".to_string() } else { name_of(m) };
@@ -571,7 +584,7 @@ pub fn name_of(m: &Value) -> String {
     let nick = js::get(js::get(m, "member"), "nick");
     let author = js::get(m, "author");
     let name = [nick, js::get(author, "global_name"), js::get(author, "username")].into_iter().find(|v| js::truthy(v)).map(js::string).unwrap_or_else(|| "someone".into());
-    js::cut(&name, 40)
+    js::cut(&name.replace('[', "(").replace(']', ")"), 40)
 }
 
 /** What they wrote, without the bot's mention (both forms) and spare space. */
@@ -622,7 +635,7 @@ fn system(c: &Context) -> String {
                 if c.book.is_empty() {
                     "(The knowledge book is not available right now: answer only from the above.)".into()
                 } else {
-                    format!("The knowledge book (problems people hit, why, what to do, and the version that fixed each):\n{}", c.book)
+                    format!("The knowledge book (every page of Bloxkeep with its options, the problems people hit, why, what to do, and the version that fixed each):\n{}", c.book)
                 }
             }
             "commands" => c.commands.clone(),
@@ -772,6 +785,9 @@ pub async fn answer(env: &Env, context: &Context, m: Message<'_>) -> R<Value> {
         parts.extend(lines.iter().cloned());
         parts.push(String::new());
     }
+    // Said right before it: with the book's Vietnamese names above, about half the English questions came back in Vietnamese.
+    parts.push("(Reply in the language of the new message below, not in the book's or an older message's.)".into());
+    parts.push(String::new());
     parts.push(if m.place == "help" { "In a #help post, they mention you:".into() } else { "Their new message:".into() });
     parts.push(js::cut(m.message, QUESTION_MAX));
     let seen: Vec<String> = m.pictures.map(|p| p.seen.clone()).unwrap_or_default();
@@ -955,7 +971,7 @@ fn vi_letters(text: &str) -> bool {
 }
 
 /** Their message or their note says Vietnamese. */
-fn in_vietnamese(text: &str, note: &str) -> bool {
+pub fn in_vietnamese(text: &str, note: &str) -> bool {
     static NOTE: OnceLock<Regex> = OnceLock::new();
     vi_letters(text) || re(&NOTE, &format!("{}|(?i:tiếng việt)", ci("vietnamese"))).is_match(note)
 }
@@ -1014,6 +1030,11 @@ pub fn mute_notice(who: &str, until: f64, texts: &[&str]) -> String {
     }
 }
 
+/** The Vietnamese letters: which words the buttons under an answer take. */
+pub fn reads_vietnamese(text: &str) -> bool {
+    vi_letters(text)
+}
+
 /** The bot's words under a message; `notice` (mute_notice) goes after them as it is, its mention showing without a ping. */
 pub fn answer_message(text: &str, message_id: &str, notice: &str) -> Value {
     let words = cut(&safe_text(text), ANSWER_MAX - js::len16(notice) as isize - 1);
@@ -1024,6 +1045,75 @@ pub fn answer_message(text: &str, message_id: &str, notice: &str) -> Value {
         ("allowed_mentions", obj(vec![("parse", Value::Array(vec![]))])),
         ("flags", Value::from(4)), // no link previews
     ])
+}
+
+/**
+ * The buttons under an answer that was meant to help (not under small talk): it worked, it didn't (the bot tries another
+ * way), or go on in a private thread. Only the person who asked can press them: `who`, and their message `asked`.
+ */
+pub fn with_help_buttons(mut message: Value, vi: bool, who: &str, asked: &str, private: bool) -> Value {
+    let l = |en: &str, v: &str| Value::String(if vi { v } else { en }.into());
+    let button = |style: i64, label: Value, what: &str| {
+        obj(vec![("type", Value::from(2)), ("style", Value::from(style)), ("label", label), ("custom_id", Value::String(format!("{HELP_PRESS}{what}:{who}:{asked}")))])
+    };
+    let mut row = vec![button(3, l("That fixed it", "Được rồi"), "ok"), button(2, l("Still stuck", "Vẫn chưa được"), "no")];
+    if private {
+        row.push(button(2, l("Ask in private", "Hỏi riêng"), "private"));
+    }
+    message["components"] = Value::Array(vec![obj(vec![("type", Value::from(1)), ("components", Value::Array(row))])]);
+    message
+}
+
+/** What those buttons' ids start with: `help:<ok|no|private>:<who asked>:<their message>`. */
+pub const HELP_PRESS: &str = "help:";
+
+/** (what, who, their message) of a pressed button; None for another button. */
+pub fn help_press(id: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = id.strip_prefix(HELP_PRESS)?.split(':');
+    Some((parts.next()?, parts.next()?, parts.next()?))
+}
+
+/** The words around the buttons, in Vietnamese when the answer they sit under is. */
+pub struct HelpWords {
+    pub fixed: &'static str,
+    pub stuck: &'static str,
+    pub moved: &'static str,
+    pub not_yours: &'static str,
+    pub no_thread: &'static str,
+    pub thread: &'static str,
+    pub opened: &'static str,
+}
+
+pub fn help_words(vi: bool) -> HelpWords {
+    if vi {
+        HelpWords {
+            fixed: "-# ✅ Đã xử lý được",
+            stuck: "-# Vẫn chưa được, để mình tìm cách khác",
+            moved: "-# Nói tiếp ở chỗ riêng",
+            not_yours: "Nút này dành cho người đã hỏi. Bạn cứ nhắn câu hỏi của bạn, mình trả lời luôn.",
+            no_thread: "Mình chưa mở được chỗ riêng ở kênh này (bot thiếu quyền tạo chủ đề riêng tư). Bạn hỏi tiếp ở đây nhé.",
+            thread: "Hỏi riêng",
+            opened: "nói tiếp ở đây nhé, chỉ bạn, mình và quản trị viên của server xem được. Không cần tag mình. Đừng gửi cookie hay mật khẩu.",
+        }
+    } else {
+        HelpWords {
+            fixed: "-# ✅ Solved",
+            stuck: "-# Still stuck, looking for another way",
+            moved: "-# Carried on in private",
+            not_yours: "Those buttons are for the person who asked. Send your own question and I'll answer it.",
+            no_thread: "I can't open a private thread in this channel (the bot lacks Create Private Threads). Carry on here.",
+            thread: "Private help",
+            opened: "carry on here: only you, me and the server's moderators can see it. No need to ping me. Never post a cookie or password.",
+        }
+    }
+}
+
+/** Private help threads kept in mind, the newest ones. */
+pub const PRIVATE_KEPT: usize = 200;
+
+/** What the model reads in place of a message when "Still stuck" was pressed. */
+pub fn stuck_line(name: &str, question: &str) -> String {
+    format!("{name}: (pressed \"Didn't help\" under your last answer) What they had asked: {question}")
 }
 
 /** A mention outside the allowed places: where to ask instead. */

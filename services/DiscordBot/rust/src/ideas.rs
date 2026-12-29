@@ -95,8 +95,12 @@ Answer with JSON only, in this shape:
  "plan": ["<3 to 5 short steps saying how it could be built in Bloxkeep>"],
  "ask": "<one question for the poster when the idea is unclear; else empty>"}}
 Rules: write every text in the post's language. Be short, concrete and honest, no hype, no emojis. Don't promise it will be
-built. Use size "no" only for something against Roblox's rules, unsafe for accounts, or impossible on Windows. Only say
-"exists" when the list above really shows it."#
+built. Use size "no" only for something against Roblox's rules, unsafe for accounts, or impossible on Windows, and only after
+looking for a way that stays outside Roblox: what Windows lets one app do with another's window (its position, size, sound,
+priority, memory, a captured picture of it with effects drawn in a see-through window on top), files Roblox reads from its own
+folder, its official settings and web APIs. When such a way gives part of the idea, the size is that way's, the plan uses it,
+and the summary says which part it can't do. Not knowing whether Roblox allows something isn't a "no": say in the plan that it
+has to be checked. Only say "exists" when the list above or the notes below really show it, and look in both before answering."#
     )
 }
 

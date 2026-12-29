@@ -2,9 +2,9 @@
 use super::commands::board_shown;
 use super::{spawn, G};
 use crate::asks::{
-    self, answer, answer_message, embed_texts, emoji_list, find_gif, gif_message, line_of, mute_notice, name_of, nearest_notes, out_message, pictures_of, place_of, places_of,
-    pointer_message, question_of, reaction_of, read_book, search_web, sections_of, spam_line, spam_of, web_query, Context, Message, ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP, BOOK_EVERY,
-    FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, HISTORY_FOR, MUTES_PER_DAY, MUTE_FOR, OUT_EVERY, POINTER_GAP, REACT_MOODS, TOP_EVERY, WEB_PER_DAY, WEB_PER_PERSON,
+    self, answer, answer_message, help_press, help_words, reads_vietnamese, stuck_line, with_help_buttons, PRIVATE_KEPT, embed_texts, emoji_list, find_gif, gif_message, line_of, mute_notice, name_of, nearest_notes, out_message, pictures_of, place_of, places_of,
+    pointer_message, question_of, reaction_of, read_book, search_web, sections_of, spam_line, spam_of, web_query, whole_question, Context, Message, ASKS_PER_DAY, ASKS_PER_PERSON, ASK_GAP,
+    BOOK_EVERY, DEVELOPER_TAG, FORGET_AFTER, GAPS_FOR, GAPS_KEPT, GIFS_PER_HOUR, HISTORY, HISTORY_FOR, MUTES_PER_DAY, MUTE_FOR, OUT_EVERY, POINTER_GAP, REACT_MOODS, TOP_EVERY, WEB_PER_DAY, WEB_PER_PERSON,
 };
 use crate::discord::api;
 use crate::ideas::{idea_message, read_features, read_idea, FEATURES_EVERY, IDEAS_PER_DAY, PAID_PER_DAY};
@@ -394,8 +394,17 @@ impl G {
      * The book's notes closest to a message (asks.rs nearest_notes), often none. The notes' vectors are made once for each
      * book read and kept in the object. Nothing when Workers AI can't be asked: the whole book is still there.
      */
-    pub async fn near_notes(&self, book: &str, text: &str) -> Vec<Value> {
-        if book.is_empty() || js::len16(text) < 3 {
+    pub async fn near_notes(&self, book: &str, question: &str, whole: &str) -> Vec<Value> {
+        // Their own words first; with the message before them only when those find nothing, or a new question would be
+        // looked up as the last one. Both in one call.
+        let mut texts: Vec<String> = Vec::new();
+        for t in [question, whole] {
+            let t = js::slice(t, 0, Some(1000));
+            if js::len16(&t) >= 3 && !texts.contains(&t) {
+                texts.push(t);
+            }
+        }
+        if book.is_empty() || whole.is_empty() || texts.is_empty() {
             return Vec::new();
         }
         let tried: R<Vec<Value>> = async {
@@ -406,11 +415,10 @@ impl G {
                 let vectors = embed_texts(&self.env, &texts).await?;
                 self.m.borrow_mut().notes_of = Some((book.to_string(), notes, vectors));
             }
-            let got = embed_texts(&self.env, &[js::slice(text, 0, Some(1000))]).await?;
-            let vector = got.into_iter().next().unwrap_or(Value::Null);
+            let got = embed_texts(&self.env, &texts).await?;
             let m = self.m.borrow();
             let (_, notes, vectors) = m.notes_of.as_ref().unwrap();
-            Ok(nearest_notes(notes, vectors, &vector))
+            Ok(got.iter().map(|v| nearest_notes(notes, vectors, v)).find(|n| !n.is_empty()).unwrap_or_default())
         }
         .await;
         match tried {
@@ -542,7 +550,16 @@ impl G {
         let mentioned = mentions.iter().any(|u| js::get(u, "id") == &me);
         let places = places_of(&self.community_channels(Some(js::get(d, "channel_id"))).await?);
         let mut place = "chat";
-        if Some(js::get(d, "channel_id")) != places.get("chat") {
+        // "Still stuck" pressed under an answer: asked again by the button (help_pressed), not a message to weigh up.
+        let again = js::truthy(js::get(d, "stuck"));
+        let private = self.private_threads().await?.iter().any(|(t, _)| *t == channel);
+        if private || again {
+            place = if private { "private" } else if Some(js::get(d, "channel_id")) == places.get("chat") { "chat" } else { "help" };
+            let to_others = !again && mentions.iter().any(|u| js::get(u, "id") != &me);
+            if to_others {
+                return Ok(());
+            }
+        } else if Some(js::get(d, "channel_id")) != places.get("chat") {
             if !mentioned {
                 return Ok(());
             }
@@ -599,7 +616,7 @@ impl G {
             said
         };
         let content_s = if content.is_null() { String::new() } else { js::string(content) };
-        let spam = spam_of(&said, now);
+        let spam = if again { String::new() } else { spam_of(&said, now) };
         let spam_until = if !spam.is_empty() { self.mute(d, &format!("spam: {spam}")).await? } else { None };
         if let Some(until) = spam_until {
             self.kv().put("asks-seen", &seen_kept()).await?;
@@ -607,7 +624,7 @@ impl G {
             self.log("ask", &format!("{id} {place}: muted for spam ({spam}), line HTTP {}", line.status_code()));
             return Ok(());
         }
-        if now - last < self.num_or("ASK_GAP_MS", ASK_GAP) {
+        if !again && now - last < self.num_or("ASK_GAP_MS", ASK_GAP) {
             self.log("ask", &format!("skipped {id}: the same person wrote {} s ago", js::num_str(((now - last) / 1000.0 + 0.5).floor())));
             return Ok(());
         }
@@ -643,22 +660,22 @@ impl G {
 
         let question = question_of(content, &me_id);
         let attachments = js::get(d, "attachments").clone();
-        let (history, emojis, book, features, snap, pictures, top, notes) = futures::join!(
-            self.recent_lines(d, place, now),
+        let name = name_of(d);
+        let ((history, notes), emojis, book, features, snap, pictures, top) = futures::join!(
+            async {
+                let (history, book) = futures::join!(self.recent_lines(d, place, now), self.book());
+                let asked = history.as_ref().map(|h| whole_question(&question, h, &name)).unwrap_or_else(|_| question.clone());
+                (history, self.near_notes(&book, &question, &asked).await)
+            },
             self.community_emojis(),
             self.book(),
             self.features(),
             async { self.snapshot().await.unwrap_or(Value::Null) },
             pictures_of(&attachments),
             self.top_games(),
-            async {
-                let b = self.book().await;
-                self.near_notes(&b, &question).await
-            },
         );
         let history = history?;
         let emojis = emojis?;
-        let name = name_of(d);
         let web = self.web_search(&question, &history, &name, &who, &day, &notes).await?;
         let no_mute = if place == "chat" && js::truthy(&person) { self.mute_block(d).await? } else { String::new() };
         let mut live = vec![format!("Today: {day} (UTC).")];
@@ -670,7 +687,7 @@ impl G {
             live.extend(top.iter().cloned());
         }
         let commands = words("en").cmds.iter().map(|(c, t)| format!("{c}: {t}")).collect::<Vec<_>>().join("\n")
-            + "\n/pc status, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink";
+            + "\n/pc status, /pc stats, /pc preset, /pc close, /pc switch, /pc screenshot, /pc watch, /pc link, /pc unlink";
         let web_lines: Vec<String> = js::get(&web, "lines").as_array().map(|l| l.iter().map(js::string).collect()).unwrap_or_default();
         let web_query_s = js::get(&web, "query").as_str().unwrap_or("").to_string();
         let context = Context { book: book.clone(), features, live: live.join("\n"), places: places.clone(), commands, emoji: emoji_list(&emojis) };
@@ -680,7 +697,9 @@ impl G {
             let me = me2.clone();
             async move { me.may_pay().await }.boxed_local()
         };
-        let message = line_of(d, &me_id);
+        let message = if again { stuck_line(&name, &question) } else { self.tagged_line(d, &me_id).await };
+        // What the answer goes under: their message, also when a button asked again.
+        let under = if again { js::string(js::get(d, "stuck")) } else { id.clone() };
         let got = answer(
             &self.env,
             &context,
@@ -743,7 +762,14 @@ impl G {
         let reply = reply_of(&got);
         let notice = until.map(|u| mute_notice(&who, u, &[&content_s, &reply])).unwrap_or_default();
         if !reply.is_empty() || !notice.is_empty() {
-            sent = Some(api(&self.env, "POST", &format!("/channels/{channel}/messages"), Some(&answer_message(&reply, &id, &notice)), &[]).await?.status_code());
+            let mut message = answer_message(&reply, &under, &notice);
+            // Under an answer about Bloxkeep or Roblox, not under a chat, a joke or a question of the bot's own.
+            let section = js::get(&got, "section").as_str().unwrap_or("");
+            let helped = !reply.is_empty() && notice.is_empty() && !section.is_empty() && section != "none";
+            if helped || (again && !reply.is_empty()) {
+                message = with_help_buttons(message, reads_vietnamese(&reply), &who, &under, !private && place == "chat");
+            }
+            sent = Some(api(&self.env, "POST", &format!("/channels/{channel}/messages"), Some(&message), &[]).await?.status_code());
         }
         // A GIF the model asked for, in the chat channel only, after the words (or as the answer when there are none).
         let mut gif = String::new();
@@ -770,7 +796,7 @@ impl G {
         }
         // A reaction only where one fits the message (the model's "mood"): never on a question, a problem, someone upset.
         let mood = js::get(&got, "mood");
-        let fits = mood.as_str().is_some_and(|m| REACT_MOODS.contains(&m));
+        let fits = !again && mood.as_str().is_some_and(|m| REACT_MOODS.contains(&m));
         let react = js::get(&got, "react").clone();
         let reaction = if js::truthy(&react) && fits { reaction_of(&js::string(&react), &emojis) } else { None };
         let dropped = if js::truthy(&react) && !fits {
@@ -930,7 +956,131 @@ impl G {
                 list.insert(0, js::json(&mut first).await?);
             }
         }
-        Ok(list.iter().map(|m| line_of(m, &me)).collect())
+        let mut lines = Vec::new();
+        for m in &list {
+            lines.push(self.tagged_line(m, &me).await);
+        }
+        Ok(lines)
+    }
+
+    /** The private help threads, newest last. */
+    async fn private_threads(&self) -> R<Vec<(String, String)>> {
+        if let Some(list) = &self.m.borrow().private {
+            return Ok(list.clone());
+        }
+        let kept = self.kv().get("private-help").await?;
+        let list: Vec<(String, String)> = kept.as_array().cloned().unwrap_or_default().iter().map(|p| (js::string(js::get(p, "thread")), js::string(js::get(p, "who")))).collect();
+        self.m.borrow_mut().private = Some(list.clone());
+        Ok(list)
+    }
+
+    async fn keep_private(&self, thread: String, who: &str) -> R<()> {
+        let mut list = self.private_threads().await?;
+        list.push((thread, who.to_string()));
+        let from = list.len().saturating_sub(PRIVATE_KEPT);
+        let list = list[from..].to_vec();
+        let kept = list.iter().map(|(t, w)| obj(vec![("thread", t.clone().into()), ("who", w.clone().into())])).collect();
+        self.m.borrow_mut().private = Some(list);
+        self.kv().put("private-help", &Value::Array(kept)).await
+    }
+
+    /**
+     * A press on one of the buttons under an answer (asks.rs with_help_buttons): the answer to Discord, or None for
+     * another button. The answer keeps its words and loses its buttons, with a line on what was pressed.
+     */
+    pub async fn help_pressed(self: &Rc<Self>, i: &Value) -> R<Option<Value>> {
+        let id = js::get(js::get(i, "data"), "custom_id").as_str().unwrap_or("").to_string();
+        let Some((what, who, asked)) = help_press(&id) else { return Ok(None) };
+        let (what, who, asked) = (what.to_string(), who.to_string(), asked.to_string());
+        let message = js::get(i, "message").clone();
+        let words = js::get(&message, "content").as_str().unwrap_or("").to_string();
+        let w = help_words(reads_vietnamese(&words));
+        let only_them = |text: &str| json!({ "type": 4, "data": { "content": text, "flags": 64, "allowed_mentions": { "parse": [] } } });
+        let member = js::get(js::get(i, "member"), "user");
+        if js::get(member, "id").as_str() != Some(who.as_str()) {
+            return Ok(Some(only_them(w.not_yours)));
+        }
+        let channel = js::string(js::get(i, "channel_id"));
+        let with = |line: &str| json!({ "type": 7, "data": { "content": format!("{words}\n{line}"), "components": [], "allowed_mentions": { "parse": [] } } });
+        match what.as_str() {
+            "ok" => {
+                self.log("ask", &format!("{asked}: \"that fixed it\" pressed"));
+                Ok(Some(with(w.fixed)))
+            }
+            "no" => {
+                self.log("ask", &format!("{asked}: \"still stuck\" pressed"));
+                let again = self.clone();
+                let press = js::string(js::get(i, "id"));
+                let guild = js::get(i, "guild_id").clone();
+                let member = member.clone();
+                spawn(async move {
+                    if let Err(e) = again.clone().ask_again(&press, &guild, &channel, &asked, &member).await {
+                        again.log("ask", &format!("{asked}: asked again, failed: {}", js::message(&e)));
+                    }
+                });
+                Ok(Some(with(w.stuck)))
+            }
+            "private" => {
+                let open = json!({ "name": w.thread, "type": 12, "auto_archive_duration": 1440, "invitable": false });
+                let mut res = api(&self.env, "POST", &format!("/channels/{channel}/threads"), Some(&open), &[]).await?;
+                if !status_ok(&res) {
+                    self.log("ask", &format!("{asked}: no private thread, HTTP {} (the bot needs Create Private Threads and Send Messages in Threads)", res.status_code()));
+                    return Ok(Some(only_them(w.no_thread)));
+                }
+                let thread = js::string(js::get(&js::json(&mut res).await?, "id"));
+                self.keep_private(thread.clone(), &who).await?;
+                let me = self.clone();
+                let (to, about) = (thread.clone(), words.clone());
+                spawn(async move {
+                    // Their question and the answer so far go along, so nobody has to say it twice. (The mention adds them.)
+                    let mut res = match api(&me.env, "GET", &format!("/channels/{channel}/messages/{asked}"), None, &[]).await {
+                        Ok(res) => res,
+                        Err(_) => return,
+                    };
+                    let me_id = me.var("DISCORD_APP_ID").unwrap_or_default();
+                    let question = if status_ok(&res) { js::json_of(&mut res).await.map(|m| question_of(js::get(&m, "content"), &me_id)).unwrap_or_default() } else { String::new() };
+                    let quote = |t: &str| js::cut(t, 700).lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+                    let mut text = format!("<@{who}> {}", w.opened);
+                    if !question.is_empty() {
+                        text += &format!("\n{}", quote(&question));
+                    }
+                    text += &format!("\n\n{}", js::cut(&about, 900));
+                    let body = json!({ "content": text, "flags": 4, "allowed_mentions": { "parse": [], "users": [who] } });
+                    let sent = api(&me.env, "POST", &format!("/channels/{to}/messages"), Some(&body), &[]).await;
+                    me.log("ask", &format!("{asked}: private thread opened, first message HTTP {}", sent.map(|s| s.status_code()).unwrap_or(0)));
+                });
+                Ok(Some(with(&format!("{}: <#{thread}>", w.moved))))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /** "Still stuck": the question answered once more, the answer that didn't help known to the model. */
+    async fn ask_again(self: Rc<Self>, press: &str, guild: &Value, channel: &str, asked: &str, member: &Value) -> R<()> {
+        let mut res = api(&self.env, "GET", &format!("/channels/{channel}/messages/{asked}"), None, &[]).await?;
+        let first = if status_ok(&res) { js::json(&mut res).await? } else { json!({}) };
+        let d = obj(vec![
+            ("id", press.into()),
+            ("channel_id", channel.into()),
+            ("guild_id", guild.clone()),
+            ("author", member.clone()),
+            ("content", js::get(&first, "content").clone()),
+            ("attachments", js::get(&first, "attachments").clone()),
+            ("mentions", json!([])),
+            ("stuck", asked.into()),
+        ]);
+        self.ask(&d).await
+    }
+
+    /** A message as the model's line (asks.rs line_of), marked when one of Bloxkeep's developers wrote it. */
+    async fn tagged_line(&self, m: &Value, me: &str) -> String {
+        let line = line_of(m, me);
+        let who = js::get(js::get(m, "author"), "id");
+        if js::truthy(who) && who.as_str() != Some(me) && self.is_developer(who).await.unwrap_or(false) {
+            format!("{DEVELOPER_TAG}{line}")
+        } else {
+            line
+        }
     }
 
     /** People not talked with for FORGET_AFTER: forgotten (once a day). */
