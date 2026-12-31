@@ -1,10 +1,5 @@
 {
-  "changedAt": "2026-12-31T06:35:07Z",
-  "failing": {
-    "crtsh": {
-      "since": "2026-12-31T06:35:07Z"
-    }
-  },
+  "changedAt": "2026-12-31T17:26:03Z",
   "names": {
     "bloxkeep-app.workers.dev": {
       "crtsh": "https://crt.sh/?id=29875994159",
