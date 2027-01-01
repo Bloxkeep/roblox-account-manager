@@ -1,10 +1,5 @@
 {
-  "changedAt": "2026-12-31T17:32:11Z",
-  "failing": {
-    "hagezi": {
-      "since": "2026-12-31T17:32:11Z"
-    }
-  },
+  "changedAt": "2027-01-01T17:46:31Z",
   "names": {
     "bloxkeep-app.workers.dev": {
       "crtsh": "https://crt.sh/?id=29875994159",
