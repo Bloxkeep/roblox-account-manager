@@ -2,7 +2,7 @@
   <img src="ui-gpui/assets/logo.svg" width="88" alt="Bloxkeep logo">
 </p>
 <h1 align="center">Bloxkeep</h1>
-<p align="center">All your Roblox accounts, and everything you do with them, in one Windows app.</p>
+<p align="center">All your Roblox accounts in one Windows app.</p>
 <p align="center">English | <a href="README.vi.md">Tiếng Việt</a></p>
 <p align="center">
   <a href="https://github.com/Bloxkeep/roblox-account-manager/releases/latest"><img src="https://img.shields.io/github/v/release/Bloxkeep/roblox-account-manager?label=release" alt="Newest release"></a>

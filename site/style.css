@@ -327,6 +327,7 @@ td + td strong { color: var(--text); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 28px; }
   .stat-row li + li { border-left: 0; }
+  .stat-row li:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .get-in { padding: 48px 24px; }
   .news-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .community { padding: 40px 24px; grid-template-columns: minmax(0, 1fr); gap: 40px; }
